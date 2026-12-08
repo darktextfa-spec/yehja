@@ -1,0 +1,60 @@
+import { ShieldCheck, Truck, RotateCcw, Lock } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { useApp } from '../store/AppContext'
+import { toFaDigits } from '../lib/format'
+
+export default function Footer() {
+  const { content } = useApp()
+  return (
+    <footer className="mt-14 bg-brand-950 text-cream/85">
+      {/* نوار اعتماد */}
+      <div className="border-b border-white/10">
+        <div className="mx-auto grid max-w-7xl grid-cols-2 gap-3 px-4 py-5 text-center sm:grid-cols-4">
+          {[
+            { icon: <ShieldCheck size={22} className="text-saffron-400" />, t: 'ضمانت اصالت کالا', s: '۷ روز مهلت تست' },
+            { icon: <Truck size={22} className="text-saffron-400" />, t: 'ارسال سریع سراسری', s: 'تیپاکس، پست و همان‌روز تهران' },
+            { icon: <RotateCcw size={22} className="text-saffron-400" />, t: 'بازگشت وجه', s: 'تا ۷ روز پس از تحویل' },
+            { icon: <Lock size={22} className="text-saffron-400" />, t: 'پرداخت امن', s: 'زرین‌پال، دیجی‌پی، اسنپ‌پی و ترب‌پی' },
+          ].map((x, i) => (
+            <div key={i} className="flex flex-col items-center gap-1.5">{x.icon}<p className="text-[11px] font-bold text-cream">{x.t}</p><p className="text-[9.5px] text-cream/55">{x.s}</p></div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 md:grid-cols-4">
+        <div>
+          <div className="flex items-center gap-2"><img src="/favicon.svg" alt="یه جا" className="h-10 w-10" /><span className="text-2xl font-black text-cream">یه<span className="text-saffron-400">جا</span></span></div>
+          <p className="mt-2 text-[11.5px] leading-6 text-cream/70">{content.aboutText.slice(0, 130)}…</p>
+          <div className="mt-3 flex gap-2 text-[11px]" dir="ltr">
+            {[content.socials.instagram && '📷 ' + content.socials.instagram, content.socials.telegram && '✈️ ' + content.socials.telegram, content.socials.linkedin && '💼 ' + content.socials.linkedin].filter(Boolean).map((s, i) => (
+              <span key={i} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5">{s}</span>
+            ))}
+          </div>
+        </div>
+        <nav aria-label="دسترسی سریع">
+          <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-saffron-400">دسترسی سریع</p>
+          {[['/', 'خانه'], ['/shop', 'فروشگاه'], ['/shop?onsale=1', 'حراج و تخفیف‌ها'], ['/account', 'حساب من'], ['/contact', 'تماس با ما']].map(([to, label]) => (
+            <Link key={to} to={to} className="block py-1 text-[12px] text-cream/75 hover:text-saffron-300">{label}</Link>
+          ))}
+        </nav>
+        <nav aria-label="راهنما">
+          <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-saffron-400">راهنما</p>
+          {[['/about', 'درباره یه جا'], ['/terms', 'قوانین و مقررات'], ['/contact', 'سوالات متداول و پشتیبانی'], ['/account?tab=orders', 'رهگیری سفارش'], ['/account?tab=tickets', 'ثبت تیکت پشتیبانی']].map(([to, label]) => (
+            <Link key={to} to={to} className="block py-1 text-[12px] text-cream/75 hover:text-saffron-300">{label}</Link>
+          ))}
+        </nav>
+        <div>
+          <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-saffron-400">نمادها و مجوزها</p>
+          <div className="flex gap-2">
+            <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><ShieldCheck size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">نماد اعتماد<br />الکترونیکی</span></div>
+            <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Lock size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">درگاه پرداخت<br />امن بانکی</span></div>
+            <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Truck size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">ارسال<br />سراسری</span></div>
+          </div>
+          <p className="mt-3 text-[10.5px] text-cream/55">{content.contactAddress}</p>
+          <p className="text-[10.5px] text-cream/55" dir="ltr">{content.contactEmail}</p>
+        </div>
+      </div>
+      <div className="border-t border-white/10 py-3 text-center text-[10px] text-cream/50">© {toFaDigits('1404')} — فروشگاه اینترنتی «یه جا» | تمام حقوق محفوظ است.</div>
+    </footer>
+  )
+}
