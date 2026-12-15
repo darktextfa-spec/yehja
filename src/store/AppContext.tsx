@@ -38,7 +38,7 @@ const defaultContent: SiteContent = {
   heroSubtitle: 'با ارسال سریع سراسری، ضمانت اصالت و پرداخت اقساطی',
   heroCta: 'شروع خرید',
   bannerTop: 'ارسال رایگان برای سفارش‌های بالای ۳٫۰۰۰٫۰۰۰ تومان',
-  aboutText: 'یه جا، فروشگاه اینترنتی «همه‌چیز فروشی» است؛ با تمرکز بر کیفیت، قیمت منصفانه و پشتیبانی واقعی. در حال حاضر کالکشن ساعت هوشمند و کیف و کوله لپ‌تاپ فعال است و به‌زودی دسته‌های بیشتری اضافه می‌شود.',
+  aboutText: 'یه جا، فروشگاه اینترنتی «همه‌چیز فروشی» است؛ با تمرکز بر کیفیت، قیمت منصفانه و پشتیبانی واقعی. کالکشن فعال: ساعت هوشمند و ۵۰۰+ مدل کیف، کوله، ساک و چمدان به‌صورت تک و عمده (پخش بازار کیف).',
   contactPhone: '021-9100۹۱۰۰',
   contactEmail: 'support@yehja.ir',
   contactAddress: 'تهران، خیابان ولیعصر، بالاتر از پارک ساعی، پلاک ۲۱۰',
@@ -79,7 +79,17 @@ function seedState(): SiteState {
 function loadState(): SiteState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return JSON.parse(raw) as SiteState
+    if (raw) {
+      const parsed = JSON.parse(raw) as SiteState
+      // مهاجرت: محصولات/دسته‌بندی‌های جدید «بازار کیف» را بدون دست‌زدن به ویرایش‌های کاربر اضافه کن
+      const haveIds = new Set(parsed.products.map((p) => p.id))
+      const missingProducts = PRODUCTS.filter((p) => !haveIds.has(p.id))
+      if (missingProducts.length) parsed.products = [...parsed.products, ...missingProducts]
+      const haveSlugs = new Set(parsed.categories.map((c) => c.slug))
+      const missingCategories = CATEGORIES.filter((c) => !haveSlugs.has(c.slug))
+      if (missingCategories.length) parsed.categories = [...parsed.categories, ...missingCategories]
+      return parsed
+    }
   } catch { /* ignore */ }
   return seedState()
 }

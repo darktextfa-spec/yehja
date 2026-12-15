@@ -1,16 +1,19 @@
 import type {
   Category, Coupon, GatewaySetting, Order, Product, Review, Ticket, Txn, User, WalletTx,
 } from '../types'
+import { BAZARKIF_CATEGORIES, BAZARKIF_PRODUCTS } from './bazarkif'
 
 const now = Date.now()
 const DAY = 86400000
 
-export const CATEGORIES: Category[] = [
+const BASE_CATEGORIES: Category[] = [
   { id: 'cat-1', name: 'ساعت هوشمند', slug: 'smartwatch', icon: '⌚' },
   { id: 'cat-2', name: 'کیف و کوله', slug: 'bags', icon: '🎒' },
 ]
 
-export const PRODUCTS: Product[] = [
+export const CATEGORIES: Category[] = [...BASE_CATEGORIES, ...BAZARKIF_CATEGORIES]
+
+const BASE_PRODUCTS: Product[] = [
   {
     id: 'p-watch',
     title: 'ساعت هوشمند نگین X9 پرو',
@@ -74,6 +77,8 @@ export const PRODUCTS: Product[] = [
     createdAt: now - 90 * DAY,
   },
 ]
+
+export const PRODUCTS: Product[] = [...BASE_PRODUCTS, ...BAZARKIF_PRODUCTS]
 
 export const COUPONS: Coupon[] = [
   { id: 'cp-1', code: 'YEHJA10', type: 'percent', value: 10, min: 1000000, maxUses: 500, used: 37, active: true, expiresAt: '1405/12/29' },
