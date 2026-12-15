@@ -1,15 +1,13 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   Star, ShoppingCart, Heart, Truck, ShieldCheck, RotateCcw, Minus, Plus, CreditCard,
-  PackageCheck, AlertTriangle, Link2, Box, Image as ImageIcon, CheckCircle2,
+  PackageCheck, AlertTriangle, Link2, CheckCircle2,
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import ProductArt from '../components/ProductArt'
 import ProductCard from '../components/ProductCard'
 import { cx, formatToman, toFaDigits, shamsi } from '../lib/format'
-
-const ThreeViewer = lazy(() => import('../three/ThreeViewer'))
 
 type Tab = 'desc' | 'specs' | 'reviews'
 
@@ -19,13 +17,12 @@ export default function ProductDetail() {
   const navigate = useNavigate()
   const product = products.find((p) => p.id === id)
 
-  const [view, setView] = useState<'3d' | 'photo'>('3d')
   const [tab, setTab] = useState<Tab>('desc')
   const [qty, setQty] = useState(1)
   const [reviewForm, setReviewForm] = useState({ rating: 5, title: '', body: '' })
   const [copied, setCopied] = useState(false)
 
-  useEffect(() => { setQty(1); setView('3d'); setTab('desc') }, [id])
+  useEffect(() => { setQty(1); setTab('desc') }, [id])
 
   const approvedReviews = useMemo(
     () => reviews.filter((r) => r.productId === product?.id && r.status === 'approved').sort((a, b) => b.createdAt - a.createdAt),
@@ -72,32 +69,16 @@ export default function ProductDetail() {
       </nav>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        {/* ===== گالری و نمایشگر سه‌بعدی ===== */}
+        {/* ===== گالری محصول ===== */}
         <div className="overflow-hidden rounded-3xl border border-brand-900/10 shadow-card" style={{ background: `linear-gradient(155deg, ${product.hue[0]}, ${product.hue[1]})` }}>
           <div className="flex items-center justify-between p-3">
-            <div className="flex rounded-2xl bg-black/30 p-1 backdrop-blur" role="tablist" aria-label="نوع نمایش">
-              <button role="tab" aria-selected={view === '3d'} onClick={() => setView('3d')}
-                className={cx('flex items-center gap-1.5 rounded-xl px-3 py-2 text-[10.5px] font-black transition', view === '3d' ? 'bg-saffron-400 text-brand-950' : 'text-white/80 hover:text-white')}>
-                <Box size={13} /> نمایشگر سه‌بعدی
-              </button>
-              <button role="tab" aria-selected={view === 'photo'} onClick={() => setView('photo')}
-                className={cx('flex items-center gap-1.5 rounded-xl px-3 py-2 text-[10.5px] font-black transition', view === 'photo' ? 'bg-saffron-400 text-brand-950' : 'text-white/80 hover:text-white')}>
-                <ImageIcon size={13} /> تصویر محصول
-              </button>
-            </div>
+            <span className="rounded-2xl bg-black/30 px-3 py-2 text-[10.5px] font-black text-white/85 backdrop-blur">تصویر محصول</span>
             <button onClick={share} aria-label="کپی لینک محصول" className="rounded-2xl bg-black/30 p-2.5 text-white/85 backdrop-blur transition hover:text-white">
               {copied ? <CheckCircle2 size={17} className="text-emerald-400" /> : <Link2 size={17} />}
             </button>
           </div>
           <div className="relative h-72 sm:h-96">
-            {view === '3d' ? (
-              <Suspense fallback={<div className="flex h-full items-center justify-center text-cream/70 text-xs">در حال بارگذاری نمایشگر سه‌بعدی…</div>}>
-                <ThreeViewer model={product.model} className="h-full w-full" />
-              </Suspense>
-            ) : (
-              <ProductArt model={product.model} detailed className="mx-auto h-full max-w-xs p-4 drop-shadow-[0_25px_35px_rgba(0,0,0,.45)]" />
-            )}
-            {view === '3d' && <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[9.5px] font-bold text-white/85 backdrop-blur">🖱 محصول را بکشید تا بچرخد · اسکرول برای زوم</p>}
+            <ProductArt model={product.model} detailed className="mx-auto h-full max-w-xs p-4 drop-shadow-[0_25px_35px_rgba(0,0,0,.45)]" />
           </div>
         </div>
 

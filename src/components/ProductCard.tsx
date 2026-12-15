@@ -16,7 +16,7 @@ export default function ProductCard({ product, compact = false }: { product: Pro
   const isFav = currentUser ? (favorites[currentUser.id] ?? []).includes(product.id) : false
   const installmentActive = gateways.some((g) => g.active && g.installments)
 
-  // افکت شیب سه‌بعدی (tilt) با ردیابی موس
+  // افکت شیب (tilt) کارت با ردیابی موس
   const onMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const el = ref.current
     if (!el) return
