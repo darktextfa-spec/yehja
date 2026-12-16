@@ -41,6 +41,8 @@ export default function Admin() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const tab = params.get('tab') ?? 'dashboard'
+  const isDev = import.meta.env.DEV
+  const tabs = isDev ? TABS : TABS.filter((t) => t.id !== 'git')
 
   useEffect(() => { if (!currentUser) navigate('/login?next=/admin', { replace: true }) }, [currentUser, navigate])
 
@@ -66,7 +68,7 @@ export default function Admin() {
             <p className="mt-1 text-[9px] text-cream/50" dir="ltr">{currentUser.email}</p>
           </div>
           <nav className="grid max-h-[70vh] grid-cols-3 gap-1 overflow-y-auto p-2 sm:grid-cols-4 lg:grid-cols-1" aria-label="بخش‌های پنل مدیریت">
-            {TABS.map((t) => (
+            {tabs.map((t) => (
               <button key={t.id} onClick={() => setParams({ tab: t.id }, { replace: true })}
                 aria-current={tab === t.id ? 'page' : undefined}
                 className={cx('flex flex-col items-center gap-1 rounded-2xl px-2 py-2.5 text-[9px] font-bold transition lg:flex-row lg:gap-2.5 lg:px-4 lg:text-[11.5px]',
@@ -80,6 +82,7 @@ export default function Admin() {
 
         {/* ===== محتوای تب ===== */}
         <main className="min-w-0 flex-1">
+          <p className="mb-2 rounded-2xl border border-brand-900/10 bg-cream px-4 py-2 text-[9px] leading-5 text-brand-800/70">تب‌های «داشبورد، سفارش‌ها و محصولات» مستقیماً از دیتابیس Supabase می‌خوانند و تغییرها روی کل فروشگاه اعمال می‌شود؛ بقیه‌ی تب‌ها نسخه‌ی محلی و آزمایشی‌اند تا اتصال کاملشان انجام شود.</p>
           {tab === 'dashboard' && <Dashboard />}
           {tab === 'products' && <ProductsAdmin />}
           {tab === 'categories' && <CategoriesAdmin />}
@@ -91,7 +94,7 @@ export default function Admin() {
           {tab === 'gateways' && <GatewaysAdmin />}
           {tab === 'content' && <ContentAdmin />}
           {tab === 'tickets' && <TicketsAdmin />}
-          {tab === 'git' && <GitPage />}
+          {isDev && tab === 'git' && <GitPage />}
           {tab === 'users' && <UsersLogAdmin />}
         </main>
       </div>

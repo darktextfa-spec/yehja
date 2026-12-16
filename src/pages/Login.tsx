@@ -22,6 +22,7 @@ export default function Login() {
   const [otpStep, setOtpStep] = useState<'phone' | 'code'>('phone')
   const [otpLoading, setOtpLoading] = useState(false)
   const [otpError, setOtpError] = useState('')
+  const isDev = import.meta.env.DEV
 
   const sendOtp = async () => {
     setOtpError('')
@@ -86,15 +87,24 @@ export default function Login() {
             ))}
           </ul>
         </div>
-        <div className="relative rounded-2xl border border-white/10 bg-white/5 p-4 text-[9.5px] leading-6 text-cream/60">
-          <p className="font-black text-saffron-300">حساب‌های نمایشی:</p>
-          <p>مشتری ← <code dir="ltr">user@yehja.ir / user1234</code></p>
-          <p>مدیر ← <code dir="ltr">admin@yehja.ir / admin1234</code></p>
-        </div>
+        {isDev && (
+          <div className="relative rounded-2xl border border-white/10 bg-white/5 p-4 text-[9.5px] leading-6 text-cream/60">
+            <p className="font-black text-saffron-300">حساب‌های نمایشی (فقط توسعه):</p>
+            <p>مشتری ← <code dir="ltr">user@yehja.ir / user1234</code></p>
+            <p>مدیر ← <code dir="ltr">admin@yehja.ir / admin1234</code></p>
+          </div>
+        )}
       </div>
 
       {/* فرم */}
       <div className="rounded-3xl border border-brand-900/10 bg-white p-6 shadow-card">
+        {!isDev && (
+          <div className="mb-1 border-b border-brand-900/10 pb-4">
+            <h1 className="flex items-center gap-2 text-base font-black text-brand-950"><Smartphone size={18} className="text-saffron-600" /> ورود / ثبت‌نام با شماره موبایل</h1>
+            <p className="mt-1 text-[10.5px] leading-6 text-brand-800/65">فعلاً ورود به «یه جا» فقط با کد یک‌بارمصرف پیامکی انجام می‌شود. اگر کد نرسید، چند لحظه صبر کنید و دوباره «ارسال کد» را بزنید.</p>
+          </div>
+        )}
+        {isDev && (
         <div className="flex rounded-2xl bg-cream p-1" role="tablist" aria-label="ورود یا ثبت‌نام">
           <button role="tab" aria-selected={mode === 'login'} onClick={() => setMode('login')}
             className={cx('flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl text-[12px] font-black transition', mode === 'login' ? 'bg-white text-brand-950 shadow-sm' : 'text-brand-800/60')}><LogIn size={16} /> ورود</button>
@@ -102,6 +112,8 @@ export default function Login() {
             className={cx('flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl text-[12px] font-black transition', mode === 'register' ? 'bg-white text-brand-950 shadow-sm' : 'text-brand-800/60')}><UserPlus size={16} /> ثبت‌نام</button>
         </div>
 
+        )}
+        {isDev && (
         <form onSubmit={submit} className="mt-5 space-y-3">
           {mode === 'register' && (
             <Field label="نام و نام خانوادگی" icon={<UserRound size={16} />}>
@@ -129,6 +141,7 @@ export default function Login() {
             {mode === 'login' ? 'ورود به یه جا' : 'ساخت حساب کاربری'}
           </button>
         </form>
+        )}
 
         <div className="mt-4 border-t border-dashed border-brand-900/15 pt-4">
           <p className="mb-2 flex items-center justify-center gap-1.5 text-center text-[10px] font-bold text-brand-800/60"><Smartphone size={13} /> ورود با کد پیامک (واقعی)</p>
@@ -155,14 +168,16 @@ export default function Login() {
           {otpError && <p role="alert" className="mt-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-[10px] font-bold text-red-700">{otpError}</p>}
         </div>
 
+        {isDev && (
         <div className="mt-4 border-t border-dashed border-brand-900/15 pt-4">
-          <p className="mb-2 text-center text-[10px] font-bold text-brand-800/60">ورود سریع با حساب آزمایشی:</p>
+          <p className="mb-2 text-center text-[10px] font-bold text-brand-800/60">ورود سریع با حساب آزمایشی (فقط توسعه):</p>
           <div className="flex gap-2">
             <button onClick={() => fillDemo('user')} className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-brand-800/20 bg-brand-50 py-2.5 text-[10.5px] font-black text-brand-900 transition hover:bg-brand-100"><UserRound size={15} /> حساب مشتری</button>
             <button onClick={() => fillDemo('admin')} className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-saffron-600/30 bg-saffron-400/15 py-2.5 text-[10.5px] font-black text-saffron-700 transition hover:bg-saffron-400/25"><Store size={15} /> حساب مدیر</button>
           </div>
-          <p className="mt-3 text-center text-[9px] leading-5 text-brand-800/50">با ورود شما، <Link to="/terms" className="underline">قوانین و مقررات یه جا</Link> را می‌پذیرید. {toFaDigits('۱۴۰۴')}</p>
         </div>
+        )}
+        <p className="mt-4 text-center text-[9px] leading-5 text-brand-800/50">با ورود شما، <Link to="/terms" className="underline">قوانین و مقررات یه جا</Link> را می‌پذیرید. {toFaDigits('۱۴۰۴')}</p>
       </div>
     </div>
   )

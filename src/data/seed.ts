@@ -1,3 +1,4 @@
+const DEV_MODE = import.meta.env.DEV
 import type {
   Category, Coupon, GatewaySetting, Order, Product, Review, Ticket, Txn, User, WalletTx,
 } from '../types'
@@ -89,9 +90,9 @@ export const COUPONS: Coupon[] = [
 export const GATEWAYS: GatewaySetting[] = [
   { id: 'gw-sandbox', name: 'درگاه آزمایشی (Sandbox)', kind: 'sandbox', installments: false, active: true, merchantId: 'TEST-MERCHANT', apiKey: 'sb-xxxx', secret: '', endpoint: 'https://sandbox.local/pay' },
   { id: 'gw-zarinpal', name: 'زرین‌پال', kind: 'zarinpal', installments: false, active: false, merchantId: '', apiKey: '', secret: '', endpoint: 'https://payment.zarinpal.com/pg/v4/payment/request.json' },
-  { id: 'gw-snappay', name: 'اسنپ‌پی (خرید اعتباری)', kind: 'snappay', installments: true, active: true, merchantId: '', apiKey: '', secret: '', endpoint: 'https://api.snappay.ir' },
-  { id: 'gw-digipay', name: 'دیجی‌پی (۱ و ۴ قسطه)', kind: 'digipay', installments: true, active: true, merchantId: '', apiKey: '', secret: '', endpoint: 'https://sandbox.digipay.ir' },
-  { id: 'gw-torobpay', name: 'ترب‌پی (خرید ۴ قسطه)', kind: 'torobpay', installments: true, active: true, merchantId: '', apiKey: '', secret: '', endpoint: 'https://api.torobpay.com' },
+  { id: 'gw-snappay', name: 'اسنپ‌پی (خرید اعتباری)', kind: 'snappay', installments: true, active: false, merchantId: '', apiKey: '', secret: '', endpoint: 'https://api.snappay.ir' },
+  { id: 'gw-digipay', name: 'دیجی‌پی (۱ و ۴ قسطه)', kind: 'digipay', installments: true, active: false, merchantId: '', apiKey: '', secret: '', endpoint: 'https://sandbox.digipay.ir' },
+  { id: 'gw-torobpay', name: 'ترب‌پی (خرید ۴ قسطه)', kind: 'torobpay', installments: true, active: false, merchantId: '', apiKey: '', secret: '', endpoint: 'https://api.torobpay.com' },
 ]
 
 export const SHIPPING_METHODS = [
@@ -118,11 +119,11 @@ export const PROVINCES: Record<string, string[]> = {
 export const USERS: User[] = [
   {
     id: 'u-admin', role: 'admin', name: 'مدیر فروشگاه', email: 'admin@yehja.ir', mobile: '09120000001',
-    password: 'admin1234', wallet: 0, blocked: false, createdAt: now - 400 * DAY, addresses: [],
+    password: DEV_MODE ? 'admin1234' : '', wallet: 0, blocked: false, createdAt: now - 400 * DAY, addresses: [],
   },
   {
     id: 'u-demo', role: 'customer', name: 'سارا محمدی', email: 'user@yehja.ir', mobile: '09121234567',
-    password: 'user1234', wallet: 500000, blocked: false, createdAt: now - 200 * DAY,
+    password: DEV_MODE ? 'user1234' : '', wallet: 500000, blocked: false, createdAt: now - 200 * DAY,
     addresses: [
       { id: 'ad-1', title: 'خانه', province: 'تهران', city: 'تهران', line: 'خیابان ولیعصر، کوچه بهار، پلاک ۱۲، واحد ۳', postal: '1433714161', receiver: 'سارا محمدی', phone: '09121234567', isDefault: true },
     ],
