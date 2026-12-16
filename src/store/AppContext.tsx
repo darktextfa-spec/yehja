@@ -9,6 +9,8 @@ import {
   CATEGORIES, COUPONS, GATEWAYS, HERO_SLIDES, ORDERS, PRODUCTS, REVIEWS, TICKETS, TXNS, USERS, WALLET_TXS,
 } from '../data/seed'
 import { orderCode, uid } from '../lib/format'
+import { supabase, OWNER_PHONE } from '../lib/supabase'
+import { fetchRemoteCatalog, pushRemoteOrder } from '../lib/supabaseCatalog'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
 export interface GitCommit { id: string; at: number; message: string; author: string }
@@ -147,6 +149,8 @@ interface AppContextValue extends SiteState {
   updateContent: (patch: Partial<SiteContent>) => void
   saveAddresses: (userId: string, addresses: Address[]) => void
   updateProfile: (userId: string, patch: Partial<User>) => void
+  loginOtpSend: (phone: string) => Promise<{ ok: boolean; error?: string }>
+  loginOtpVerify: (phone: string, token: string) => Promise<{ ok: boolean; error?: string }>
   commitNow: (message: string) => void
   toggleAutoCommit: () => void
   resetDemo: () => void
@@ -175,6 +179,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (sessionId) localStorage.setItem('yehja-session', sessionId)
     else localStorage.removeItem('yehja-session')
   }, [sessionId])
+
+  // همگام‌سازی کاتالوگ با Supabase (در نبود آن، داده‌های داخل بستهٔ سایت استفاده می‌شود)
+  useEffect(() => {
+    let alive = true
+    fetchRemoteCatalog()
+      .then(({ products, categories }) => {
+        if (!alive) return
+        setState((s) => ({ ...s, products, categories }))
+      })
+      .catch((e) => console.warn('[yehja] remote catalog unavailable, using bundled data:', (e as Error)?.message ?? e))
+    return () => { alive = false }
+  }, [])
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'ok') => {
     const id = `t-${++toastId.current}`
@@ -227,7 +243,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: true }
   }
 
-  const logout = () => { setSessionId(null); toast('از حساب خارج شدید.') }
+  const loginOtpSend: AppContextValue['loginOtpSend'] = async (phone) => {
+    const digits = phone.trim().replace(/\D/g, '')
+    if (!/^09\d{9}$/.test(digits)) return { ok: false, error: 'شمارهٔ موبایل معتبر وارد کنید (مثل ۰۹۱۲۱۲۳۴۵۶۷).' }
+    const { error } = await supabase.auth.signInWithOtp({ phone: '+98' + digits.slice(1), options: { shouldCreateUser: true } })
+    if (error) return { ok: false, error: error.message }
+    toast('کد یک‌بارمصرف ارسال شد؛ چند لحظه صبر کنید.')
+    return { ok: true }
+  }
+
+  const loginOtpVerify: AppContextValue['loginOtpVerify'] = async (phone, token) => {
+    const digits = phone.trim().replace(/\D/g, '')
+    if (!/^09\d{9}$/.test(digits)) return { ok: false, error: 'شمارهٔ موبایل معتبر نیست.' }
+    if (!/^\d{4,8}$/.test(token.trim())) return { ok: false, error: 'کد را کامل وارد کنید.' }
+    const { data, error } = await supabase.auth.verifyOtp({ phone: '+98' + digits.slice(1), token: token.trim(), type: 'sms' })
+    if (error) return { ok: false, error: 'کد نادرست یا منقضی است. دوباره تلاش کنید.' }
+    const existing = state.users.find((u) => u.mobile === digits)
+    if (existing) {
+      if (existing.blocked) return { ok: false, error: 'این حساب مسدود شده است.' }
+      setSessionId(existing.id)
+      toast(`خوش آمدید، ${existing.name}`)
+      return { ok: true }
+    }
+    const u: User = {
+      id: data.session?.user.id ?? uid('u'), role: digits === OWNER_PHONE ? 'admin' : 'customer',
+      name: `کاربر ${digits.slice(-4)}`, email: `${digits}@otp.yehja.ir`, mobile: digits,
+      password: '', wallet: 0, blocked: false, createdAt: Date.now(), addresses: [],
+    }
+    setState((s) => ({ ...s, users: [...s.users, u] }))
+    setSessionId(u.id)
+    toast('ورود با موفقیت انجام شد.')
+    return { ok: true }
+  }
+
+  const logout = () => { supabase.auth.signOut().catch(() => undefined); setSessionId(null); toast('از حساب خارج شدید.') }
 
   const addToCart = (productId: string, qty = 1) => {
     setCart((c) => {
@@ -284,6 +333,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addressLine: input.addressLine, status: 'paid', trackingCode: '', note: '', createdAt: Date.now(),
     }
     const refId = input.gatewayId === 'wallet' ? 'WALLET-' + Date.now().toString().slice(-8) : `${input.gatewayId.slice(3).toUpperCase()}-${Math.floor(1e8 + Math.random() * 9e8)}`
+    void pushRemoteOrder({
+      id: order.id, code, userId: u.id, customerName: u.name, customerPhone: u.mobile,
+      total, paymentProvider: input.gatewayName,
+      payload: {
+        items: order.items, subtotal, shippingCost: input.shippingCost, shippingMethod: input.shippingMethodName,
+        discount: input.discount, couponCode: input.couponCode, installment: input.installment,
+        addressLine: input.addressLine, trackingCode: order.trackingCode, note: order.note, createdAt: order.createdAt,
+        note_local: 'وضعیت در دیتابیس: pending (گیت‌وی پرداخت واقعی هنوز وصل نشده است)',
+      },
+    })
     setState((s) => {
       const products = s.products.map((p) => {
         const line = cart.find((l) => l.productId === p.id)
@@ -501,7 +560,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     cart, currentUser, cartOpen, toasts, isAdmin,
     openCart: () => setCartOpen(true),
     closeCart: () => setCartOpen(false),
-    toast, login, register, logout,
+    toast, login, register, logout, loginOtpSend, loginOtpVerify,
     addToCart, removeFromCart, setQty, clearCart, toggleFavorite,
     validateCoupon, completeOrder, walletCharge,
     saveProduct, deleteProduct, updateOrder, refundOrder, saveCoupon, deleteCoupon,

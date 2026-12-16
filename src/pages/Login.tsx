@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
-import { LogIn, UserPlus, Eye, EyeOff, KeyRound, UserRound, Store } from 'lucide-react'
+import { LogIn, UserPlus, Eye, EyeOff, KeyRound, UserRound, Store, Smartphone, ShieldCheck } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import { cx, toFaDigits } from '../lib/format'
 
 export default function Login() {
-  const { login, register, toast } = useApp()
+  const { login, register, toast, loginOtpSend, loginOtpVerify } = useApp()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const next = params.get('next') ?? '/account'
@@ -17,6 +17,34 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [showPass, setShowPass] = useState(false)
   const [error, setError] = useState('')
+  const [otpPhone, setOtpPhone] = useState('')
+  const [otpCode, setOtpCode] = useState('')
+  const [otpStep, setOtpStep] = useState<'phone' | 'code'>('phone')
+  const [otpLoading, setOtpLoading] = useState(false)
+  const [otpError, setOtpError] = useState('')
+
+  const sendOtp = async () => {
+    setOtpError('')
+    setOtpLoading(true)
+    try {
+      const r = await loginOtpSend(otpPhone)
+      if (!r.ok) { setOtpError(r.error ?? 'ارسال کد ناموفق بود.'); return }
+      setOtpStep('code')
+    } finally {
+      setOtpLoading(false)
+    }
+  }
+  const verifyOtp = async () => {
+    setOtpError('')
+    setOtpLoading(true)
+    try {
+      const r = await loginOtpVerify(otpPhone, otpCode)
+      if (!r.ok) { setOtpError(r.error ?? 'تأیید ناموفق بود.'); return }
+      navigate(next, { replace: true })
+    } finally {
+      setOtpLoading(false)
+    }
+  }
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -101,6 +129,31 @@ export default function Login() {
             {mode === 'login' ? 'ورود به یه جا' : 'ساخت حساب کاربری'}
           </button>
         </form>
+
+        <div className="mt-4 border-t border-dashed border-brand-900/15 pt-4">
+          <p className="mb-2 flex items-center justify-center gap-1.5 text-center text-[10px] font-bold text-brand-800/60"><Smartphone size={13} /> ورود با کد پیامک (واقعی)</p>
+          {otpStep === 'phone' ? (
+            <div className="flex gap-2">
+              <input value={otpPhone} onChange={(e) => setOtpPhone(e.target.value)} inputMode="numeric" maxLength={11} placeholder="09121234567" dir="ltr" aria-label="شماره موبایل"
+                className="h-11 flex-1 rounded-2xl border border-brand-900/15 bg-cream px-3 text-left font-mono text-[12px] outline-none focus:border-brand-800" />
+              <button onClick={sendOtp} disabled={otpLoading}
+                className="h-11 rounded-2xl bg-brand-950 px-4 text-[11px] font-black text-saffron-300 transition hover:bg-brand-800 disabled:opacity-60">
+                {otpLoading ? '…' : 'ارسال کد'}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <input value={otpCode} onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" placeholder="کد ۶ رقمی" dir="ltr" autoComplete="one-time-code" aria-label="کد یک‌بارمصرف"
+                className="h-12 w-full rounded-2xl border border-brand-900/15 bg-cream px-3 text-center font-mono text-[15px] tracking-[0.5em] outline-none focus:border-brand-800" />
+              <button onClick={verifyOtp} disabled={otpLoading || otpCode.length < 4}
+                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl bg-brand-950 text-[11.5px] font-black text-saffron-300 transition hover:bg-brand-800 disabled:opacity-60">
+                <ShieldCheck size={15} /> {otpLoading ? '…' : 'تأیید و ورود'}
+              </button>
+              <button onClick={() => { setOtpStep('phone'); setOtpCode(''); setOtpError('') }} className="w-full text-center text-[9.5px] font-bold text-brand-800/55 hover:text-brand-900">تغییر شماره موبایل</button>
+            </div>
+          )}
+          {otpError && <p role="alert" className="mt-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-[10px] font-bold text-red-700">{otpError}</p>}
+        </div>
 
         <div className="mt-4 border-t border-dashed border-brand-900/15 pt-4">
           <p className="mb-2 text-center text-[10px] font-bold text-brand-800/60">ورود سریع با حساب آزمایشی:</p>
