@@ -198,3 +198,33 @@ export const emailApi = {
   broadcast: (subject: string, message: string) => call<{ sent: number; failed: number; skipped: number; note?: string }>('email_broadcast', undefined, { subject, message }),
   logs: () => call<{ logs: EmailLogRow[] }>('email_logs_list'),
 }
+
+/* ---------- public (no auth) — guest assistant ---------- */
+export interface PublicStoreFaq { id?: string; question?: string; answer?: string; category?: string }
+export interface PublicShippingMethod { id?: string; title?: string; cost?: number; description?: string; estimatedDays?: string; isActive?: boolean }
+export interface PublicStoreInfo {
+  storeName: string; slogan: string
+  supportMobile: string; supportHoursText: string
+  email: string; phone: string; address: string
+  deliveryEstimateText: string
+  announcementBar: string; announcementEnabled: boolean
+  freeShippingThreshold: number; defaultShippingCost: number
+  faqs: PublicStoreFaq[]
+  shippingMethods: PublicShippingMethod[]
+}
+async function callPublic<T>(action: string): Promise<T> {
+  const res = await fetch(`${FN_URL}?action=${encodeURIComponent(action)}`)
+  const text = await res.text()
+  let data: T & { error?: string }
+  try { data = JSON.parse(text) as T & { error?: string } } catch { throw new Error('پاسخ نامعتبر از سرور') }
+  if (!res.ok) throw new Error(data?.error || `خطای سرور (${res.status})`)
+  return data
+}
+export const storeInfoApi = {
+  get: () => callPublic<{ store: PublicStoreInfo }>('store_info'),
+}
+export interface MyOrderItem { title: string; qty: number }
+export interface MyOrder { id: string; order_number: string; total_amount: number; status: string; payment_status: string; created_at: string; items: MyOrderItem[] }
+export const myOrdersApi = {
+  list: () => call<{ orders: MyOrder[] }>('my_orders'),
+}

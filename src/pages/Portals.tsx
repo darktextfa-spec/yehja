@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   ShieldCheck, LayoutDashboard, ShoppingCart, Package, Users, LogOut, Plus, Ban,
   CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound,
-  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail,
+  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { profileApi, teamApi, type RemoteProfile } from '../lib/adminApi'
@@ -14,6 +14,7 @@ import Dashboard from './admin/Dashboard'
 import OrdersAdmin from './admin/OrdersAdmin'
 import ProductsAdmin from './admin/ProductsAdmin'
 import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel, EmailPanel } from './AdminRemote'
+import OwnerAssistant from './admin/OwnerAssistant'
 
 type PortalKind = 'owner' | 'admin' | 'seller'
 
@@ -138,6 +139,7 @@ function PortalShell({ kind }: { kind: PortalKind }) {
 const TABS: Record<PortalKind, { id: string; label: string; icon: React.ReactNode }[]> = {
   owner: [
     { id: 'overview', label: 'نمای کلی', icon: <LayoutDashboard size={15} /> },
+    { id: 'assistant', label: 'دستیار هوشمند', icon: <Bot size={15} /> },
     { id: 'orders', label: 'سفارش‌ها', icon: <ShoppingCart size={15} /> },
     { id: 'products', label: 'محصولات', icon: <Package size={15} /> },
     { id: 'categories', label: 'دسته‌ها', icon: <FolderTree size={15} /> },
@@ -205,6 +207,7 @@ function PortalChrome({ kind, profile, onSignOut }: { kind: PortalKind; profile:
         {tab === 'orders' && (kind === 'seller'
           ? <OrdersAdmin allowedStatuses={['processing', 'shipped', 'delivered']} />
           : <OrdersAdmin />)}
+        {tab === 'assistant' && kind === 'owner' && <OwnerAssistant />}
         {tab === 'products' && <ProductsAdmin restricted={kind === 'seller'} />}
         {tab === 'categories' && kind !== 'seller' && <CategoriesPanel />}
         {tab === 'coupons' && kind !== 'seller' && <CouponsPanel />}

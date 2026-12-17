@@ -234,6 +234,32 @@ Deno.serve(async (req: Request) => {
   const action = url.searchParams.get('action') || 'health'
   if (action === 'health') return json({ ok: true, service: 'yehja-admin-api' })
 
+  // Public, read-only storefront facts for the guest assistant. Whitelisted keys only — never secrets.
+  if (action === 'store_info' && req.method === 'GET') {
+    const [miscRes, setRes] = await Promise.all([
+      rest('yehja_misc?key=in.(faqs,shippingMethods)&select=key,data'),
+      rest('yehja_settings?id=eq.main&select=data&limit=1'),
+    ])
+    const miscRows = (miscRes.ok ? await miscRes.json() : []) as { key: string; data: unknown }[]
+    const setRows = setRes.ok ? await setRes.json() : []
+    const sd = (setRows?.[0]?.data ?? {}) as Record<string, unknown>
+    const str = (v: unknown, m: number) => (typeof v === 'string' ? v.slice(0, m) : (typeof v === 'number' ? String(v).slice(0, m) : ''))
+    const arr = (k: string, max: number) => { const r = miscRows.find((x) => x.key === k); return Array.isArray(r?.data) ? (r.data as unknown[]).slice(0, max) : [] }
+    return json({
+      store: {
+        storeName: str(sd.storeName, 60), slogan: str(sd.slogan, 120),
+        supportMobile: str(sd.supportMobile, 20), supportHoursText: str(sd.supportHoursText, 80),
+        email: str(sd.email, 80), phone: str(sd.phone, 20), address: str(sd.address, 200),
+        deliveryEstimateText: str(sd.deliveryEstimateText, 120),
+        announcementBar: str(sd.announcementBar, 200), announcementEnabled: sd.announcementEnabled !== false,
+        freeShippingThreshold: Number(sd.freeShippingThreshold ?? 0) || 0,
+        defaultShippingCost: Number(sd.defaultShippingCost ?? 0) || 0,
+        faqs: arr('faqs', 40),
+        shippingMethods: arr('shippingMethods', 12),
+      },
+    })
+  }
+
   let authRes: { error?: Response; user?: { id: string }; phone?: string; profile?: Record<string, unknown>; token?: string }
   try {
     authRes = await authenticate(req, cors)
@@ -310,6 +336,27 @@ Deno.serve(async (req: Request) => {
       const updRows = upd.ok ? await upd.json() : []
       if (!upd.ok || updRows.length !== 1) return json({ error: 'sync failed' }, 500)
       return json({ ok: true, phone: freshPhone, profile: pub(updRows[0]) })
+    }
+
+    // ---------------- self-service: own order tracking (assistant) ----------------
+    if (action === 'my_orders' && req.method === 'GET') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const res = await rest('yehja_orders?select=id,order_number,total_amount,status,payment_status,created_at,data&customer_phone=eq.' + encodeURIComponent(phone) + '&order=created_at.desc&limit=5')
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      const rows = (await res.json()) as { id: string; order_number: string | null; total_amount: number | null; status: string | null; payment_status: string | null; created_at: string; data: Record<string, unknown> | null }[]
+      const orders = rows.map((o) => ({
+        id: o.id,
+        order_number: o.order_number ?? '',
+        total_amount: Number(o.total_amount ?? 0),
+        status: o.status ?? 'pending',
+        payment_status: o.payment_status ?? 'pending',
+        created_at: o.created_at,
+        items: (Array.isArray(o?.data?.items) ? (o.data!.items as unknown[]) : []).slice(0, 20).map((it) => {
+          const r = it as Record<string, unknown>
+          return { title: String(r?.title ?? '').slice(0, 120), qty: Number(r?.qty ?? 1) || 1 }
+        }),
+      }))
+      return json({ orders })
     }
 
     // ---------------- management (role-aware) ----------------
