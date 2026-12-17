@@ -24,7 +24,7 @@ export default function Footer() {
 
       <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 md:grid-cols-4">
         <div>
-          <div className="flex items-center gap-2"><LogoMark size={40} /><span className="text-2xl font-black text-cream">یه<span className="text-saffron-400">جا</span></span></div>
+          <div className="flex items-center gap-2"><span className="inline-flex rounded-2xl bg-white/95 p-1"><LogoMark size={40} /></span><span className="text-2xl font-black text-cream">یه<span className="text-saffron-400">جا</span></span></div>
           <p className="mt-2 text-[11.5px] leading-6 text-cream/70">{content.aboutText.slice(0, 130)}…</p>
           <div className="mt-3 flex gap-2 text-[11px]" dir="ltr">
             {[content.socials.instagram && '📷 ' + content.socials.instagram, content.socials.telegram && '✈️ ' + content.socials.telegram, content.socials.linkedin && '💼 ' + content.socials.linkedin].filter(Boolean).map((s, i) => (
