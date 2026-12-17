@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { AppProvider } from './store/AppContext'
 import Header from './components/Header'
 import Footer from './components/Footer'
@@ -45,6 +45,21 @@ function RouteMeta() {
   return null
 }
 
+/** /#/shop → /shop : لینک‌های قدیمی هش‌روت را با ۳۰۱ نرم به مسیر واقعی منتقل می‌کند */
+function HashRedirect() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  useEffect(() => {
+    const h = window.location.hash
+    if (h.startsWith('#/')) {
+      const path = h.slice(1) || '/'
+      navigate(path + window.location.search, { replace: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  return null
+}
+
 function ScrollToTop() {
   const { pathname, search } = useLocation()
   useEffect(() => { window.scrollTo(0, 0) }, [pathname, search])
@@ -57,6 +72,7 @@ export default function App() {
       <BrowserRouter>
         <ScrollToTop />
         <RouteMeta />
+        <HashRedirect />
         <div className="flex min-h-screen flex-col bg-cream font-vazir text-brand-950">
           <Header />
           <main className="flex-1">
