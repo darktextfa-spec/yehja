@@ -11,7 +11,7 @@ import ProductDetail from './pages/ProductDetail'
 import Checkout from './pages/Checkout'
 import Login from './pages/Login'
 import Account from './pages/Account'
-import Admin from './pages/Admin'
+import { OwnerPortal, AdminPortal, SellerPortal } from './pages/Portals'
 import { About, Contact, Terms, NotFound } from './pages/Static'
 
 function ScrollToTop() {
@@ -35,7 +35,10 @@ export default function App() {
               <Route path="/checkout" element={<Checkout />} />
               <Route path="/login" element={<Login />} />
               <Route path="/account" element={<Account />} />
-              <Route path="/admin" element={<Admin />} />
+              <Route path="/yehja-own-7q9x2-k4vm" element={<OwnerPortal />} />
+              <Route path="/yehja-adm-3n8f6-t2pw" element={<AdminPortal />} />
+              <Route path="/yehja-sel-9m4q8-v6dk" element={<SellerPortal />} />
+              <Route path="/admin" element={<NotFound />} />
               <Route path="/about" element={<About />} />
               <Route path="/contact" element={<Contact />} />
               <Route path="/terms" element={<Terms />} />

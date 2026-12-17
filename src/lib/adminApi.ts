@@ -114,3 +114,14 @@ export const profileApi = {
   update: (patch: RemoteProfilePatch) => call<{ profile: RemoteProfile }>('profile_update', undefined, patch),
   syncPhone: () => call<{ ok: boolean; phone: string; profile?: RemoteProfile }>('profile_sync_phone', undefined, {}),
 }
+
+export const teamApi = {
+  list: () => call<{ users: RemoteProfile[] }>('team_list'),
+  create: (body: { phone: string; first_name: string; last_name: string; password: string; role: 'admin' | 'seller' | 'customer' }) =>
+    call<{ user: RemoteProfile }>('team_create', undefined, body),
+  update: (id: string, patch: { first_name?: string; last_name?: string; email?: string }) =>
+    call<{ user: RemoteProfile }>('team_update', undefined, { id, ...patch }),
+  setBlocked: (id: string, blocked: boolean) => call<{ user: RemoteProfile }>('team_set_blocked', undefined, { id, blocked }),
+  setRole: (id: string, role: 'customer' | 'seller' | 'admin') => call<{ user: RemoteProfile }>('team_set_role', undefined, { id, role }),
+  resetPassword: (id: string, password: string) => call<{ ok: boolean }>('team_reset_password', undefined, { id, password }),
+}

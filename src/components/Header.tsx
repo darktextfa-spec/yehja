@@ -1,12 +1,12 @@
 import React from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Heart, Search, ShoppingCart, UserRound, ShieldCheck, Package, PhoneCall, LogOut } from 'lucide-react'
+import { Heart, Search, ShoppingCart, UserRound, Package, PhoneCall, LogOut } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import { cx, toFaDigits } from '../lib/format'
 import LogoMark from './LogoMark'
 
 export default function Header() {
-  const { cart, openCart, currentUser, isAdmin, categories, content, logout } = useApp()
+  const { cart, openCart, currentUser, categories, content, logout } = useApp()
   const navigate = useNavigate()
   const location = useLocation()
   const [q, setQ] = React.useState('')
@@ -65,12 +65,6 @@ export default function Header() {
                 <Link to="/account?tab=favorites" title="علاقه‌مندی‌ها" aria-label="علاقه‌مندی‌ها"
                   className="hidden h-11 w-11 items-center justify-center rounded-2xl border border-brand-900/10 bg-white text-brand-900 transition hover:border-saffron-500 hover:text-saffron-600 sm:flex">
                   <Heart size={19} />
-                </Link>
-              )}
-              {isAdmin && (
-                <Link to="/admin" title="پنل مدیریت"
-                  className="hidden h-11 items-center gap-1.5 rounded-2xl border border-brand-800/20 bg-brand-900 px-3 text-xs font-bold text-cream transition hover:bg-brand-800 md:flex">
-                  <ShieldCheck size={16} /> پنل مدیریت
                 </Link>
               )}
               <Link to={currentUser ? '/account' : '/login'}

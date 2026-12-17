@@ -233,10 +233,17 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, phone: freshPhone, profile: pub(updRows[0]) })
     }
 
-    // ---------------- owner-only management ----------------
-    if (profile?.role !== 'owner') return json({ error: 'forbidden: owner only' }, 403)
+    // ---------------- management (role-aware) ----------------
+    const role = String(profile?.role ?? 'customer')
+    const isOwner = role === 'owner'
+    const isAdmin = isOwner || role === 'admin'
+    const isSeller = role === 'seller'
+    if (!isOwner && !isAdmin && !isSeller) return json({ error: 'forbidden' }, 403)
+    const TEAM_ACTIONS = new Set(['team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password'])
+    if (TEAM_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
 
     if (req.method === 'GET' && action === 'stats') {
+      if (!isAdmin) return json({ error: 'forbidden' }, 403)
       const [ordersRes, productsRes, pendingRes] = await Promise.all([
         rest('yehja_orders?select=total_amount'),
         rest('yehja_products?select=id'),
@@ -264,6 +271,9 @@ Deno.serve(async (req: Request) => {
       const body = await req.json().catch(() => ({}))
       const allowed = ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded']
       if (!body?.id || !allowed.includes(body?.status)) return json({ error: 'id and a valid status are required' }, 400)
+      if (!isAdmin && !['processing', 'shipped', 'delivered'].includes(String(body.status))) {
+        return json({ error: 'forbidden: seller can only set processing, shipped or delivered' }, 403)
+      }
       const res = await rest('yehja_orders?id=eq.' + encodeURIComponent(String(body.id)), {
         method: 'PATCH',
         body: JSON.stringify({ status: body.status, updated_at: new Date().toISOString() }),
@@ -319,12 +329,156 @@ Deno.serve(async (req: Request) => {
         const rows = (await readRes.json()) as { data: Record<string, unknown> | null }[]
         patch['data'] = { ...(rows[0]?.data ?? {}), listPrice: newPrice }
       }
+      if (!isAdmin) {
+        for (const k of Object.keys(patch)) {
+          if (!['price', 'stock', 'is_active', 'updated_at', 'data'].includes(k)) delete patch[k]
+        }
+      }
       const res = await rest('yehja_products?id=eq.' + id, {
         method: 'PATCH',
         body: JSON.stringify(patch),
         headers: { Prefer: 'return=minimal' },
       })
       if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ ok: true })
+    }
+
+    // ---------------- team management (owner only) ----------------
+    if (action === 'team_list' && req.method === 'GET') {
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? '200') || 200, 1), 500)
+      const res = await rest(`yehja_users?select=${COLS}&order=created_at.desc&limit=${limit}`)
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      const rows = await res.json()
+      return json({ users: (rows as Record<string, unknown>[]).map(pub) })
+    }
+
+    if (action === 'team_create' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const kind = body?.role === 'admin' || body?.role === 'seller' || body?.role === 'customer' ? String(body.role) : null
+      if (!kind) return json({ error: 'role must be admin, seller or customer' }, 400)
+      const d = normalizePhone(body?.phone)
+      if (!d) return json({ error: 'شمارهٔ موبایل معتبر نیست.' }, 400)
+      const fn = s(body?.first_name, 80) ?? ''
+      const ln = s(body?.last_name, 80) ?? ''
+      const name = (fn + ' ' + ln).trim()
+      if (!name) return json({ error: 'نام و نام خانوادگی لازم است.' }, 400)
+      const password = typeof body?.password === 'string' ? body.password : ''
+      if (password.length < 6) return json({ error: 'رمز باید حداقل ۶ کاراکتر باشد.' }, 400)
+      if (password.length > 128) return json({ error: 'رمز خیلی بلند است.' }, 400)
+      const aRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+        method: 'POST',
+        headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '+98' + d.slice(1), password, phone_confirm: true, user_metadata: { first_name: fn, last_name: ln, role: kind } }),
+      })
+      const aJson = await aRes.json().catch(() => ({}))
+      const newId = aJson?.id ? String(aJson.id) : ''
+      if (!aRes.ok || !newId) {
+        return json({ error: 'ساخت کاربر Auth ناموفق بود: ' + String(aJson?.message ?? aRes.status) }, 400)
+      }
+      const row = { id: newId, auth_user_id: newId, phone: d, name, first_name: fn, last_name: ln, role: kind, wallet_balance: 0, data: {} }
+      const iRes = await rest('yehja_users', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=representation' } })
+      const iRows = iRes.ok ? await iRes.json() : []
+      if (!iRes.ok || iRows.length !== 1) {
+        await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${newId}`, {
+          method: 'DELETE',
+          headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+        }).catch(() => undefined)
+        return json({ error: 'ثبت پروفایل ناموفق بود؛ عملیات برگشت داده شد.' }, 500)
+      }
+      return json({ user: pub(iRows[0]) })
+    }
+
+    if (action === 'team_update' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 64)
+      if (!id) return json({ error: 'id required' }, 400)
+      const readRes = await rest(`yehja_users?select=first_name,last_name&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const readRows = readRes.ok ? await readRes.json() : []
+      if (readRows.length !== 1) return json({ error: 'user not found' }, 404)
+      const fn = s(body?.first_name, 80)
+      const ln = s(body?.last_name, 80)
+      const patch: Record<string, unknown> = {}
+      const nf = fn !== undefined ? fn : String(readRows[0].first_name ?? '')
+      const nl = ln !== undefined ? ln : String(readRows[0].last_name ?? '')
+      const full = (nf + ' ' + nl).trim()
+      if (fn !== undefined) patch.first_name = fn
+      if (ln !== undefined) patch.last_name = ln
+      if (full) patch.name = full
+      if (body?.email !== undefined) {
+        const em = typeof body.email === 'string' ? body.email.trim() : ''
+        if (!em) patch.email = null
+        else if (!isEmail(em)) return json({ error: 'ایمیل معتبر نیست.' }, 400)
+        else patch.email = em
+      }
+      if (Object.keys(patch).length === 0) return json({ error: 'چیزی برای تغییر نیست.' }, 400)
+      const res = await rest(`yehja_users?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+        headers: { Prefer: 'return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('team update failed: ' + res.status)
+      return json({ user: pub(rows[0]) })
+    }
+
+    if (action === 'team_set_blocked' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 64)
+      if (!id) return json({ error: 'id required' }, 400)
+      if (typeof body?.blocked !== 'boolean') return json({ error: 'blocked must be a boolean' }, 400)
+      const readRes = await rest(`yehja_users?select=role&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const readRows = readRes.ok ? await readRes.json() : []
+      if (readRows.length !== 1) return json({ error: 'user not found' }, 404)
+      if (String(readRows[0].role) === 'owner') return json({ error: 'حساب مالک را نمی‌توان مسدود کرد.' }, 400)
+      const res = await rest(`yehja_users?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_blocked: body.blocked }),
+        headers: { Prefer: 'return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('team block failed: ' + res.status)
+      return json({ user: pub(rows[0]) })
+    }
+
+    if (action === 'team_set_role' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 64)
+      if (!id) return json({ error: 'id required' }, 400)
+      const kind = ['customer', 'seller', 'admin'].includes(String(body?.role)) ? String(body.role) : null
+      if (!kind) return json({ error: 'role must be customer, seller or admin' }, 400)
+      const readRes = await rest(`yehja_users?select=role&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const readRows = readRes.ok ? await readRes.json() : []
+      if (readRows.length !== 1) return json({ error: 'user not found' }, 404)
+      if (String(readRows[0].role) === 'owner') return json({ error: 'نقش مالک قابل تغییر نیست.' }, 400)
+      const res = await rest(`yehja_users?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role: kind }),
+        headers: { Prefer: 'return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('team role failed: ' + res.status)
+      return json({ user: pub(rows[0]) })
+    }
+
+    if (action === 'team_reset_password' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 64)
+      if (!id) return json({ error: 'id required' }, 400)
+      const password = typeof body?.password === 'string' ? body.password : ''
+      if (password.length < 6) return json({ error: 'رمز باید حداقل ۶ کاراکتر باشد.' }, 400)
+      if (password.length > 128) return json({ error: 'رمز خیلی بلند است.' }, 400)
+      const readRes = await rest(`yehja_users?select=auth_user_id,role&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const readRows = readRes.ok ? await readRes.json() : []
+      if (readRows.length !== 1) return json({ error: 'user not found' }, 404)
+      const authId = readRows[0].auth_user_id ? String(readRows[0].auth_user_id) : ''
+      if (!authId) return json({ error: 'این کاربر به حساب Auth متصل نیست؛ با رمز وارد شوید قابل استفاده نیست.' }, 400)
+      if (String(readRows[0].role) === 'owner') return json({ error: 'رمز مالک از همین‌جا قابل بازنشانی نیست؛ از پروفایل خودتان استفاده کنید.' }, 400)
+      const aRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${authId}`, {
+        method: 'PUT',
+        headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      })
+      if (!aRes.ok) return json({ error: 'بازنشانی رمز ناموفق بود.' }, 400)
       return json({ ok: true })
     }
 

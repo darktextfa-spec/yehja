@@ -11,7 +11,7 @@ interface Draft {
   featured?: boolean
 }
 
-export default function ProductsAdmin() {
+export default function ProductsAdmin({ restricted }: { restricted?: boolean }) {
   const [products, setProducts] = useState<RemoteProduct[]>([])
   const [q, setQ] = useState('')
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -66,7 +66,7 @@ export default function ProductsAdmin() {
       {state === 'error' && (
         <div className="flex items-start gap-2 rounded-3xl border border-amber-300 bg-amber-50 p-4 text-[11px] leading-7 text-amber-900">
           <ShieldAlert size={18} className="mt-0.5 shrink-0" />
-          <div><b>این بخش فقط با ورود پیامکی مدیر باز می‌شود.</b><br />{error}</div>
+          <div><b>این بخش فقط برای حساب‌های مجاز باز می‌شود.</b><br />{error}</div>
         </div>
       )}
 
@@ -99,8 +99,10 @@ export default function ProductsAdmin() {
                 return (
                   <tr key={p.id} className="hover:bg-brand-50/40">
                     <td className="px-3 py-2">
-                      <input value={m.title} onChange={(e) => patchDraft(p.id, { title: e.target.value })} aria-label="عنوان محصول"
-                        className="h-9 w-56 rounded-xl border border-transparent bg-transparent px-2 text-[10px] font-bold outline-none transition hover:border-brand-900/15 focus:border-saffron-500 focus:bg-cream" />
+                      {restricted
+                        ? <span className="block h-9 w-56 px-2 pt-2 text-[10px] font-bold leading-6">{m.title}</span>
+                        : <input value={m.title} onChange={(e) => patchDraft(p.id, { title: e.target.value })} aria-label="عنوان محصول"
+                        className="h-9 w-56 rounded-xl border border-transparent bg-transparent px-2 text-[10px] font-bold outline-none transition hover:border-brand-900/15 focus:border-saffron-500 focus:bg-cream" />}
                       <span className="block px-2 font-mono text-[8.5px] text-brand-800/45" dir="ltr">{p.id}</span>
                     </td>
                     <td className="px-3 py-2 text-[9px] text-brand-800/70" dir="ltr">{(p.category_id ?? '—').replace(/^cat-/, '')}</td>
@@ -115,9 +117,11 @@ export default function ProductsAdmin() {
                       </button>
                     </td>
                     <td className="px-3 py-2">
-                      <button onClick={() => patchDraft(p.id, { featured: !m.featured })} aria-label="تغییر وضعیت ویژه" aria-pressed={m.featured}>
+                      {restricted
+                        ? <Star size={17} className={m.featured ? 'fill-saffron-400 text-saffron-500' : 'text-slate-200'} />
+                        : <button onClick={() => patchDraft(p.id, { featured: !m.featured })} aria-label="تغییر وضعیت ویژه" aria-pressed={m.featured}>
                         <Star size={17} className={m.featured ? 'fill-saffron-400 text-saffron-500' : 'text-slate-300'} />
-                      </button>
+                      </button>}
                     </td>
                     <td className="px-3 py-2">
                       <button onClick={() => save(p)} disabled={!dirty || saving} aria-label="ذخیره"
