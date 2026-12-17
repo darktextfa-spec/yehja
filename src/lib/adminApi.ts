@@ -1,3 +1,4 @@
+import type { Role } from '../types'
 import { supabase } from './supabase'
 
 // Owner-only admin API (Supabase Edge Function) backed by the service role.
@@ -26,7 +27,9 @@ async function call<T>(action: string, params?: Record<string, string>, body?: u
       code === 'missing token' || code === 'invalid token'
         ? 'برای دیدن این بخش، با «ورود با کد پیامک» به‌عنوان مدیر وارد شوید.'
         : code === 'forbidden: owner only'
-          ? 'این بخش فقط برای شماره موبایل مالک فروشگاه است.' : code || `خطای سرور (${res.status})`
+          ? 'این بخش فقط برای شماره موبایل مالک فروشگاه است.'
+          : code === 'blocked'
+            ? 'حساب شما مسدود شده است.' : code || `خطای سرور (${res.status})`
     throw new Error(fa)
   }
   return data
@@ -80,4 +83,34 @@ export const adminApi = {
   updateOrderData: (id: string, patch: { trackingCode?: string; note?: string }) => call<{ ok: boolean }>('update_order_data', undefined, { id, ...patch }),
   products: (q?: string) => call<{ products: RemoteProduct[] }>('products', q ? { q } : {}),
   updateProduct: (patch: Partial<RemoteProduct> & { id: string }) => call<{ ok: boolean }>('update_product', undefined, patch),
+}
+
+export interface RemoteProfile {
+  id: string
+  phone: string | null
+  name: string
+  first_name: string
+  last_name: string
+  email: string
+  role: Role
+  wallet_balance: number
+  is_blocked: boolean
+  province: string
+  city: string
+  address: string
+  postal_code: string
+}
+export interface RemoteProfilePatch {
+  first_name?: string
+  last_name?: string
+  email?: string
+  province?: string
+  city?: string
+  address?: string
+  postal_code?: string
+}
+export const profileApi = {
+  get: () => call<{ profile: RemoteProfile }>('profile_get'),
+  update: (patch: RemoteProfilePatch) => call<{ profile: RemoteProfile }>('profile_update', undefined, patch),
+  syncPhone: () => call<{ ok: boolean; phone: string; profile?: RemoteProfile }>('profile_sync_phone', undefined, {}),
 }

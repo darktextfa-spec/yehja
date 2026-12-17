@@ -1,0 +1,336 @@
+// Admin API for Yehja store — owner-only management + self-service profile API.
+// Auth: caller presents a Supabase Auth access_token (phone OTP). Verified via /auth/v1/user.
+// Management actions require yehja_users.role === 'owner' (row matched by auth_user_id).
+// profile_* actions work for any signed-in user; each can only read/update their own row.
+// Written without regex escapes so the JSON payload needs no manual escaping.
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
+const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+
+const ALLOWED_ORIGINS = new Set([
+  'https://yehja.ir',
+  'https://www.yehja.ir',
+])
+
+function corsFor(req: Request): Record<string, string> {
+  const origin = req.headers.get('origin') ?? ''
+  return {
+    ...(ALLOWED_ORIGINS.has(origin)
+      ? { 'Access-Control-Allow-Origin': origin }
+      : {}),
+    'Access-Control-Allow-Headers': 'authorization, content-type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    Vary: 'Origin',
+  }
+}
+const jsonWith = (c: Record<string, string>, body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...c, 'Content-Type': 'application/json; charset=utf-8' } })
+
+function normalizePhone(p?: string | null): string | null {
+  if (!p) return null
+  let s = String(p).replace(/[^0-9+]/g, '')
+  if (s.startsWith('+98')) s = '0' + s.slice(3)
+  else if (s.startsWith('98')) s = '0' + s.slice(2)
+  if (s.length === 11 && s.startsWith('09')) return s
+  return null
+}
+
+function bearerToken(req: Request): string {
+  const raw = req.headers.get('authorization') || ''
+  if (raw.length > 7 && raw.slice(0, 7).toLowerCase() === 'bearer ') return raw.slice(7).trim()
+  return ''
+}
+
+const svcHeaders = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' }
+
+async function rest(path: string, init?: RequestInit): Promise<Response> {
+  return fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...init, headers: { ...svcHeaders, ...(init?.headers ?? {}) } })
+}
+
+const COLS = 'id,auth_user_id,phone,name,first_name,last_name,email,role,wallet_balance,is_blocked,province,city,address,postal_code'
+
+// Look up the caller profile by EXACT auth link only. Never rebind by phone:
+// management access is granted solely from the row stored with this auth_user_id + owner role.
+async function findProfile(userId: string) {
+  const r1 = await rest(`yehja_users?select=${COLS}&auth_user_id=eq.${userId}&limit=1`)
+  const rows1 = r1.ok ? await r1.json() : []
+  return rows1[0] ?? null
+}
+
+async function autoProvision(userId: string, phone: string) {
+  // self-service signups are always plain customers; staff roles are granted explicitly
+  const row: Record<string, unknown> = {
+    id: userId,
+    auth_user_id: userId,
+    phone,
+    name: 'کاربر ' + phone.slice(-4),
+    role: 'customer',
+    wallet_balance: 0,
+    data: {},
+  }
+  const r = await rest('yehja_users', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=representation' } })
+  const rows = r.ok ? await r.json() : []
+  if (!r.ok || rows.length !== 1) throw new Error('profile provision failed: ' + r.status)
+  return rows[0]
+}
+
+async function authenticate(req: Request, c: Record<string, string>) {
+  const token = bearerToken(req)
+  const json = (b: unknown, st = 200) => jsonWith(c, b, st)
+  if (!token) return { error: json({ error: 'missing token' }, 401) as Response }
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` } })
+  if (!res.ok) return { error: json({ error: 'invalid token' }, 401) }
+  const user = await res.json()
+  const phone = normalizePhone(user?.phone)
+  if (!phone) return { error: json({ error: 'no phone on account' }, 403) }
+  let profile = await findProfile(String(user.id))
+  if (!profile) profile = await autoProvision(String(user.id), phone)
+  return { user, phone, profile, token }
+}
+
+const pub = (p: Record<string, unknown>) => ({
+  id: p.id,
+  phone: p.phone ?? null,
+  name: p.name ?? '',
+  first_name: p.first_name ?? '',
+  last_name: p.last_name ?? '',
+  email: p.email ?? '',
+  role: p.role ?? 'customer',
+  wallet_balance: Number(p.wallet_balance ?? 0),
+  is_blocked: !!p.is_blocked,
+  province: p.province ?? '',
+  city: p.city ?? '',
+  address: p.address ?? '',
+  postal_code: p.postal_code ?? '',
+})
+
+const s = (v: unknown, max: number): string | undefined =>
+  typeof v === 'string' ? v.trim().slice(0, max) : undefined
+
+// Normalize Persian and Arabic digits to ASCII.
+const FA_D = '۰۱۲۳۴۵۶۷۸۹'
+const AR_D = '٠١٢٣٤٥٦٧٨٩'
+const toAsciiDigits = (input: string): string =>
+  [...input].map((ch) => {
+    const fa = FA_D.indexOf(ch)
+    if (fa >= 0) return String(fa)
+    const ar = AR_D.indexOf(ch)
+    if (ar >= 0) return String(ar)
+    return ch
+  }).join('')
+
+const POSTAL_RE = /^[0-9]{10}$/
+// Returns undefined for non-string input, '' to clear, the 10-digit string when valid, null when invalid.
+const cleanPostal = (v: unknown): string | null | undefined => {
+  if (typeof v !== 'string') return undefined
+  const d = toAsciiDigits(v).trim().replace(/-/g, '').replace(/ /g, '')
+  if (!d) return ''
+  return POSTAL_RE.test(d) ? d : null
+}
+
+const isEmail = (e: string): boolean => {
+  if (e.length > 254) return false
+  const at = e.indexOf('@')
+  if (at <= 0 || at !== e.lastIndexOf('@')) return false
+  const local = e.slice(0, at)
+  const domain = e.slice(at + 1)
+  if (!local || !domain) return false
+  if (local.includes(' ') || domain.includes(' ')) return false
+  const dot = domain.lastIndexOf('.')
+  if (dot <= 0 || dot >= domain.length - 2) return false
+  for (const label of domain.split('.')) {
+    if (!label || label.startsWith('-') || label.endsWith('-')) return false
+  }
+  return true
+}
+
+Deno.serve(async (req: Request) => {
+  const cors = corsFor(req)
+  const json = (b: unknown, st = 200) => jsonWith(cors, b, st)
+
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
+
+  const url = new URL(req.url)
+  const action = url.searchParams.get('action') || 'health'
+  if (action === 'health') return json({ ok: true, service: 'yehja-admin-api' })
+
+  let authRes: { error?: Response; user?: { id: string }; phone?: string; profile?: Record<string, unknown>; token?: string }
+  try {
+    authRes = await authenticate(req, cors)
+  } catch (err) {
+    console.error('authenticate failed', err)
+    return json({ error: 'auth failed' }, 500)
+  }
+  if (authRes.error) return authRes.error
+  const { user, phone, profile, token } = authRes as { user: { id: string }; phone: string; profile: Record<string, unknown>; token: string }
+  const blocked = !!profile?.is_blocked
+
+  try {
+    // ---------------- self-service profile (any signed-in user) ----------------
+    if (action === 'profile_get' && req.method === 'GET') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      return json({ profile: pub(profile) })
+    }
+
+    if (action === 'profile_update' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({}))
+      const patch: Record<string, unknown> = {}
+      const f = s(body?.first_name, 80)
+      const l = s(body?.last_name, 80)
+      const prov = s(body?.province, 80)
+      const city = s(body?.city, 80)
+      const addr = s(body?.address, 500)
+      if (f !== undefined) patch.first_name = f
+      if (l !== undefined) patch.last_name = l
+      if (prov !== undefined) patch.province = prov
+      if (city !== undefined) patch.city = city
+      if (addr !== undefined) patch.address = addr
+      if (f !== undefined || l !== undefined) {
+        const nf = f ?? String(profile.first_name ?? '')
+        const nl = l ?? String(profile.last_name ?? '')
+        const full = `${nf} ${nl}`.trim()
+        if (full) patch.name = full
+      }
+      if (body?.email !== undefined) {
+        const e = typeof body.email === 'string' ? body.email.trim() : ''
+        if (!e) patch.email = null
+        else if (!isEmail(e)) return json({ error: 'ایمیل معتبر نیست.' }, 400)
+        else patch.email = e
+      }
+      if (body?.postal_code !== undefined) {
+        const p = cleanPostal(body.postal_code)
+        if (p === null) return json({ error: 'کدپستی باید ۱۰ رقم باشد.' }, 400)
+        patch.postal_code = p ? p : null
+      }
+      if (Object.keys(patch).length === 0) return json({ error: 'چیزی برای ذخیره نیست.' }, 400)
+      const res = await rest(`yehja_users?auth_user_id=eq.${user.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+        headers: { Prefer: 'return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('profile update failed: ' + res.status)
+      return json({ profile: pub(rows[0]) })
+    }
+
+    if (action === 'profile_sync_phone' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      // Re-read the live auth user (DB lookup, not JWT claims) — accurate right after a phone change.
+      const rfresh = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` } })
+      const fresh = rfresh.ok ? await rfresh.json() : null
+      const freshPhone = normalizePhone(fresh?.phone)
+      if (!freshPhone) return json({ error: 'شمارهٔ جدید در حساب Auth ثبت نشد.' }, 400)
+      if (freshPhone === profile.phone) return json({ ok: true, phone: freshPhone, profile: pub(profile) })
+      const upd = await rest(`yehja_users?auth_user_id=eq.${user.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ phone: freshPhone }),
+        headers: { Prefer: 'return=representation' },
+      })
+      const updRows = upd.ok ? await upd.json() : []
+      if (!upd.ok || updRows.length !== 1) return json({ error: 'sync failed' }, 500)
+      return json({ ok: true, phone: freshPhone, profile: pub(updRows[0]) })
+    }
+
+    // ---------------- owner-only management ----------------
+    if (profile?.role !== 'owner') return json({ error: 'forbidden: owner only' }, 403)
+
+    if (req.method === 'GET' && action === 'stats') {
+      const [ordersRes, productsRes, pendingRes] = await Promise.all([
+        rest('yehja_orders?select=total_amount'),
+        rest('yehja_products?select=id'),
+        rest('yehja_orders?select=id&status=eq.pending'),
+      ])
+      if (!ordersRes.ok || !productsRes.ok || !pendingRes.ok) throw new Error('rest failure')
+      const orders = (await ordersRes.json()) as { total_amount: number | null }[]
+      const products = (await productsRes.json()) as { id: string }[]
+      const pending = (await pendingRes.json()) as { id: string }[]
+      const revenue = orders.reduce((s2, r) => s2 + Number(r.total_amount ?? 0), 0)
+      return json({ orders: orders.length, revenue, products: products.length, pending: pending.length })
+    }
+
+    if (req.method === 'GET' && action === 'orders') {
+      const limit = Math.min(Number(url.searchParams.get('limit') ?? '100') || 100, 200)
+      const status = url.searchParams.get('status')
+      let path = 'yehja_orders?select=id,order_number,user_id,customer_name,customer_phone,total_amount,payment_provider,payment_status,status,data,created_at,updated_at&order=created_at.desc&limit=' + limit
+      if (status && status !== 'all') path += '&status=eq.' + encodeURIComponent(status)
+      const res = await rest(path)
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ orders: await res.json() })
+    }
+
+    if (req.method === 'POST' && action === 'update_order') {
+      const body = await req.json().catch(() => ({}))
+      const allowed = ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded']
+      if (!body?.id || !allowed.includes(body?.status)) return json({ error: 'id and a valid status are required' }, 400)
+      const res = await rest('yehja_orders?id=eq.' + encodeURIComponent(String(body.id)), {
+        method: 'PATCH',
+        body: JSON.stringify({ status: body.status, updated_at: new Date().toISOString() }),
+        headers: { Prefer: 'return=minimal' },
+      })
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ ok: true })
+    }
+
+    if (req.method === 'POST' && action === 'update_order_data') {
+      const body = await req.json().catch(() => ({}))
+      if (!body?.id) return json({ error: 'id is required' }, 400)
+      const id = encodeURIComponent(String(body.id))
+      const readRes = await rest('yehja_orders?select=data&id=eq.' + id)
+      if (!readRes.ok) throw new Error('rest failure: ' + readRes.status)
+      const rows = (await readRes.json()) as { data: Record<string, unknown> | null }[]
+      const merged = { ...(rows[0]?.data ?? {}) }
+      if (typeof body.trackingCode === 'string') merged['trackingCode'] = body.trackingCode.trim().slice(0, 64)
+      if (typeof body.note === 'string') merged['note_internal'] = body.note.trim().slice(0, 500)
+      const res = await rest('yehja_orders?id=eq.' + id, {
+        method: 'PATCH',
+        body: JSON.stringify({ data: merged, updated_at: new Date().toISOString() }),
+        headers: { Prefer: 'return=minimal' },
+      })
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ ok: true })
+    }
+
+    if (req.method === 'GET' && action === 'products') {
+      const q = (url.searchParams.get('q') || '').trim()
+      let path = 'yehja_products?select=id,title,price,stock,category_id,is_active,featured,updated_at&order=updated_at.desc&limit=200'
+      if (q) path += '&title=ilike.*' + encodeURIComponent(q) + '*'
+      const res = await rest(path)
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ products: await res.json() })
+    }
+
+    if (req.method === 'POST' && action === 'update_product') {
+      const body = await req.json().catch(() => ({}))
+      if (!body?.id) return json({ error: 'id is required' }, 400)
+      const id = encodeURIComponent(String(body.id))
+      const newPrice = body.price !== undefined ? Math.max(0, Math.round(Number(body.price)) || 0) : undefined
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
+      if (newPrice !== undefined) patch['price'] = newPrice
+      if (body.stock !== undefined) patch['stock'] = Math.max(0, Math.round(Number(body.stock)) || 0)
+      if (typeof body.title === 'string' && body.title.trim()) patch['title'] = body.title.trim()
+      if (typeof body.category_id === 'string' && body.category_id.trim()) patch['category_id'] = body.category_id.trim()
+      if (typeof body.is_active === 'boolean') patch['is_active'] = body.is_active
+      if (typeof body.featured === 'boolean') patch['featured'] = body.featured
+      if (newPrice !== undefined) {
+        const readRes = await rest('yehja_products?select=data&id=eq.' + id)
+        if (!readRes.ok) throw new Error('rest failure: ' + readRes.status)
+        const rows = (await readRes.json()) as { data: Record<string, unknown> | null }[]
+        patch['data'] = { ...(rows[0]?.data ?? {}), listPrice: newPrice }
+      }
+      const res = await rest('yehja_products?id=eq.' + id, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+        headers: { Prefer: 'return=minimal' },
+      })
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ ok: true })
+    }
+
+    return json({ error: 'unknown action' }, 404)
+  } catch (err) {
+    console.error('admin-api error', err)
+    return json({ error: 'internal error' }, 500)
+  }
+})

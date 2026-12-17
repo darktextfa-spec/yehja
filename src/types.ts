@@ -1,4 +1,4 @@
-export type Role = 'customer' | 'admin'
+export type Role = 'customer' | 'seller' | 'admin' | 'owner'
 
 export interface Address {
   id: string
@@ -23,6 +23,12 @@ export interface User {
   blocked: boolean
   createdAt: number
   addresses: Address[]
+  firstName?: string
+  lastName?: string
+  province?: string
+  city?: string
+  address?: string
+  postalCode?: string
 }
 
 export interface Category {

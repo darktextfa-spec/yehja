@@ -10,6 +10,7 @@ import {
 } from '../data/seed'
 import { orderCode, uid } from '../lib/format'
 import { supabase, OWNER_PHONE } from '../lib/supabase'
+import { profileApi } from '../lib/adminApi'
 import { fetchRemoteCatalog, pushRemoteOrder } from '../lib/supabaseCatalog'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
@@ -198,10 +199,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), 4200)
   }, [])
 
+  // ادغام پروفایل سروری (yehja_users از طریق admin-api) در وضعیت محلی — منبع حقیقت برای هویت/نقش کاربر OTP
+  const syncRemoteProfile = useCallback(async () => {
+    try {
+      const { data } = await supabase.auth.getSession()
+      if (!data.session) return
+      const authUid = data.session.user.id
+      const { profile } = await profileApi.get()
+      const remoteRole: User['role'] =
+        profile.role === 'owner' ? 'owner' : profile.role === 'admin' ? 'admin' : profile.role === 'seller' ? 'seller' : 'customer'
+      setState((s) => ({
+        ...s,
+        users: s.users.map((u) => {
+          const match = u.id === authUid || (!!profile.phone && u.mobile === profile.phone)
+          if (!match) return u
+          return {
+            ...u,
+            name: profile.name || u.name,
+            firstName: profile.first_name, lastName: profile.last_name,
+            email: profile.email || u.email,
+            mobile: profile.phone ?? u.mobile,
+            role: remoteRole,
+            blocked: profile.is_blocked,
+            province: profile.province, city: profile.city,
+            address: profile.address, postalCode: profile.postal_code,
+          }
+        }),
+      }))
+      if (profile.is_blocked) {
+        await supabase.auth.signOut().catch(() => undefined)
+        setSessionId(null)
+        toast('حساب شما مسدود شده است.', 'warn')
+      }
+    } catch { /* آفلاین یا توکن نامعتبر — پروفایل محلی بماند */ }
+  }, [toast])
+
   // نشست پیامکی: اگر توکن Supabase دیگر معتبر نیست یا کاربر از همه‌جا signOut شد، نشست محلی هم پاک شود
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session) return
+      if (data.session) { void syncRemoteProfile(); return }
       const sid = localStorage.getItem('yehja-session')
       if (!sid) return
       try {
@@ -233,7 +269,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => state.users.find((u) => u.id === sessionId) ?? null,
     [state.users, sessionId],
   )
-  const isAdmin = currentUser?.role === 'admin'
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'owner'
 
   const log = useCallback((action: string) => {
     setState((s) => ({
@@ -294,6 +330,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (existing.blocked) return { ok: false, error: 'این حساب مسدود شده است.' }
       setSessionId(existing.id)
       toast(`خوش آمدید، ${existing.name}`)
+      void syncRemoteProfile()
       return { ok: true }
     }
     const u: User = {
@@ -304,6 +341,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((s) => ({ ...s, users: [...s.users, u] }))
     setSessionId(u.id)
     toast('ورود با موفقیت انجام شد.')
+    void syncRemoteProfile()
     return { ok: true }
   }
 
@@ -568,7 +606,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateProfile: AppContextValue['updateProfile'] = (userId, patch) => {
     setState((s) => ({ ...s, users: s.users.map((u) => (u.id === userId ? { ...u, ...patch } : u)) }))
-    toast('پروفایل ذخیره شد.')
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getSession()
+        if (!data.session) { toast('پروفایل ذخیره شد.'); return }
+        const remote: import('../lib/adminApi').RemoteProfilePatch = {}
+        if (patch.firstName !== undefined) remote.first_name = patch.firstName
+        if (patch.lastName !== undefined) remote.last_name = patch.lastName
+        if (patch.email !== undefined) remote.email = patch.email
+        if (patch.province !== undefined) remote.province = patch.province
+        if (patch.city !== undefined) remote.city = patch.city
+        if (patch.address !== undefined) remote.address = patch.address
+        if (patch.postalCode !== undefined) remote.postal_code = patch.postalCode
+        if (Object.keys(remote).length > 0) {
+          const { profile } = await profileApi.update(remote)
+          setState((s) => ({ ...s, users: s.users.map((u) => (u.id === userId ? { ...u, name: profile.name || u.name } : u)) }))
+        }
+        toast('پروفایل ذخیره شد.')
+      } catch {
+        toast('ذخیره روی سرور انجام نشد؛ بعداً دوباره امتحان کنید.', 'warn')
+      }
+    })()
   }
 
   const commitNow: AppContextValue['commitNow'] = (message) => {

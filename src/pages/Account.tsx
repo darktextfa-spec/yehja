@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import {
   LayoutDashboard, Package, Wallet, MapPin, Heart, LifeBuoy, UserRound, Printer, RotateCcw,
-  Ban, CheckCircle2, ChevronDown, Plus, Trash2, Star, Truck, CircleCheck, Circle, Send, LogOut } from 'lucide-react'
+  Ban, CheckCircle2, ChevronDown, Plus, Trash2, Star, Truck, CircleCheck, Circle, Send, LogOut, Smartphone, KeyRound } from 'lucide-react'
+import { supabase } from '../lib/supabase'
+import { profileApi } from '../lib/adminApi'
 import { useApp } from '../store/AppContext'
 import ProductCard from '../components/ProductCard'
 import { PROVINCES } from '../data/seed'
@@ -356,25 +358,128 @@ function TicketsTab({ tickets, onCreate, onReply, onClose }: { tickets: import('
   )
 }
 
+const FA_EN: Record<string, string> = { '۰':'0','۱':'1','۲':'2','۳':'3','۴':'4','۵':'5','۶':'6','۷':'7','۸':'8','۹':'9','٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9' }
+const enDigits = (v: string) => [...v].map((ch) => FA_EN[ch] ?? ch).join('').trim()
+
 function ProfileTab({ user, onSave }: { user: import('../types').User; onSave: (id: string, patch: Partial<import('../types').User>) => void }) {
-  const [name, setName] = useState(user.name)
-  const [mobile, setMobile] = useState(user.mobile)
-  const [newPass, setNewPass] = useState('')
   const { toast } = useApp()
+  const parts = user.name.trim().split(/\s+/)
+  const [firstName, setFirstName] = useState(user.firstName ?? (parts.length > 1 ? parts.slice(0, -1).join(' ') : user.name))
+  const [lastName, setLastName] = useState(user.lastName ?? (parts.length > 1 ? parts[parts.length - 1] : ''))
+  const [email, setEmail] = useState(user.email.endsWith('@otp.yehja.ir') ? '' : user.email)
+  const [province, setProvince] = useState(user.province ?? 'تهران')
+  const [city, setCity] = useState(user.city && PROVINCES[user.province ?? 'تهران']?.includes(user.city) ? user.city : (PROVINCES[user.province ?? 'تهران']?.[0] ?? 'تهران'))
+  const [address, setAddress] = useState(user.address ?? '')
+  const [postalCode, setPostalCode] = useState(user.postalCode ?? '')
+  // تغییر شماره با OTP
+  const [phoneOpen, setPhoneOpen] = useState(false)
+  const [newPhone, setNewPhone] = useState('')
+  const [phoneCode, setPhoneCode] = useState('')
+  const [phoneStep, setPhoneStep] = useState<'idle' | 'sent'>('idle')
+  const [phoneBusy, setPhoneBusy] = useState(false)
+  // تغییر رمز
+  const [newPass, setNewPass] = useState('')
+  const [passBusy, setPassBusy] = useState(false)
+  const normPostal = enDigits(postalCode).replace(/[\s-]/g, '')
+  const save = () => {
+    const fn = firstName.trim(), ln = lastName.trim()
+    if (!fn && !ln) { toast('نام یا نام خانوادگی را وارد کنید.', 'warn'); return }
+    if (normPostal && !/^\d{10}$/.test(normPostal)) { toast('کدپستی باید ۱۰ رقم باشد.', 'warn'); return }
+    const em = email.trim()
+    if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) { toast('ایمیل معتبر نیست.', 'warn'); return }
+    onSave(user.id, {
+      firstName: fn, lastName: ln, name: `${fn} ${ln}`.trim(),
+      email: em, province, city, address: address.trim(), postalCode: normPostal,
+    })
+  }
+  const sendPhoneCode = async () => {
+    const d = enDigits(newPhone).replace(/\D/g, '')
+    if (!/^09\d{9}$/.test(d)) { toast('شمارهٔ جدید معتبر نیست (مثال: ۰۹۱۲۳۴۵۶۷۸۹).', 'warn'); return }
+    setPhoneBusy(true)
+    const { error } = await supabase.auth.updateUser({ phone: '+98' + d.slice(1) })
+    setPhoneBusy(false)
+    if (error) { toast('ارسال کد ناموفق بود؛ دوباره تلاش کنید.', 'warn'); return }
+    setPhoneCode('')
+    setPhoneStep('sent')
+    toast('کد تأیید به شمارهٔ جدید ارسال شد (پیامک).')
+  }
+  const verifyPhoneCode = async () => {
+    const d = enDigits(newPhone).replace(/\D/g, '')
+    const token = enDigits(phoneCode).replace(/\D/g, '')
+    if (!/^\d{4,8}$/.test(token)) { toast('کد را کامل وارد کنید.', 'warn'); return }
+    setPhoneBusy(true)
+    const { error } = await supabase.auth.verifyOtp({ phone: '+98' + d.slice(1), token, type: 'phone_change' })
+    setPhoneBusy(false)
+    if (error) { toast('کد نادرست یا منقضی است.', 'warn'); return }
+    try { await profileApi.syncPhone() } catch { /* پروفایل در ورود بعدی همگام می‌شود */ }
+    onSave(user.id, { mobile: d })
+    setPhoneStep('idle'); setPhoneOpen(false); setNewPhone(''); setPhoneCode('')
+    toast('شمارهٔ موبایل با موفقیت تغییر کرد.')
+  }
+  const changePassword = async () => {
+    if (newPass.length < 6) { toast('رمز جدید حداقل ۶ کاراکتر باشد.', 'warn'); return }
+    setPassBusy(true)
+    const { error } = await supabase.auth.updateUser({ password: newPass })
+    setPassBusy(false)
+    if (error) {
+      const msg = String(error.message ?? '')
+      toast(msg.includes('reauthenticate') ? 'برای تغییر رمز، یک‌بار خارج شوید و دوباره وارد شوید.' : 'تغییر رمز ناموفق بود؛ دوباره تلاش کنید.', 'warn')
+      return
+    }
+    setNewPass('')
+    toast('رمز عبور با موفقیت تغییر کرد.')
+  }
   return (
-    <form onSubmit={(e) => {
-      e.preventDefault()
-      const patch: Partial<import('../types').User> = { name: name.trim(), mobile: mobile.trim() }
-      if (newPass) { if (newPass.length < 6) { toast('رمز جدید حداقل ۶ کاراکتر باشد.', 'warn'); return } patch.password = newPass }
-      onSave(user.id, patch); setNewPass('')
-    }} className="max-w-lg rounded-3xl border border-brand-900/10 bg-white p-6 shadow-sm">
-      <h1 className="text-base font-black text-brand-950">پروفایل من</h1>
-      <label className="mt-4 block text-[10.5px] font-black text-brand-900/75">نام و نام خانوادگی<input value={name} onChange={(e) => setName(e.target.value)} className={fieldCls + ' mt-1'} /></label>
-      <label className="mt-2 block text-[10.5px] font-black text-brand-900/75">ایمیل<input value={user.email} disabled dir="ltr" className={fieldCls + ' mt-1 text-left opacity-60'} /></label>
-      <label className="mt-2 block text-[10.5px] font-black text-brand-900/75">موبایل<input value={mobile} onChange={(e) => setMobile(e.target.value)} dir="ltr" className={fieldCls + ' mt-1 text-left font-mono'} /></label>
-      <label className="mt-2 block text-[10.5px] font-black text-brand-900/75">رمز عبور جدید (اختیاری)<input type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} dir="ltr" placeholder="بدون تغییر بماند خالی بگذارید" className={fieldCls + ' mt-1 text-left font-mono'} /></label>
-      <button type="submit" className="mt-4 rounded-2xl bg-brand-950 px-8 py-3 text-[12px] font-black text-saffron-300 hover:bg-brand-800">ذخیره تغییرات</button>
-    </form>
+    <div className="max-w-lg space-y-3">
+      <form onSubmit={(e) => { e.preventDefault(); save() }} className="rounded-3xl border border-brand-900/10 bg-white p-6 shadow-sm">
+        <h1 className="text-base font-black text-brand-950">پروفایل من</h1>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <label className="text-[10.5px] font-black text-brand-900/75">نام*<input value={firstName} onChange={(e) => setFirstName(e.target.value)} className={fieldCls + ' mt-1'} /></label>
+          <label className="text-[10.5px] font-black text-brand-900/75">نام خانوادگی*<input value={lastName} onChange={(e) => setLastName(e.target.value)} className={fieldCls + ' mt-1'} /></label>
+        </div>
+        <label className="mt-2 block text-[10.5px] font-black text-brand-900/75">ایمیل (برای پیگیری سفارش و خبرنامه)<input type="email" dir="ltr" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className={fieldCls + ' mt-1 text-left'} /></label>
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <label className="text-[10.5px] font-black text-brand-900/75">استان<select value={province} onChange={(e) => { setProvince(e.target.value); setCity(PROVINCES[e.target.value]?.[0] ?? '') }} className={fieldCls + ' mt-1'}>{Object.keys(PROVINCES).map((p) => <option key={p}>{p}</option>)}</select></label>
+          <label className="text-[10.5px] font-black text-brand-900/75">شهر<select value={city} onChange={(e) => setCity(e.target.value)} className={fieldCls + ' mt-1'}>{(PROVINCES[province] ?? []).map((c) => <option key={c}>{c}</option>)}</select></label>
+        </div>
+        <label className="mt-2 block text-[10.5px] font-black text-brand-900/75">نشانی کامل پستی<textarea value={address} onChange={(e) => setAddress(e.target.value)} rows={2} placeholder="خیابان، کوچه، پلاک، واحد …" className="mt-1 w-full rounded-xl border border-brand-900/15 bg-cream p-3 text-[11.5px] leading-6 outline-none focus:border-saffron-500" /></label>
+        <label className="mt-2 block text-[10.5px] font-black text-brand-900/75">کدپستی (۱۰ رقم)<input dir="ltr" inputMode="numeric" value={postalCode} onChange={(e) => setPostalCode(e.target.value)} placeholder="۱۲۳۴۵۶۷۸۹۰" className={fieldCls + ' mt-1 text-left font-mono'} /></label>
+        <button type="submit" className="mt-4 rounded-2xl bg-brand-950 px-8 py-3 text-[12px] font-black text-saffron-300 hover:bg-brand-800">ذخیره تغییرات</button>
+      </form>
+
+      <div className="rounded-3xl border border-brand-900/10 bg-white p-6 shadow-sm">
+        <h2 className="flex items-center gap-2 text-[12.5px] font-black text-brand-950"><Smartphone size={17} className="text-saffron-600" /> تغییر شمارهٔ موبایل</h2>
+        <p className="mt-1 text-[11px] text-brand-800/70">شمارهٔ فعلی: <b dir="ltr" className="font-mono">{toFaDigits(user.mobile)}</b> — تغییر با کد یک‌بارمصرف پیامکی انجام می‌شود.</p>
+        {!phoneOpen ? (
+          <button type="button" onClick={() => setPhoneOpen(true)} className="mt-2 rounded-2xl border border-brand-900/15 px-5 py-2 text-[11px] font-bold text-brand-900 hover:bg-brand-50">تغییر شماره</button>
+        ) : (
+          <div className="mt-3 space-y-2">
+            <input dir="ltr" inputMode="numeric" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="شمارهٔ جدید (۰۹…)" disabled={phoneStep === 'sent'} className={fieldCls + ' text-left font-mono'} />
+            {phoneStep !== 'sent' ? (
+              <div className="flex gap-2">
+                <button type="button" onClick={sendPhoneCode} disabled={phoneBusy} className="rounded-2xl bg-brand-900 px-5 py-2.5 text-[11px] font-black text-saffron-300 hover:bg-brand-800 disabled:opacity-50">{phoneBusy ? 'در حال ارسال…' : 'ارسال کد تأیید'}</button>
+                <button type="button" onClick={() => { setPhoneOpen(false); setPhoneStep('idle') }} className="rounded-2xl border border-brand-900/15 px-5 py-2.5 text-[11px] font-bold">انصراف</button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <input dir="ltr" inputMode="numeric" value={phoneCode} onChange={(e) => setPhoneCode(e.target.value)} placeholder="کد پیامک‌شده" className="h-11 w-36 rounded-xl border border-brand-900/15 bg-cream px-3 text-center font-mono outline-none focus:border-saffron-500" />
+                <button type="button" onClick={verifyPhoneCode} disabled={phoneBusy} className="rounded-2xl bg-emerald-700 px-5 py-2.5 text-[11px] font-black text-white hover:bg-emerald-800 disabled:opacity-50">{phoneBusy ? '…' : 'تأیید و تغییر شماره'}</button>
+                <button type="button" onClick={() => setPhoneStep('idle')} className="rounded-2xl border border-brand-900/15 px-4 py-2.5 text-[10.5px] font-bold">شماره بود اشتباه؟ اصلاح</button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-3xl border border-brand-900/10 bg-white p-6 shadow-sm">
+        <h2 className="flex items-center gap-2 text-[12.5px] font-black text-brand-950"><KeyRound size={17} className="text-saffron-600" /> تغییر رمز عبور</h2>
+        <p className="mt-1 text-[10.5px] text-brand-800/60">بعد از تنظیم رمز، می‌توانید با شمارهٔ موبایل + رمز هم وارد شوید (مناسب پنل‌ها و وقتی کد پیامک در دسترس نیست).</p>
+        <div className="mt-2 flex gap-2">
+          <input type="password" dir="ltr" value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="رمز جدید (حداقل ۶ کاراکتر)" autoComplete="new-password" className={fieldCls + ' text-left font-mono'} />
+          <button type="button" onClick={changePassword} disabled={passBusy} className="h-10 shrink-0 rounded-xl bg-brand-900 px-4 text-[11px] font-black text-saffron-300 hover:bg-brand-800 disabled:opacity-50">{passBusy ? '…' : 'تغییر رمز'}</button>
+        </div>
+      </div>
+    </div>
   )
 }
 
