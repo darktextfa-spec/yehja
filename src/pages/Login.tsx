@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { LogIn, UserPlus, Eye, EyeOff, KeyRound, UserRound, Store, Smartphone, ShieldCheck } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import { cx, toFaDigits } from '../lib/format'
+import LogoMark from '../components/LogoMark'
 
 export default function Login() {
   const { login, register, toast, loginOtpSend, loginOtpVerify } = useApp()
@@ -78,7 +79,7 @@ export default function Login() {
       <div className="relative hidden flex-col justify-between overflow-hidden rounded-3xl bg-brand-950 p-6 text-cream md:flex">
         <div className="hero-grid-bg absolute inset-0" />
         <div className="relative">
-          <img src="/favicon.svg" alt="یه جا" className="h-14 w-14" />
+          <LogoMark size={56} />
           <h1 className="mt-4 text-2xl font-black leading-9">به <span className="text-saffron-400">یه جا</span> خوش آمدید؛<br />همه‌چیز، یه جا</h1>
           <p className="mt-2 text-[11.5px] leading-7 text-cream/75">با حساب کاربری «یه جا» از امکانات زیر استفاده کنید:</p>
           <ul className="mt-3 space-y-2 text-[11px] text-cream/85">

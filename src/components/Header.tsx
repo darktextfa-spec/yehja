@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { Heart, Search, ShoppingCart, UserRound, ShieldCheck, Package, PhoneCall } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import { cx, toFaDigits } from '../lib/format'
+import LogoMark from './LogoMark'
 
 export default function Header() {
   const { cart, openCart, currentUser, isAdmin, categories, content, logout } = useApp()
@@ -39,7 +40,7 @@ export default function Header() {
           <div className="flex items-center gap-2 sm:gap-4">
             {/* لوگو */}
             <Link to="/" className="flex shrink-0 items-center gap-2">
-              <img src="/favicon.svg" alt="یه جا" className="h-11 w-11" />
+              <LogoMark size={44} />
               <span className="leading-tight">
                 <span className="block text-[26px] font-black tracking-tight text-brand-950">یه<span className="text-saffron-500">جا</span></span>
                 <span className="block text-[9.5px] font-medium text-brand-800/80">همه‌چیز، یه جا</span>

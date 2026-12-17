@@ -9,6 +9,7 @@ import ProductCard from '../components/ProductCard'
 import { PROVINCES } from '../data/seed'
 import { cx, formatToman, formatNumberFa, toFaDigits, shamsi, shamsiTime, uid } from '../lib/format'
 import type { Address, Order, OrderStatus } from '../types'
+import LogoMark from '../components/LogoMark'
 
 const TABS = [
   { id: 'overview', label: 'نمای کلی', icon: <LayoutDashboard size={16} /> },
@@ -167,7 +168,7 @@ export default function Account() {
         <div className="invoice-print fixed inset-0 z-[60] overflow-auto bg-white p-6 text-right" dir="rtl">
           <div className="mx-auto max-w-2xl border border-slate-300 p-6">
             <div className="flex items-center justify-between border-b-2 border-slate-800 pb-3">
-              <div className="flex items-center gap-2"><img src="/favicon.svg" className="h-12 w-12" alt="یه جا" /><div><p className="text-xl font-black">فروشگاه اینترنتی «یه جا»</p><p className="text-[10px] text-slate-500">yehja.ir — 021-91009100</p></div></div>
+              <div className="flex items-center gap-2"><LogoMark size={48} /><div><p className="text-xl font-black">فروشگاه اینترنتی «یه جا»</p><p className="text-[10px] text-slate-500">yehja.ir — 021-91009100</p></div></div>
               <div className="text-left"><p className="text-sm font-black">فاکتور فروش</p><p className="font-mono text-[11px]" dir="ltr">{printOrder.code}</p><p className="text-[10px] text-slate-500">{shamsiTime(printOrder.createdAt)}</p></div>
             </div>
             <table className="mt-4 w-full text-[11px]">
