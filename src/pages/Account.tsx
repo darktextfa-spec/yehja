@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import {
   LayoutDashboard, Package, Wallet, MapPin, Heart, LifeBuoy, UserRound, Printer, RotateCcw,
-  Ban, CheckCircle2, ChevronDown, Plus, Trash2, Star, Truck, CircleCheck, Circle, Send,
-} from 'lucide-react'
+  Ban, CheckCircle2, ChevronDown, Plus, Trash2, Star, Truck, CircleCheck, Circle, Send, LogOut } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import ProductCard from '../components/ProductCard'
 import { PROVINCES } from '../data/seed'
@@ -34,7 +33,7 @@ const FLOW = ['ثبت سفارش', 'پرداخت', 'آماده‌سازی', 'ا�
 
 export default function Account() {
   const {
-    currentUser, products, orders, walletTxs, tickets, favorites,
+    currentUser, products, orders, walletTxs, tickets, favorites, logout,
     addToCart, openCart, refundOrder, walletCharge, saveAddresses, updateProfile,
     createTicket, replyTicket, closeTicket, toast,
   } = useApp()
@@ -69,6 +68,9 @@ export default function Account() {
               <p className="text-[9px] text-brand-800/45">عضویت از {shamsi(currentUser.createdAt, { year: 'numeric', month: 'long' })}</p>
             </div>
           </div>
+          <button onClick={logout} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl border border-red-200 bg-red-50 px-3 py-2.5 text-[11px] font-black text-red-700 transition hover:bg-red-100">
+            <LogOut size={15} /> خروج از حساب
+          </button>
           <nav className="mt-3 grid grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-1" aria-label="حساب کاربری">
             {TABS.map((t) => (
               <button key={t.id} onClick={() => setParams({ tab: t.id }, { replace: true })}

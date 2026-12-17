@@ -30,7 +30,7 @@ export default function Login() {
     setOtpLoading(true)
     try {
       const r = await loginOtpSend(otpPhone)
-      if (!r.ok) { setOtpError(r.error ?? 'ارسال کد ناموفق بود.'); return }
+      if (!r.ok) { setOtpError(r.error ?? 'ارسال کد ناموفق بود.'); toast(r.error ?? 'ارسال کد ناموفق بود.', 'warn'); return }
       setOtpStep('code')
     } finally {
       setOtpLoading(false)
@@ -41,7 +41,7 @@ export default function Login() {
     setOtpLoading(true)
     try {
       const r = await loginOtpVerify(otpPhone, otpCode)
-      if (!r.ok) { setOtpError(r.error ?? 'تأیید ناموفق بود.'); return }
+      if (!r.ok) { setOtpError(r.error ?? 'تأیید ناموفق بود.'); toast(r.error ?? 'تأیید ناموفق بود.', 'warn'); return }
       navigate(next, { replace: true })
     } finally {
       setOtpLoading(false)

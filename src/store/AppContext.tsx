@@ -198,6 +198,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), 4200)
   }, [])
 
+  // نشست پیامکی: اگر توکن Supabase دیگر معتبر نیست یا کاربر از همه‌جا signOut شد، نشست محلی هم پاک شود
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session) return
+      const sid = localStorage.getItem('yehja-session')
+      if (!sid) return
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY)
+        const st = raw ? (JSON.parse(raw) as { users?: { id: string; email?: string }[] }) : null
+        const u = st?.users?.find((x) => x.id === sid)
+        if (u && (u.email ?? '').endsWith('@otp.yehja.ir')) setSessionId(null)
+      } catch { /* ignore */ }
+    }).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event !== 'SIGNED_OUT') return
+      const sid = localStorage.getItem('yehja-session')
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY)
+        const st = raw ? (JSON.parse(raw) as { users?: { id: string; email?: string }[] }) : null
+        const u = st?.users?.find((x) => x.id === sid)
+        if (u && (u.email ?? '').endsWith('@otp.yehja.ir')) setSessionId(null)
+      } catch { /* ignore */ }
+    })
+    return () => sub.subscription.unsubscribe()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const currentUser = useMemo(
     () => state.users.find((u) => u.id === sessionId) ?? null,
     [state.users, sessionId],

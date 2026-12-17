@@ -1,6 +1,6 @@
 import React from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Heart, Search, ShoppingCart, UserRound, ShieldCheck, Package, PhoneCall } from 'lucide-react'
+import { Heart, Search, ShoppingCart, UserRound, ShieldCheck, Package, PhoneCall, LogOut } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import { cx, toFaDigits } from '../lib/format'
 import LogoMark from './LogoMark'
@@ -78,10 +78,13 @@ export default function Header() {
                 title={currentUser ? 'حساب من' : 'ورود / ثبت‌نام'}>
                 <UserRound size={19} />
                 <span className="hidden max-w-20 truncate sm:inline">{currentUser ? currentUser.name.split(' ')[0] : 'ورود | ثبت‌نام'}</span>
-                {currentUser && (
-                  <button onClick={(e) => { e.preventDefault(); logout() }} className="hidden text-[10px] font-medium text-brand-800/60 hover:text-red-600 lg:inline">(خروج)</button>
-                )}
               </Link>
+              {currentUser && (
+                <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); logout() }} title="خروج از حساب" aria-label="خروج از حساب"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-brand-900/10 bg-white text-brand-800 transition hover:border-red-300 hover:bg-red-50 hover:text-red-600">
+                  <LogOut size={18} />
+                </button>
+              )}
               <button onClick={openCart} aria-label="سبد خرید"
                 className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-saffron-500 text-brand-950 shadow-glow transition hover:bg-saffron-400">
                 <ShoppingCart size={20} strokeWidth={2.2} />
