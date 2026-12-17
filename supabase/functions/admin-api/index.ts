@@ -241,6 +241,10 @@ Deno.serve(async (req: Request) => {
     if (!isOwner && !isAdmin && !isSeller) return json({ error: 'forbidden' }, 403)
     const TEAM_ACTIONS = new Set(['team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password'])
     if (TEAM_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
+    const OWNER_ONLY = new Set(['misc_get', 'misc_set', 'settings_get', 'settings_patch', 'sms_logs_list', 'security_events_list'])
+    if (OWNER_ONLY.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
+    const ADMIN_STORE = new Set(['categories_list', 'category_save', 'category_toggle', 'coupons_list', 'coupon_save', 'coupon_toggle', 'coupon_delete', 'reviews_list', 'review_set_status', 'review_delete'])
+    if (ADMIN_STORE.has(action) && !isAdmin) return json({ error: 'forbidden: staff only' }, 403)
 
     if (req.method === 'GET' && action === 'stats') {
       if (!isAdmin) return json({ error: 'forbidden' }, 403)
@@ -480,6 +484,221 @@ Deno.serve(async (req: Request) => {
       })
       if (!aRes.ok) return json({ error: 'بازنشانی رمز ناموفق بود.' }, 400)
       return json({ ok: true })
+    }
+
+    // ---------------- store catalog: categories ----------------
+    if (action === 'categories_list' && req.method === 'GET') {
+      const res = await rest('yehja_categories?select=id,slug,name,is_active,sort_order,data&order=sort_order.asc,name.asc&limit=500')
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ categories: await res.json() })
+    }
+    if (action === 'category_save' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 80) ?? ('cat-' + crypto.randomUUID().slice(0, 8))
+      const name = s(body?.name, 120)
+      const slug = s(body?.slug, 120)
+      if (!name) return json({ error: 'نام دسته لازم است.' }, 400)
+      if (!slug || !/^[a-z0-9-]+$/.test(slug)) return json({ error: 'slug فقط حروف کوچک انگلیسی، عدد و خط تیره است.' }, 400)
+      const sortOrder = body?.sort_order !== undefined ? Math.max(0, Math.round(Number(body.sort_order) || 0)) : 0
+      const isActive = typeof body?.is_active === 'boolean' ? body.is_active : true
+      const existing = await rest(`yehja_categories?select=data&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const exRows = existing.ok ? await existing.json() : []
+      const data = body?.data && typeof body.data === 'object' && !Array.isArray(body.data) ? body.data : (exRows[0]?.data ?? {})
+      const res = await rest('yehja_categories?on_conflict=id', {
+        method: 'POST',
+        body: JSON.stringify({ id, slug, name, is_active: isActive, sort_order: sortOrder, data }),
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('category save failed: ' + res.status)
+      return json({ category: rows[0] })
+    }
+    if (action === 'category_toggle' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 80)
+      if (!id || typeof body?.is_active !== 'boolean') return json({ error: 'id and is_active required' }, 400)
+      const res = await rest('yehja_categories?id=eq.' + encodeURIComponent(id), {
+        method: 'PATCH', body: JSON.stringify({ is_active: body.is_active }), headers: { Prefer: 'return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('category toggle failed: ' + res.status)
+      return json({ category: rows[0] })
+    }
+
+    // ---------------- store catalog: coupons ----------------
+    if (action === 'coupons_list' && req.method === 'GET') {
+      const res = await rest('yehja_coupons?select=id,code,is_active,data&order=code.asc&limit=500')
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ coupons: await res.json() })
+    }
+    if (action === 'coupon_save' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 80) ?? ('cpn-' + crypto.randomUUID().slice(0, 8))
+      const code = (s(body?.code, 32) ?? '').toUpperCase()
+      if (!/^[A-Z0-9_-]{3,32}$/.test(code)) return json({ error: 'کد کوپن معتبر نیست (۳ تا ۳۲ کاراکتر: A-Z، عدد، خط تیره).' }, 400)
+      const type = body?.type === 'percent' || body?.type === 'fixed' ? body.type : null
+      if (!type) return json({ error: 'نوع کوپن must be percent or fixed' }, 400)
+      const value = Number(body?.value)
+      if (!Number.isFinite(value) || (type === 'percent' ? value < 1 || value > 100 : value < 1000)) {
+        return json({ error: type === 'percent' ? 'درصد باید بین ۱ تا ۱۰۰ باشد.' : 'مبلغ کوپن حداقل ۱٬۰۰۰ تومان است.' }, 400)
+      }
+      const minOrder = Math.max(0, Math.round(Number(body?.minOrderAmount) || 0))
+      const maxDisc = Math.max(0, Math.round(Number(body?.maxDiscountAmount) || 0))
+      const usageLimit = Math.max(1, Math.round(Number(body?.usageLimit) || 1))
+      const title = s(body?.title, 120) ?? code
+      let expiresAt: string | null = null
+      if (typeof body?.expiresAt === 'string' && body.expiresAt.trim()) {
+        const t = Date.parse(body.expiresAt)
+        if (!Number.isFinite(t)) return json({ error: 'تاریخ انقضا معتبر نیست.' }, 400)
+        expiresAt = new Date(t).toISOString()
+      }
+      const isActive = typeof body?.isActive === 'boolean' ? body.isActive : true
+      const readRes = await rest(`yehja_coupons?select=data&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const exRows = readRes.ok ? await readRes.json() : []
+      const usedCount = Number(exRows?.[0]?.data?.usedCount ?? 0) || 0
+      const data = { id, code, type, title, value, isActive, expiresAt, usedCount, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc }
+      const res = await rest('yehja_coupons?on_conflict=id', {
+        method: 'POST',
+        body: JSON.stringify({ id, code, is_active: isActive, data }),
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('coupon save failed: ' + res.status)
+      return json({ coupon: rows[0] })
+    }
+    if (action === 'coupon_toggle' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 80)
+      if (!id || typeof body?.is_active !== 'boolean') return json({ error: 'id and is_active required' }, 400)
+      const readRes = await rest(`yehja_coupons?select=data&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const exRows = readRes.ok ? await readRes.json() : []
+      if (exRows.length !== 1) return json({ error: 'coupon not found' }, 404)
+      const data = { ...(exRows[0].data ?? {}), isActive: body.is_active }
+      const res = await rest('yehja_coupons?id=eq.' + encodeURIComponent(id), {
+        method: 'PATCH', body: JSON.stringify({ is_active: body.is_active, data }), headers: { Prefer: 'return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('coupon toggle failed: ' + res.status)
+      return json({ coupon: rows[0] })
+    }
+    if (action === 'coupon_delete' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 80)
+      if (!id) return json({ error: 'id required' }, 400)
+      const res = await rest('yehja_coupons?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('coupon delete failed: ' + res.status)
+      return json({ ok: true })
+    }
+
+    // ---------------- store catalog: reviews moderation ----------------
+    if (action === 'reviews_list' && req.method === 'GET') {
+      const status = url.searchParams.get('status')
+      let path = 'yehja_reviews?select=id,product_id,status,rating,data,created_at&order=created_at.desc&limit=200'
+      if (status && status !== 'all') path += '&status=eq.' + encodeURIComponent(status)
+      const res = await rest(path)
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ reviews: await res.json() })
+    }
+    if (action === 'review_set_status' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 80)
+      const status = ['pending', 'approved', 'rejected'].includes(String(body?.status)) ? String(body.status) : null
+      if (!id || !status) return json({ error: 'id and a valid status required' }, 400)
+      const readRes = await rest(`yehja_reviews?select=data&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const exRows = readRes.ok ? await readRes.json() : []
+      if (exRows.length !== 1) return json({ error: 'review not found' }, 404)
+      const data = { ...(exRows[0].data ?? {}), status }
+      const res = await rest('yehja_reviews?id=eq.' + encodeURIComponent(id), {
+        method: 'PATCH', body: JSON.stringify({ status, data }), headers: { Prefer: 'return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('review update failed: ' + res.status)
+      return json({ review: rows[0] })
+    }
+    if (action === 'review_delete' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 80)
+      if (!id) return json({ error: 'id required' }, 400)
+      const res = await rest('yehja_reviews?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('review delete failed: ' + res.status)
+      return json({ ok: true })
+    }
+
+    // ---------------- site content (misc) — owner only ----------------
+    if (action === 'misc_get' && req.method === 'GET') {
+      const res = await rest("yehja_misc?key=in.(banners,faqs,pages,shippingMethods)&select=key,data,updated_at")
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ misc: await res.json() })
+    }
+    if (action === 'misc_set' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const key = ['banners', 'faqs', 'pages', 'shippingMethods'].includes(String(body?.key)) ? String(body.key) : null
+      if (!key) return json({ error: 'key must be banners, faqs, pages or shippingMethods' }, 400)
+      if (!Array.isArray(body?.data)) return json({ error: 'data must be an array' }, 400)
+      if (JSON.stringify(body.data).length > 200000) return json({ error: 'محتوا خیلی بزرگ است.' }, 400)
+      const res = await rest('yehja_misc?on_conflict=key', {
+        method: 'POST',
+        body: JSON.stringify({ key, data: body.data, updated_at: new Date().toISOString() }),
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('misc set failed: ' + res.status)
+      return json({ ok: true, key })
+    }
+
+    // ---------------- site settings (curated safe subset) — owner only ----------------
+    if (action === 'settings_get' && req.method === 'GET') {
+      const res = await rest("yehja_settings?id=eq.main&select=id,data,updated_at&limit=1")
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      const rows = await res.json()
+      return json({ settings: rows[0] ?? null })
+    }
+    if (action === 'settings_patch' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const patch = body?.patch
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return json({ error: 'patch required' }, 400)
+      const STR_KEYS = ['storeName', 'slogan', 'heroTitle', 'heroSubtitle', 'heroBadge', 'announcementBar', 'supportMobile', 'supportHoursText', 'email', 'phone', 'address', 'deliveryEstimateText', 'storeNameEn']
+      const NUM_KEYS: Record<string, [number, number]> = { taxPercent: [0, 100], freeShippingThreshold: [0, 100000000], defaultShippingCost: [0, 100000000] }
+      const BOOL_KEYS = ['announcementEnabled']
+      const clean: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
+        if (STR_KEYS.includes(k)) {
+          if (typeof v !== 'string' && typeof v !== 'number') return json({ error: `field ${k} must be a string` }, 400)
+          clean[k] = String(v).slice(0, 500)
+        } else if (k in NUM_KEYS) {
+          const n = Number(v)
+          const [lo, hi] = NUM_KEYS[k]
+          if (!Number.isFinite(n) || n < lo || n > hi) return json({ error: `field ${k} out of range` }, 400)
+          clean[k] = n
+        } else if (BOOL_KEYS.includes(k)) {
+          if (typeof v !== 'boolean') return json({ error: `field ${k} must be boolean` }, 400)
+          clean[k] = v
+        }
+      }
+      if (Object.keys(clean).length === 0) return json({ error: 'هیچ فیلد قابل‌تغییری ارسال نشد.' }, 400)
+      const readRes = await rest("yehja_settings?id=eq.main&select=data&limit=1")
+      const readRows = readRes.ok ? await readRes.json() : []
+      const merged = { ...(readRows?.[0]?.data ?? {}), ...clean }
+      const res = await rest('yehja_settings?id=eq.main', {
+        method: 'PATCH', body: JSON.stringify({ data: merged, updated_at: new Date().toISOString() }), headers: { Prefer: 'return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('settings patch failed: ' + res.status)
+      return json({ settings: rows[0] })
+    }
+
+    // ---------------- read-only logs — owner only ----------------
+    if (action === 'sms_logs_list' && req.method === 'GET') {
+      const res = await rest('yehja_sms_logs?select=id,recipient,recipient_role,event,status,message,created_at&order=created_at.desc&limit=50')
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ logs: await res.json() })
+    }
+    if (action === 'security_events_list' && req.method === 'GET') {
+      const res = await rest('yehja_security_events?select=id,event_type,ip,severity,details,created_at&order=created_at.desc&limit=50')
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ events: await res.json() })
     }
 
     return json({ error: 'unknown action' }, 404)

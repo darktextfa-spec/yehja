@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   ShieldCheck, LayoutDashboard, ShoppingCart, Package, Users, LogOut, Plus, Ban,
   CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound,
+  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { profileApi, teamApi, type RemoteProfile } from '../lib/adminApi'
@@ -12,12 +13,13 @@ import LogoMark from '../components/LogoMark'
 import Dashboard from './admin/Dashboard'
 import OrdersAdmin from './admin/OrdersAdmin'
 import ProductsAdmin from './admin/ProductsAdmin'
+import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel } from './AdminRemote'
 
 type PortalKind = 'owner' | 'admin' | 'seller'
 
 const META: Record<PortalKind, { title: string; subtitle: string; allow: RemoteProfile['role'][] }> = {
-  owner: { title: 'پنل مالک', subtitle: 'دسترسی کامل — تیم، سفارش‌ها، محصولات و وضعیت فروشگاه', allow: ['owner'] },
-  admin: { title: 'پنل مدیریت', subtitle: 'مدیریت سفارش‌ها و محصولات فروشگاه', allow: ['owner', 'admin'] },
+  owner: { title: 'پنل مالک', subtitle: 'دسترسی کامل — تیم، سفارش‌ها، محصولات، دسته‌ها، کوپن‌ها، محتوا و لاگ‌ها', allow: ['owner'] },
+  admin: { title: 'پنل مدیریت', subtitle: 'مدیریت سفارش‌ها، محصولات، دسته‌ها، کوپن‌ها و دیدگاه‌ها', allow: ['owner', 'admin'] },
   seller: { title: 'پنل فروشنده', subtitle: 'سفارش‌ها و محصولات (قیمت، موجودی، فعال/غیرفعال)', allow: ['owner', 'seller'] },
 }
 
@@ -138,12 +140,21 @@ const TABS: Record<PortalKind, { id: string; label: string; icon: React.ReactNod
     { id: 'overview', label: 'نمای کلی', icon: <LayoutDashboard size={15} /> },
     { id: 'orders', label: 'سفارش‌ها', icon: <ShoppingCart size={15} /> },
     { id: 'products', label: 'محصولات', icon: <Package size={15} /> },
+    { id: 'categories', label: 'دسته‌ها', icon: <FolderTree size={15} /> },
+    { id: 'coupons', label: 'کوپن‌ها', icon: <TicketPercent size={15} /> },
+    { id: 'reviews', label: 'دیدگاه‌ها', icon: <MessageSquareText size={15} /> },
+    { id: 'content', label: 'محتوا', icon: <FileText size={15} /> },
+    { id: 'settings', label: 'تنظیمات', icon: <Settings size={15} /> },
+    { id: 'logs', label: 'لاگ‌ها', icon: <ScrollText size={15} /> },
     { id: 'team', label: 'تیم و کاربران', icon: <Users size={15} /> },
   ],
   admin: [
     { id: 'overview', label: 'نمای کلی', icon: <LayoutDashboard size={15} /> },
     { id: 'orders', label: 'سفارش‌ها', icon: <ShoppingCart size={15} /> },
     { id: 'products', label: 'محصولات', icon: <Package size={15} /> },
+    { id: 'categories', label: 'دسته‌ها', icon: <FolderTree size={15} /> },
+    { id: 'coupons', label: 'کوپن‌ها', icon: <TicketPercent size={15} /> },
+    { id: 'reviews', label: 'دیدگاه‌ها', icon: <MessageSquareText size={15} /> },
   ],
   seller: [
     { id: 'orders', label: 'سفارش‌ها', icon: <ShoppingCart size={15} /> },
@@ -194,6 +205,12 @@ function PortalChrome({ kind, profile, onSignOut }: { kind: PortalKind; profile:
           ? <OrdersAdmin allowedStatuses={['processing', 'shipped', 'delivered']} />
           : <OrdersAdmin />)}
         {tab === 'products' && <ProductsAdmin restricted={kind === 'seller'} />}
+        {tab === 'categories' && kind !== 'seller' && <CategoriesPanel />}
+        {tab === 'coupons' && kind !== 'seller' && <CouponsPanel />}
+        {tab === 'reviews' && kind !== 'seller' && <ReviewsPanel />}
+        {tab === 'content' && kind === 'owner' && <ContentPanel />}
+        {tab === 'settings' && kind === 'owner' && <SettingsPanel />}
+        {tab === 'logs' && kind === 'owner' && <LogsPanel />}
         {tab === 'team' && kind === 'owner' && <TeamPanel />}
         <p className="mt-8 border-t border-brand-900/10 pt-3 text-center text-[9px] leading-5 text-brand-800/45">
           پنل خصوصی فروشگاه یه جا · همهٔ تغییرها مستقیماً در پایگاه‌دادهٔ yehja.ir ثبت می‌شود ·{' '}
