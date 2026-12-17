@@ -46,7 +46,10 @@ export default function Footer() {
         <div>
           <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-saffron-400">نمادها و مجوزها</p>
           <div className="flex gap-2">
-            <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><ShieldCheck size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">نماد اعتماد<br />الکترونیکی</span></div>
+            {/* ای‌نماد واقعی — لینک و تصویر از پنل enamad.ir (شناسه 9203084) */}
+            <a referrerPolicy="origin" target="_blank" rel="noreferrer" href="https://trustseal.enamad.ir/?id=9203084&Code=e8BNQWoJnn7rK4o1XIqq6DArejh7ZWqe" className="flex h-20 w-20 items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 hover:border-saffron-400/70" aria-label="نماد اعتماد الکترونیکی">
+              <img referrerPolicy="origin" src="https://trustseal.enamad.ir/logo.aspx?id=9203084&Code=e8BNQWoJnn7rK4o1XIqq6DArejh7ZWqe" alt="نماد اعتماد الکترونیکی" width="80" height="80" className="h-[72px] w-[72px] object-contain" />
+            </a>
             <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Lock size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">درگاه پرداخت<br />امن بانکی</span></div>
             <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Truck size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">ارسال<br />سراسری</span></div>
           </div>
