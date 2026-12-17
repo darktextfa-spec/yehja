@@ -38,11 +38,11 @@ export default function ProductArt({
         {/* صفحه */}
         <rect x="94" y="112" width="132" height="96" rx="28" fill={`url(#face-${uid})`} />
         {/* محتوای صفحه */}
-        <text x="160" y="158" textAnchor="middle" fill="#f5a623" fontSize="34" fontWeight="800" fontFamily="Vazirmatn, system-ui">۲۱:۰۵</text>
-        <text x="160" y="184" textAnchor="middle" fill="#8dd3c2" fontSize="12.5" fontWeight="600" fontFamily="Vazirmatn, system-ui">سه‌شنبه ۱۸ آذر</text>
+        <text x="160" y="158" textAnchor="middle" fill="#f5a623" fontSize="34" fontWeight="800" fontFamily="Readex Pro, Tahoma, system-ui">۲۱:۰۵</text>
+        <text x="160" y="184" textAnchor="middle" fill="#8dd3c2" fontSize="12.5" fontWeight="600" fontFamily="Readex Pro, Tahoma, system-ui">سه‌شنبه ۱۸ آذر</text>
         {detailed && <>
           <circle cx="160" cy="126" r="2.6" fill="#ff5f56" />
-          <text x="160" y="206" textAnchor="middle" fill="#5cb8a6" fontSize="9" fontFamily="Vazirmatn, system-ui">NEGIN X9 · 8,432 steps</text>
+          <text x="160" y="206" textAnchor="middle" fill="#5cb8a6" fontSize="9" fontFamily="Readex Pro, Tahoma, system-ui">NEGIN X9 · 8,432 steps</text>
         </>}
         {/* انعکاس */}
         <path d="M104 116l46-4-60 84-14-6z" fill="#ffffff" opacity=".06" />
@@ -77,7 +77,7 @@ export default function ProductArt({
       <circle cx="160" cy="120" r="11" fill="#f5a623" />
       <path d="M155.5 120l3.2 3.2 5.6-6" stroke="#241708" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
       {detailed && <>
-        <text x="160" y="300" textAnchor="middle" fill="#f5a623" fontSize="10" fontWeight="700" fontFamily="Vazirmatn, system-ui" opacity=".8">ARVAND · 25L · TSA</text>
+        <text x="160" y="300" textAnchor="middle" fill="#f5a623" fontSize="10" fontWeight="700" fontFamily="Readex Pro, Tahoma, system-ui" opacity=".8">ARVAND · 25L · TSA</text>
       </>}
     </svg>
   )

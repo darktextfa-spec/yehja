@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, ArrowLeft, Sparkles, Flame, BadgePercent, PhoneCall, Mail } from 'lucide-react'
-import { useApp, HERO_SLIDES } from '../store/AppContext'
+import { ArrowLeft, Sparkles, Flame, BadgePercent, PhoneCall, Mail, ShieldCheck, Truck, RotateCcw } from 'lucide-react'
+import { useApp } from '../store/AppContext'
 import ProductArt from '../components/ProductArt'
 import ProductCard from '../components/ProductCard'
 import { BRANDS } from '../data/seed'
@@ -13,61 +13,51 @@ export default function Home() {
   const { products, categories, content } = useApp()
   const storeInfo = useStoreInfo()
   const navigate = useNavigate()
-  const [slide, setSlide] = useState(0)
-
-  useEffect(() => {
-    const t = window.setInterval(() => setSlide((s) => (s + 1) % HERO_SLIDES.length), 6000)
-    return () => window.clearInterval(t)
-  }, [])
 
 
   const featured = products.filter((p) => p.featured)
   const bestsellers = [...products].sort((a, b) => b.sales - a.sales).slice(0, 4)
   const onSale = products.filter((p) => p.salePrice)
 
-  const cur = HERO_SLIDES[slide]
-
   return (
     <div>
       {/* ===== هیرو ===== */}
-      <section className="hero-grid-bg relative overflow-hidden bg-brand-950 text-cream">
-        <div className="mx-auto grid max-w-7xl items-center gap-4 px-4 py-8 sm:px-6 md:grid-cols-2 md:py-12">
-          <div key={cur.id} className="relative z-10 animate-[fadeSlide_.6s_ease]">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-saffron-400/40 bg-saffron-400/10 px-3 py-1 text-[10.5px] font-black text-saffron-300"><Sparkles size={12} /> {cur.kicker}</span>
-            <h1 className="mt-3 whitespace-pre-line text-3xl font-black leading-[1.35] text-cream sm:text-4xl lg:text-5xl lg:leading-[1.3]">{cur.title}</h1>
-            <p className="mt-3 max-w-md text-[12.5px] leading-7 text-cream/75">{cur.subtitle}</p>
-            <div className="mt-5 flex flex-wrap items-center gap-2">
-              <Link to={cur.to} className="group flex items-center gap-2 rounded-2xl bg-saffron-500 px-6 py-3.5 text-sm font-black text-brand-950 shadow-glow transition hover:bg-saffron-400">
-                {cur.cta} <ArrowLeft size={17} className="transition-transform group-hover:-translate-x-1" />
+      <section className="relative overflow-hidden bg-brand-950 text-cream">
+        <img
+          src="/img/hero-collection.jpg"
+          alt="کالکشن ساعت هوشمند و کیف‌های چرمی بازار کیف"
+          className="absolute inset-0 h-full w-full object-cover object-[62%_30%] opacity-90"
+          loading="eager" decoding="async" fetchPriority="high"
+        />
+        <div className="absolute inset-0 bg-gradient-to-l from-brand-950/95 via-brand-950/55 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-brand-950/90 via-transparent to-brand-950/20" />
+        <div className="relative mx-auto flex min-h-[430px] max-w-7xl flex-col justify-center px-4 py-12 sm:min-h-[480px] sm:px-6 lg:min-h-[540px]">
+          <div className="max-w-xl">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-saffron-400/40 bg-saffron-400/15 px-3.5 py-1.5 text-[10.5px] font-bold text-saffron-300 backdrop-blur-sm"><Sparkles size={12} /> کالکشن جدید ساعت و بازار کیف</span>
+            <h1 className="mt-4 text-[2.1rem] font-bold leading-[1.28] text-cream sm:text-5xl sm:leading-[1.22]">همه‌چیز،<br /><span className="text-saffron-400">یک جا</span> پیدا می‌شود.</h1>
+            <p className="mt-4 max-w-md text-[12.5px] font-medium leading-7 text-cream/80">ساعت هوشمند، کیف و کوله با قیمت واقعی؛ ارسال مطمئن به سراسر کشور در ۵ تا ۷ روز کاری، ضمانت اصالت و ۷ روز مهلت تست.</p>
+            <div className="mt-6 flex flex-wrap items-center gap-2">
+              <Link to="/shop" className="group flex h-12 items-center gap-2 rounded-2xl bg-saffron-500 px-7 text-[13px] font-bold text-brand-950 shadow-glow transition hover:bg-saffron-400">
+                شروع خرید <ArrowLeft size={17} className="transition-transform duration-300 group-hover:-translate-x-1" />
               </Link>
-              <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 py-2.5 text-[10px] leading-5 text-cream/80">
-                <span className="font-black text-saffron-300">✓</span> ضمانت اصالت کالا + ۷ روز مهلت تست
-              </div>
+              <Link to="/shop?onsale=1" className="flex h-12 items-center gap-2 rounded-2xl border border-white/20 bg-white/10 px-6 text-[12px] font-bold text-cream backdrop-blur-sm transition hover:border-saffron-400/50 hover:text-saffron-300">
+                <BadgePercent size={16} /> حراجی‌ها
+              </Link>
             </div>
-            {/* نقطه‌های اسلایدر */}
-            <div className="mt-6 flex items-center gap-3">
-              <button onClick={() => setSlide((slide + HERO_SLIDES.length - 1) % HERO_SLIDES.length)} className="rounded-full border border-white/15 p-1.5 hover:bg-white/10" aria-label="اسلاید قبلی"><ChevronRight size={16} /></button>
-              <div className="flex gap-1.5">{HERO_SLIDES.map((s, i) => (
-                <button key={s.id} onClick={() => setSlide(i)} aria-label={`اسلاید ${toFaDigits(i + 1)}`}
-                  className={cx('h-1.5 rounded-full transition-all duration-400', i === slide ? 'w-7 bg-saffron-400' : 'w-2.5 bg-white/25 hover:bg-white/40')} />
-              ))}</div>
-              <button onClick={() => setSlide((slide + 1) % HERO_SLIDES.length)} className="rounded-full border border-white/15 p-1.5 hover:bg-white/10" aria-label="اسلاید بعدی"><ChevronLeft size={16} /></button>
-            </div>
-          </div>
-          {/* مصنوع سه‌بعدی/تصویر شناور */}
-          <div className="relative mx-auto flex h-64 w-full max-w-md items-center justify-center sm:h-80 md:h-96">
-            <div className="absolute h-52 w-52 animate-pulse-ring rounded-full bg-saffron-500/20 blur-3xl sm:h-64 sm:w-64" />
-            <ProductArt model={cur.art} detailed className="animate-floaty relative h-full w-full max-w-72 drop-shadow-[0_30px_40px_rgba(0,0,0,.5)] sm:max-w-80" />
+            <ul className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-[10.5px] font-medium text-cream/75">
+              <li className="flex items-center gap-1.5"><ShieldCheck size={13} className="text-saffron-400" /> ضمانت اصالت کالا</li>
+              <li className="flex items-center gap-1.5"><Truck size={13} className="text-saffron-400" /> ارسال ۵ تا ۷ روز کاری</li>
+              <li className="flex items-center gap-1.5"><RotateCcw size={13} className="text-saffron-400" /> ۷ روز مهلت تست</li>
+            </ul>
           </div>
         </div>
-        <style>{`@keyframes fadeSlide { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: none; } }`}</style>
       </section>
 
       {/* ===== نوار برندها ===== */}
-      <div className="overflow-hidden border-b border-brand-900/10 bg-white py-2.5">
-        <div className="animate-marquee flex w-max items-center gap-10 whitespace-nowrap">
+      <div className="overflow-hidden border-b border-brand-900/8 bg-white py-2">
+        <div className="animate-marquee flex w-max items-center gap-12 whitespace-nowrap" aria-hidden="true">
           {[...BRANDS, ...BRANDS].map((b, i) => (
-            <span key={i} className="text-sm font-black tracking-wide text-brand-900/35">◆ {b}</span>
+            <span key={i} className="text-[11px] font-bold tracking-[0.14em] text-brand-900/30">{b}</span>
           ))}
         </div>
       </div>

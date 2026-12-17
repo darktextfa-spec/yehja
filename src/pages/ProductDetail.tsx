@@ -24,6 +24,13 @@ export default function ProductDetail() {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => { setQty(1); setTab('desc') }, [id])
+  const productTitle = product?.title
+  useEffect(() => {
+    if (!productTitle) return
+    const prev = document.title
+    document.title = `${productTitle} | یه جا`
+    return () => { document.title = prev }
+  }, [productTitle])
 
   const approvedReviews = useMemo(
     () => reviews.filter((r) => r.productId === product?.id && r.status === 'approved').sort((a, b) => b.createdAt - a.createdAt),

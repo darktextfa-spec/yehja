@@ -180,25 +180,4 @@ export const TICKETS: Ticket[] = DEV_MODE ? [
   },
 ] : []
 
-export const HERO_SLIDES = [
-  {
-    id: 'hero-1',
-    kicker: 'کالکشن جدید',
-    title: 'همه‌چیز، یه جا؛\nبا قیمت و ضمانت واقعی',
-    subtitle: 'از گجت تا پوشاک — با ارسال سریع سراسری، ۷ روز مهلت تست و پرداخت اقساطی',
-    cta: 'شروع خرید',
-    to: '/shop',
-    art: 'watch' as const,
-  },
-  {
-    id: 'hero-2',
-    kicker: 'بازار کیف',
-    title: 'قیمت همکاری؛\nفروش تک و عمده',
-    subtitle: 'کوله، ساک و چمدان با نازل‌ترین قیمت مصرفی — ارسال مطمئن به سراسر کشور',
-    cta: 'مشاهده بازار کیف',
-    to: '/shop',
-    art: 'backpack' as const,
-  },
-]
-
 export const BRANDS = ['نگین‌تک', 'اروند', 'پارس‌دیجیتال', 'آذران', 'کیانا', 'هوم‌لند']

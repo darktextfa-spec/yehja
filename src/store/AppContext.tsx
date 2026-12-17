@@ -6,7 +6,7 @@ import type {
   Review, SiteContent, Ticket, Txn, User, WalletTx,
 } from '../types'
 import {
-  CATEGORIES, COUPONS, GATEWAYS, HERO_SLIDES, ORDERS, PRODUCTS, REVIEWS, TICKETS, TXNS, USERS, WALLET_TXS,
+  CATEGORIES, COUPONS, GATEWAYS, ORDERS, PRODUCTS, REVIEWS, TICKETS, TXNS, USERS, WALLET_TXS,
 } from '../data/seed'
 import { orderCode, uid } from '../lib/format'
 import { supabase, OWNER_PHONE } from '../lib/supabase'
@@ -34,7 +34,7 @@ interface SiteState {
   autoCommit: boolean
 }
 
-const STORAGE_KEY = 'yehja-state-v2' // v2: حذف داده‌های نمایشی و اطلاعات تماس واقعی
+const STORAGE_KEY = 'yehja-state-v3' // v3: حذف داده‌های نمایشی (favorites/auditLog/gitCommits) از بیلد تولید
 
 const defaultContent: SiteContent = {
   heroTitle: 'همه‌چیز، یه جا',
@@ -51,11 +51,11 @@ const defaultContent: SiteContent = {
   freeShippingMin: 0,
 }
 
-const seedGitCommits: GitCommit[] = [
+const seedGitCommits: GitCommit[] = import.meta.env.DEV ? [
   { id: 'gc-1', at: Date.now() - 14 * 864e5, message: 'feat: راه‌اندازی فروشگاه یه جا', author: 'yehja-bot' },
   { id: 'gc-2', at: Date.now() - 13 * 864e5, message: 'feat: افزودن نمایشگر سه‌بعدی محصول', author: 'yehja-bot' },
   { id: 'gc-3', at: Date.now() - 12 * 864e5, message: 'feat: پنل مدیریت، کیف پول و درگاه‌های پرداخت', author: 'yehja-bot' },
-]
+] : []
 
 function seedState(): SiteState {
   return {
@@ -70,12 +70,12 @@ function seedState(): SiteState {
     txns: structuredClone(TXNS),
     gateways: structuredClone(GATEWAYS),
     content: structuredClone(defaultContent),
-    favorites: { 'u-demo': ['p-watch'] },
-    auditLog: [
-      { id: uid('al'), at: Date.now() - 2 * 864e5, actor: 'admin@yehja.ir', action: 'ورود به پنل مدیریت' },
-    ],
+    favorites: import.meta.env.DEV ? { 'u-demo': ['p-watch'] } : {},
+    auditLog: import.meta.env.DEV
+      ? [{ id: uid('al'), at: Date.now() - 2 * 864e5, actor: 'admin@yehja.ir', action: 'ورود به پنل مدیریت' }]
+      : [],
     gitCommits: seedGitCommits,
-    autoCommit: true,
+    autoCommit: import.meta.env.DEV,
   }
 }
 
@@ -669,4 +669,3 @@ export function useApp(): AppContextValue {
   return ctx
 }
 
-export { HERO_SLIDES }

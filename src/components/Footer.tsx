@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ShieldCheck, Truck, RotateCcw, Lock } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { ShieldCheck, Truck, RotateCcw, Lock, Camera, Send as TelegramIcon, Briefcase } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../store/AppContext'
 import { useStoreInfo } from '../lib/useStoreInfo'
@@ -21,11 +21,11 @@ export default function Footer() {
     if (v.startsWith('@')) return 'https://instagram.com/' + v.slice(1)
     return 'https://www.linkedin.com/company/' + v
   }
-  const socials: { label: string; href: string }[] = [
-    content.socials.instagram && { label: '📷 ' + content.socials.instagram, href: social(content.socials.instagram)! },
-    content.socials.telegram && { label: '✈️ ' + content.socials.telegram, href: social(content.socials.telegram)! },
-    content.socials.linkedin && { label: '💼 ' + content.socials.linkedin, href: social(content.socials.linkedin)! },
-  ].filter(Boolean) as { label: string; href: string }[]
+  const socials: { label: string; href: string; icon: ReactNode }[] = [
+    content.socials.instagram && { label: 'اینستاگرام', href: social(content.socials.instagram)!, icon: <Camera size={16} /> },
+    content.socials.telegram && { label: 'تلگرام', href: social(content.socials.telegram)!, icon: <TelegramIcon size={16} /> },
+    content.socials.linkedin && { label: 'لینکدین', href: social(content.socials.linkedin)!, icon: <Briefcase size={16} /> },
+  ].filter(Boolean) as { label: string; href: string; icon: ReactNode }[]
   return (
     <footer className="mt-14 bg-brand-950 text-cream/85">
       {/* نوار اعتماد */}
@@ -48,7 +48,8 @@ export default function Footer() {
           <p className="mt-2 text-[11.5px] leading-6 text-cream/70">{content.aboutText.slice(0, 130)}…</p>
           <div className="mt-3 flex gap-2 text-[11px]" dir="ltr">
             {socials.map((s, i) => (
-              <a key={i} href={s.href} target="_blank" rel="noreferrer" className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 transition hover:border-saffron-400/50 hover:text-saffron-300">{s.label}</a>
+              <a key={i} href={s.href} target="_blank" rel="noreferrer" aria-label={s.label} title={s.label}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/12 bg-white/5 text-cream/75 transition hover:border-saffron-400/50 hover:text-saffron-300">{s.icon}</a>
             ))}
           </div>
         </div>

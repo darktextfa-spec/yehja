@@ -2,8 +2,28 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --brand-950: #0e2723;
+  --brand-900: #1f443e;
+  --saffron-400: #fbbe3c;
+  --saffron-500: #f5a623;
+  --ease-spring: cubic-bezier(.22, 1.18, .36, 1);
+}
 html { scroll-behavior: smooth; }
-body { background: #faf8f4; font-family: 'Vazirmatn', system-ui, sans-serif; }
+body {
+  background: #faf8f4;
+  font-family: 'Readex Pro', Tahoma, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+::selection { background: rgba(245,166,35,.35); }
+:focus-visible { outline: 2px solid #f5a623; outline-offset: 2px; border-radius: 4px; }
+
+/* اسکرول‌بار ظریف */
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #22514a55; border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: #22514a99; }
 
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { scrollbar-width: none; }
@@ -28,12 +48,6 @@ body { background: #faf8f4; font-family: 'Vazirmatn', system-ui, sans-serif; }
 .animate-pulse-ring { animation: pulse-ring 2.4s cubic-bezier(.4,0,.6,1) infinite; }
 
 .tilt-card { transform-style: preserve-3d; transition: transform .18s ease-out; will-change: transform; }
-
-.hero-grid-bg {
-  background-image:
-    radial-gradient(ellipse 80% 60% at 70% 10%, rgba(245,166,35,.22), transparent),
-    radial-gradient(ellipse 60% 50% at 15% 90%, rgba(61,156,140,.30), transparent);
-}
 
 .card-spot {
   background-image: radial-gradient(600px circle at var(--mx,50%) var(--my,50%), rgba(245,166,35,.14), transparent 45%);

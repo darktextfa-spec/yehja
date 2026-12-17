@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom'
 import { SearchX, SlidersHorizontal, Check } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import ProductCard from '../components/ProductCard'
+import Pagination from '../components/Pagination'
 import { cx, toFaDigits } from '../lib/format'
 
 const SORTS = [
@@ -20,7 +21,7 @@ const PRICE_RANGES = [
   { id: 'gt4', label: 'بالای ۴ میلیون' },
 ] as const
 
-const PAGE_SIZE = 6
+const PAGE_SIZE = 24
 
 export default function Shop() {
   const { products, categories, gateways } = useApp()
@@ -158,19 +159,10 @@ export default function Shop() {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
                 {pageItems.map((p) => <ProductCard key={p.id} product={p} />)}
               </div>
-              {totalPages > 1 && (
-                <nav className="mt-5 flex items-center justify-center gap-1.5" aria-label="صفحه‌بندی">
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
-                    <button key={n} onClick={() => setPage(n)} aria-current={n === page ? 'page' : undefined}
-                      className={cx('h-9 w-9 rounded-xl text-[12px] font-black transition', n === page ? 'bg-brand-900 text-saffron-300' : 'bg-white text-brand-900 hover:bg-brand-100 border border-brand-900/10')}>
-                      {toFaDigits(n)}
-                    </button>
-                  ))}
-                </nav>
-              )}
+              <Pagination page={page} totalPages={totalPages} onChange={(n) => { setPage(n); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
             </>
           )}
         </div>

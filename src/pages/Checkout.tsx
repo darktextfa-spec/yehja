@@ -220,7 +220,7 @@ export default function Checkout() {
               </div>
             ) : (
               <div className="mt-2 flex gap-2">
-                <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} placeholder="مثلاً YEHJA10" dir="ltr" aria-label="کد تخفیف"
+                <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} placeholder="کد تخفیف" dir="ltr" aria-label="کد تخفیف"
                   className="h-11 min-w-0 flex-1 rounded-2xl border border-brand-900/15 bg-cream px-4 text-left font-mono text-[12px] font-bold uppercase outline-none focus:border-saffron-500" />
                 <button onClick={applyCoupon} className="h-11 shrink-0 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800">اعمال</button>
               </div>

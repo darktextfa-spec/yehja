@@ -4,7 +4,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        vazir: ['Vazirmatn', 'system-ui', 'sans-serif'],
+        vazir: ['Readex Pro', 'Tahoma', 'system-ui', 'sans-serif'],
       },
       colors: {
         brand: {
