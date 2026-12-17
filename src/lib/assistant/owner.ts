@@ -201,7 +201,11 @@ export async function ownerAnswer(raw: string): Promise<OwnerReply> {
   }
 
   // ---------- تنظیمات فروشگاه ----------
-  if (t.includes('نوار اعلان') || t.includes('ایمیل خودکار')) {
+  if (t.includes('نوار اعلان') || t.includes('ایمیل خودکار') || t.includes('ایمیل خوشامدگویی') || t.includes('ایمیل خوش‌آمدگویی')) {
+    if (t.includes('ایمیل خوشامدگویی') || t.includes('ایمیل خوش‌آمدگویی')) {
+      const enable = !(t.includes('خاموش') || t.includes('غیرفعال'))
+      return confirm(`${enable ? 'روشن' : 'خاموش'} کردن ایمیل خوشامدگویی`, `ایمیل خوشامدگویی به مشتریان تازه‌ثبت‌شده ${enable ? 'ارسال می‌شود' : 'ارسال نمی‌شود'}.`, async () => { await settingsApi.patch({ welcomeEmailNotifications: enable }); return `✅ ایمیل خوشامدگویی ${enable ? 'روشن' : 'خاموش'} شد.` })
+    }
     if (t.includes('ایمیل خودکار')) {
       const enable = !(t.includes('خاموش') || t.includes('غیرفعال'))
       return confirm(`${enable ? 'روشن' : 'خاموش'} کردن ایمیل خودکار سفارش`, `ایمیل‌های paid/processing/shipped/delivered به مشتری ${enable ? 'ارسال می‌شوند' : 'ارسال نمی‌شوند'}.`, async () => { await settingsApi.patch({ orderEmailNotifications: enable }); return `✅ ایمیل خودکار سفارش ${enable ? 'روشن' : 'خاموش'} شد.` })

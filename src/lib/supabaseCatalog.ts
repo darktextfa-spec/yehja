@@ -122,7 +122,7 @@ export interface RemoteOrderInput {
 }
 
 /** Best-effort insert of an order into yehja_orders (guest checkout). Never throws. */
-export async function pushRemoteOrder(input: RemoteOrderInput): Promise<void> {
+export async function pushRemoteOrder(input: RemoteOrderInput): Promise<boolean> {
   try {
     const now = new Date().toISOString()
     const { error } = await supabase.from('yehja_orders').insert({
@@ -139,8 +139,10 @@ export async function pushRemoteOrder(input: RemoteOrderInput): Promise<void> {
       created_at: now,
       updated_at: now,
     })
-    if (error) console.warn('[yehja] order insert failed:', error.message)
+    if (error) { console.warn('[yehja] order insert failed:', error.message); return false }
+    return true
   } catch (e) {
     console.warn('[yehja] order insert error:', e)
+    return false
   }
 }

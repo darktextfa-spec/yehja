@@ -271,6 +271,7 @@ const SETTING_FIELDS: { key: string; label: string; kind: 'text' | 'number' | 'b
   { key: 'announcementBar', label: 'نوار اعلان بالا', kind: 'text' },
   { key: 'announcementEnabled', label: 'نمایش نوار اعلان', kind: 'bool' },
   { key: 'orderEmailNotifications', label: 'ایمیل خودکار وضعیت سفارش', kind: 'bool' },
+  { key: 'welcomeEmailNotifications', label: 'ایمیل خوشامدگویی خودکار', kind: 'bool' },
   { key: 'supportMobile', label: 'موبایل پشتیبانی', kind: 'text' },
   { key: 'supportHoursText', label: 'ساعات پاسخگویی', kind: 'text' },
   { key: 'email', label: 'ایمیل فروشگاه', kind: 'text' },

@@ -127,6 +127,15 @@ async function maybeSendOrderEmail(orderId: string, newStatus: string) {
   }
 }
 
+const WELCOME_EMAIL = (name: string) => ({
+  subject: 'به یه جا خوش آمدید!',
+  body:
+    '<p>سلام ' + esc(name) + ' عزیز،</p>'
+    + '<p>به فروشگاه اینترنتی «یه جا» خوش آمدید. از لحظهٔ ثبت‌نام، همه‌چیز اینجا در اختیارتان است: ساعت هوشمند و بازار کیف (تک و عمده) با قیمت واقعی، ارسال مطمئن به سراسر کشور (۵ تا ۷ روز کاری)، ضمانت اصالت و ۷ روز مهلت تست.</p>'
+    + '<p>برای پیگیری سفارش‌ها: حساب من ← سفارش‌های من · برای سؤال و پشتیبانی: تلفن ۰۹۹۲۴۹۶۵۲۰۵ یا ایمیل support@yehja.ir (شنبه تا پنجشنبه، تایم اداری)</p>'
+    + '<p><a href="https://yehja.ir" style="color:#b45309;font-weight:bold">مشاهدهٔ فروشگاه ←</a></p>',
+})
+
 const COLS = 'id,auth_user_id,phone,name,first_name,last_name,email,role,wallet_balance,is_blocked,province,city,address,postal_code'
 
 // Look up the caller profile by EXACT auth link only. Never rebind by phone:
@@ -272,6 +281,63 @@ Deno.serve(async (req: Request) => {
   const blocked = !!profile?.is_blocked
 
   try {
+    // ---------------- خودکار: خوشامدگویی و تأیید ثبت سفارش (هر کاربر واردشده؛ idempotent) ----------------
+    if (action === 'email_welcome' && req.method === 'POST') {
+      const sRes = await rest('yehja_settings?id=eq.main&select=data&limit=1')
+      const sRows = sRes.ok ? await sRes.json() : []
+      if (sRows?.[0]?.data?.welcomeEmailNotifications === false) return json({ sent: false, reason: 'disabled' })
+      const email = String(profile.email ?? '').trim().toLowerCase()
+      if (!EMAIL_RE.test(email) || email.endsWith('@otp.yehja.ir')) return json({ sent: false, reason: 'no_email' })
+      const lRes = await rest(`yehja_email_logs?select=id&to_addr=eq.${encodeURIComponent(email)}&event=eq.welcome&limit=1`)
+      const lRows = lRes.ok ? await lRes.json() : []
+      if (lRows.length > 0) return json({ sent: false, reason: 'already' })
+      const nm = String(profile.first_name || profile.name || 'دوست عزیز').slice(0, 80)
+      const tpl = WELCOME_EMAIL(nm)
+      const html = emailShell(tpl.subject, tpl.body)
+      const r = await sendResend([email], tpl.subject, html)
+      await logEmail(email, tpl.subject, 'welcome', r.ok ? 'sent' : 'failed', r.ok ? null : r.error)
+      if (!r.ok) return json({ sent: false, reason: 'send_failed', error: r.error ?? null })
+      return json({ sent: true })
+    }
+    if (action === 'email_order_received' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const oid = s(body?.id, 64)
+      if (!oid) return json({ error: 'id required' }, 400)
+      const sRes = await rest('yehja_settings?id=eq.main&select=data&limit=1')
+      const sRows = sRes.ok ? await sRes.json() : []
+      if (sRows?.[0]?.data?.orderEmailNotifications === false) return json({ sent: false, reason: 'disabled' })
+      const oRes = await rest(`yehja_orders?select=id,order_number,user_id&id=eq.${encodeURIComponent(oid)}&limit=1`)
+      const oRows = oRes.ok ? await oRes.json() : []
+      const order = oRows?.[0]
+      if (!order) return json({ sent: false, reason: 'not_found' })
+      const role = String(profile.role ?? 'customer')
+      const staff = role === 'owner' || role === 'admin'
+      if (!staff && String(order.user_id) !== String(profile.id)) return json({ error: 'forbidden' }, 403)
+      let email: string | null = null
+      if (order.user_id) {
+        const uRes = await rest(`yehja_users?select=email&id=eq.${encodeURIComponent(String(order.user_id))}&limit=1`)
+        const uRows = uRes.ok ? await uRes.json() : []
+        email = uRows?.[0]?.email ?? null
+      }
+      const oe = String(email ?? '').trim().toLowerCase()
+      const orderNumber = String(order.order_number ?? order.id)
+      const ev = 'order_received:' + orderNumber
+      if (!EMAIL_RE.test(oe) || oe.endsWith('@otp.yehja.ir')) { await logEmail(oe || '(none)', '', ev, 'skipped_no_recipient'); return json({ sent: false, reason: 'no_email' }) }
+      const lRes = await rest(`yehja_email_logs?select=id&to_addr=eq.${encodeURIComponent(oe)}&event=eq.${encodeURIComponent(ev)}&limit=1`)
+      const lRows = lRes.ok ? await lRes.json() : []
+      if (lRows.length > 0) return json({ sent: false, reason: 'already' })
+      const subject = `سفارش ${orderNumber} دریافت شد`
+      const bodyHtml =
+        '<p>سفارش شما با شمارهٔ <b>' + esc(orderNumber) + '</b> با موفقیت ثبت شد و در صف پردازش قرار گرفت. منتظر پیامک «آماده‌سازی» باشید.</p>'
+        + '<p>جزئیات و پیگیری سفارش: حساب من ← سفارش‌های من. پرداخت هنگام تحویل انجام می‌شود.</p>'
+        + '<p>سؤالی دارید؟ ۰۹۹۲۴۹۶۵۲۰۵ — support@yehja.ir (شنبه تا پنجشنبه، تایم اداری)</p>'
+      const html = emailShell(subject, bodyHtml)
+      const r = await sendResend([oe], subject, html)
+      await logEmail(oe, subject, ev, r.ok ? 'sent' : 'failed', r.ok ? null : r.error)
+      if (!r.ok) return json({ sent: false, reason: 'send_failed', error: r.error ?? null })
+      return json({ sent: true })
+    }
+
     // ---------------- self-service profile (any signed-in user) ----------------
     if (action === 'profile_get' && req.method === 'GET') {
       if (blocked) return json({ error: 'blocked' }, 403)
@@ -792,7 +858,7 @@ Deno.serve(async (req: Request) => {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return json({ error: 'patch required' }, 400)
       const STR_KEYS = ['storeName', 'slogan', 'heroTitle', 'heroSubtitle', 'heroBadge', 'announcementBar', 'supportMobile', 'supportHoursText', 'email', 'phone', 'address', 'deliveryEstimateText', 'storeNameEn']
       const NUM_KEYS: Record<string, [number, number]> = { taxPercent: [0, 100], freeShippingThreshold: [0, 100000000], defaultShippingCost: [0, 100000000] }
-      const BOOL_KEYS = ['announcementEnabled', 'orderEmailNotifications']
+      const BOOL_KEYS = ['announcementEnabled', 'orderEmailNotifications', 'welcomeEmailNotifications']
       const clean: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
         if (STR_KEYS.includes(k)) {

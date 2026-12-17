@@ -11,25 +11,35 @@ async function accessToken(): Promise<string | null> {
 
 async function call<T>(action: string, params?: Record<string, string>, body?: unknown): Promise<T> {
   const token = await accessToken()
-  if (!token) throw new Error('برای دیدن سفارش‌های واقعی، با «ورود با کد پیامک» به‌عنوان مدیر وارد شوید.')
+  if (!token) throw new Error('برای دیدن این بخش، با «رمز عبور» یا «کد پیامک» وارد شوید.')
   const qs = new URLSearchParams({ action, ...(params ?? {}) })
-  const res = await fetch(`${FN_URL}?${qs.toString()}`, {
-    method: body ? 'POST' : 'GET',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  const text = await res.text()
+  let res: Response
+  try {
+    res = await fetch(`${FN_URL}?${qs.toString()}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new Error('اتصال به سرور برقرار نشد؛ اینترنت خود را بررسی کنید و دوباره تلاش کنید.')
+  }
+  const text = await res.text().catch(() => '')
   let data: T & { error?: string }
   try { data = JSON.parse(text) as T & { error?: string } } catch { data = { error: text } as T & { error?: string } }
   if (!res.ok) {
     const code = data?.error || ''
     const fa =
       code === 'missing token' || code === 'invalid token'
-        ? 'برای دیدن این بخش، با «ورود با کد پیامک» به‌عنوان مدیر وارد شوید.'
+        ? 'برای دیدن این بخش، با «رمز عبور» یا «کد پیامک» وارد شوید.'
         : code === 'forbidden: owner only'
-          ? 'این بخش فقط برای شماره موبایل مالک فروشگاه است.'
+          ? 'این بخش فقط برای شمارهٔ مالک فروشگاه است.'
           : code === 'blocked'
-            ? 'حساب شما مسدود شده است.' : code || `خطای سرور (${res.status})`
+            ? 'حساب شما مسدود شده است.'
+            : code === 'internal error'
+              ? 'خطای داخلی سرور رخ داد؛ لحظه‌ای دیگر دوباره تلاش کنید.'
+              : code === 'unknown action'
+                ? 'این قابلیت هنوز در سرور فعال نیست؛ با تیم فنی تماس بگیرید.'
+                : code || `خطای سرور (${res.status})`
     throw new Error(fa)
   }
   return data
@@ -197,6 +207,8 @@ export const emailApi = {
   send: (to: string, subject: string, message: string) => call<{ ok: boolean }>('email_send', undefined, { to, subject, message }),
   broadcast: (subject: string, message: string) => call<{ sent: number; failed: number; skipped: number; note?: string }>('email_broadcast', undefined, { subject, message }),
   logs: () => call<{ logs: EmailLogRow[] }>('email_logs_list'),
+  welcome: () => call<{ sent: boolean; reason?: string }>('email_welcome', undefined, {}),
+  orderReceived: (id: string) => call<{ sent: boolean; reason?: string }>('email_order_received', undefined, { id }),
 }
 
 /* ---------- public (no auth) — guest assistant ---------- */

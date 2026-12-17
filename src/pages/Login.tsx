@@ -6,7 +6,7 @@ import { cx, toFaDigits } from '../lib/format'
 import LogoMark from '../components/LogoMark'
 
 export default function Login() {
-  const { login, register, toast, loginOtpSend, loginOtpVerify } = useApp()
+  const { login, register, toast, loginOtpSend, loginOtpVerify, loginPassword } = useApp()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const next = params.get('next') ?? '/account'
@@ -21,6 +21,11 @@ export default function Login() {
   const [otpPhone, setOtpPhone] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [otpStep, setOtpStep] = useState<'phone' | 'code'>('phone')
+  const [authTab, setAuthTab] = useState<'password' | 'otp'>('password')
+  const [pwdPhone, setPwdPhone] = useState('')
+  const [pwd, setPwd] = useState('')
+  const [pwdError, setPwdError] = useState('')
+  const [pwdBusy, setPwdBusy] = useState(false)
   const [otpLoading, setOtpLoading] = useState(false)
   const [otpError, setOtpError] = useState('')
   const isDev = import.meta.env.DEV
@@ -36,6 +41,19 @@ export default function Login() {
       setOtpLoading(false)
     }
   }
+  const submitPassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPwdError('')
+    setPwdBusy(true)
+    try {
+      const r = await loginPassword(pwdPhone, pwd)
+      if (!r.ok) { setPwdError(r.error ?? 'ورود ناموفق بود.'); toast(r.error ?? 'ورود ناموفق بود.', 'warn'); return }
+      navigate(next, { replace: true })
+    } finally {
+      setPwdBusy(false)
+    }
+  }
+
   const verifyOtp = async () => {
     setOtpError('')
     setOtpLoading(true)
@@ -77,7 +95,6 @@ export default function Login() {
     <div className="mx-auto grid max-w-4xl gap-6 px-4 py-10 md:grid-cols-2">
       {/* پنل برند */}
       <div className="relative hidden flex-col justify-between overflow-hidden rounded-3xl bg-brand-950 p-6 text-cream md:flex">
-        <div className="hero-grid-bg absolute inset-0" />
         <div className="relative">
           <LogoMark size={56} />
           <h1 className="mt-4 text-2xl font-black leading-9">به <span className="text-saffron-400">یه جا</span> خوش آمدید؛<br />همه‌چیز، یه جا</h1>
@@ -100,9 +117,56 @@ export default function Login() {
       {/* فرم */}
       <div className="rounded-3xl border border-brand-900/10 bg-white p-6 shadow-card">
         {!isDev && (
-          <div className="mb-1 border-b border-brand-900/10 pb-4">
-            <h1 className="flex items-center gap-2 text-base font-black text-brand-950"><Smartphone size={18} className="text-saffron-600" /> ورود / ثبت‌نام با شماره موبایل</h1>
-            <p className="mt-1 text-[10.5px] leading-6 text-brand-800/65">فعلاً ورود به «یه جا» فقط با کد یک‌بارمصرف پیامکی انجام می‌شود. اگر کد نرسید، چند لحظه صبر کنید و دوباره «ارسال کد» را بزنید.</p>
+          <div className="mb-1">
+            <h1 className="flex items-center gap-2 text-base font-black text-brand-950"><Smartphone size={18} className="text-saffron-600" /> ورود / ثبت‌نام با شمارهٔ موبایل</h1>
+            <p className="mt-1 text-[10.5px] leading-6 text-brand-800/65">اگر قبلاً ثبت‌نام کرده‌اید با «رمز عبور» وارد شوید؛ عضویت جدید فقط با کد یک‌بارمصرف پیامک انجام می‌شود و بعد از اولین ورود می‌توانید از پروفایل خود رمز بسازید.</p>
+            <div className="mt-3 flex rounded-2xl bg-cream p-1" role="tablist" aria-label="روش ورود">
+              <button role="tab" aria-selected={authTab === 'password'} onClick={() => setAuthTab('password')}
+                className={cx('flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl text-[11.5px] font-black transition', authTab === 'password' ? 'bg-white text-brand-950 shadow-sm' : 'text-brand-800/60')}><KeyRound size={15} /> ورود با رمز</button>
+              <button role="tab" aria-selected={authTab === 'otp'} onClick={() => setAuthTab('otp')}
+                className={cx('flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl text-[11.5px] font-black transition', authTab === 'otp' ? 'bg-white text-brand-950 shadow-sm' : 'text-brand-800/60')}><Smartphone size={15} /> کد پیامک</button>
+            </div>
+            {authTab === 'password' ? (
+              <form onSubmit={submitPassword} className="mt-4 space-y-3">
+                <Field label="شمارهٔ موبایل" icon={<Smartphone size={16} />}>
+                  <input value={pwdPhone} onChange={(e) => setPwdPhone(e.target.value)} required inputMode="numeric" maxLength={11} dir="ltr" placeholder="09…" autoComplete="tel" className={inputCls + ' text-left font-mono'} />
+                </Field>
+                <Field label="رمز عبور" icon={<KeyRound size={16} />}>
+                  <div className="relative">
+                    <input type={showPass ? 'text' : 'password'} value={pwd} onChange={(e) => setPwd(e.target.value)} required autoComplete="current-password" placeholder="رمز عبور شما" dir="ltr" className={inputCls + ' pl-11 text-left font-mono'} />
+                    <button type="button" onClick={() => setShowPass(!showPass)} aria-label={showPass ? 'پنهان کردن رمز' : 'نمایش رمز'} className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-800/50 hover:text-brand-900">{showPass ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+                  </div>
+                </Field>
+                {pwdError && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-[11px] font-bold text-red-700">{pwdError}</p>}
+                <button type="submit" disabled={pwdBusy} className="h-12 w-full rounded-2xl bg-brand-950 text-sm font-black text-saffron-300 transition hover:bg-brand-800 disabled:opacity-60">{pwdBusy ? 'در حال ورود…' : 'ورود به یه جا'}</button>
+                <p className="text-center text-[9px] leading-5 text-brand-800/55">هنوز رمزی نساخته‌اید؟ یک‌بار با «کد پیامک» وارد شوید و از پروفایل حساب خود رمز تعریف کنید؛ از دفعه‌های بعد اینجا وارد شوید.</p>
+              </form>
+            ) : (
+              <div className="mt-4">
+                {otpStep === 'phone' ? (
+                  <div className="flex gap-2">
+                    <input value={otpPhone} onChange={(e) => setOtpPhone(e.target.value)} inputMode="numeric" maxLength={11} placeholder="09…" dir="ltr" aria-label="شماره موبایل"
+                      className="h-11 flex-1 rounded-2xl border border-brand-900/15 bg-cream px-3 text-left font-mono text-[12px] outline-none focus:border-brand-800" />
+                    <button onClick={sendOtp} disabled={otpLoading}
+                      className="h-11 rounded-2xl bg-brand-950 px-4 text-[11px] font-black text-saffron-300 transition hover:bg-brand-800 disabled:opacity-60">
+                      {otpLoading ? '…' : 'ارسال کد'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <input value={otpCode} onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" placeholder="کد ۶ رقمی" dir="ltr" autoComplete="one-time-code" aria-label="کد یک‌بارمصرف"
+                      className="h-12 w-full rounded-2xl border border-brand-900/15 bg-cream px-3 text-center font-mono text-[15px] tracking-[0.5em] outline-none focus:border-brand-800" />
+                    <button onClick={verifyOtp} disabled={otpLoading || otpCode.length < 4}
+                      className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl bg-brand-950 text-[11.5px] font-black text-saffron-300 transition hover:bg-brand-800 disabled:opacity-60">
+                      <ShieldCheck size={15} /> {otpLoading ? '…' : 'تأیید و ورود'}
+                    </button>
+                    <button onClick={() => { setOtpStep('phone'); setOtpCode(''); setOtpError('') }} className="w-full text-center text-[9.5px] font-bold text-brand-800/55 hover:text-brand-900">تغییر شماره موبایل</button>
+                  </div>
+                )}
+                {otpError && <p role="alert" className="mt-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-[10px] font-bold text-red-700">{otpError}</p>}
+                <p className="mt-2 text-center text-[9px] leading-5 text-brand-800/55">اگر کد نرسید، چند لحظه صبر کنید و دوباره «ارسال کد» را بزنید.</p>
+              </div>
+            )}
           </div>
         )}
         {isDev && (
@@ -144,6 +208,7 @@ export default function Login() {
         </form>
         )}
 
+        {isDev && (
         <div className="mt-4 border-t border-dashed border-brand-900/15 pt-4">
           <p className="mb-2 flex items-center justify-center gap-1.5 text-center text-[10px] font-bold text-brand-800/60"><Smartphone size={13} /> ورود با کد پیامک (واقعی)</p>
           {otpStep === 'phone' ? (
@@ -168,6 +233,7 @@ export default function Login() {
           )}
           {otpError && <p role="alert" className="mt-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-[10px] font-bold text-red-700">{otpError}</p>}
         </div>
+        )}
 
         {isDev && (
         <div className="mt-4 border-t border-dashed border-brand-900/15 pt-4">

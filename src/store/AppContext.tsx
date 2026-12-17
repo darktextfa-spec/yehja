@@ -10,7 +10,7 @@ import {
 } from '../data/seed'
 import { orderCode, uid } from '../lib/format'
 import { supabase, OWNER_PHONE } from '../lib/supabase'
-import { profileApi } from '../lib/adminApi'
+import { profileApi, emailApi } from '../lib/adminApi'
 import { fetchRemoteCatalog, pushRemoteOrder } from '../lib/supabaseCatalog'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
@@ -152,6 +152,7 @@ interface AppContextValue extends SiteState {
   updateProfile: (userId: string, patch: Partial<User>) => void
   loginOtpSend: (phone: string) => Promise<{ ok: boolean; error?: string }>
   loginOtpVerify: (phone: string, token: string) => Promise<{ ok: boolean; error?: string }>
+  loginPassword: (phone: string, password: string) => Promise<{ ok: boolean; error?: string }>
   commitNow: (message: string) => void
   toggleAutoCommit: () => void
   resetDemo: () => void
@@ -208,12 +209,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const { profile } = await profileApi.get()
       const remoteRole: User['role'] =
         profile.role === 'owner' ? 'owner' : profile.role === 'admin' ? 'admin' : profile.role === 'seller' ? 'seller' : 'customer'
-      setState((s) => ({
-        ...s,
-        users: s.users.map((u) => {
-          const match = u.id === authUid || (!!profile.phone && u.mobile === profile.phone)
-          if (!match) return u
-          return {
+      const localMobile = profile.phone ?? ''
+      setState((s) => {
+        const idx = s.users.findIndex((u) => u.id === authUid || (!!localMobile && u.mobile === localMobile))
+        if (idx === -1) {
+          // اولین بازدید روی این مرورگر: کاربر محلی را از پروفایل سروری بساز
+          const u: User = {
+            id: authUid, role: remoteRole,
+            name: profile.name || `کاربر ${localMobile.slice(-4) || ''}`.trim(),
+            firstName: profile.first_name, lastName: profile.last_name,
+            email: profile.email || `${localMobile || authUid.slice(0, 8)}@otp.yehja.ir`,
+            mobile: localMobile, password: '', wallet: 0, blocked: profile.is_blocked,
+            createdAt: Date.now(), addresses: [],
+            province: profile.province, city: profile.city, address: profile.address, postalCode: profile.postal_code,
+          }
+          return { ...s, users: [...s.users, u] }
+        }
+        return {
+          ...s,
+          users: s.users.map((u, i) => (i !== idx ? u : {
             ...u,
             name: profile.name || u.name,
             firstName: profile.first_name, lastName: profile.last_name,
@@ -223,9 +237,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             blocked: profile.is_blocked,
             province: profile.province, city: profile.city,
             address: profile.address, postalCode: profile.postal_code,
-          }
-        }),
-      }))
+          })),
+        }
+      })
       if (profile.is_blocked) {
         await supabase.auth.signOut().catch(() => undefined)
         setSessionId(null)
@@ -331,6 +345,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setSessionId(existing.id)
       toast(`خوش آمدید، ${existing.name}`)
       void syncRemoteProfile()
+      void emailApi.welcome().catch(() => undefined)
       return { ok: true }
     }
     const u: User = {
@@ -342,6 +357,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSessionId(u.id)
     toast('ورود با موفقیت انجام شد.')
     void syncRemoteProfile()
+    void emailApi.welcome().catch(() => undefined)
+    return { ok: true }
+  }
+
+  const loginPassword: AppContextValue['loginPassword'] = async (phone, password) => {
+    const digits = phone.trim().replace(/\D/g, '')
+    if (!/^09\d{9}$/.test(digits)) return { ok: false, error: 'شمارهٔ موبایل معتبر وارد کنید.' }
+    if (password.length < 6) return { ok: false, error: 'رمز عبور حداقل ۶ کاراکتر است.' }
+    const { data, error } = await supabase.auth.signInWithPassword({ phone: '+98' + digits.slice(1), password })
+    if (error) return { ok: false, error: 'شماره یا رمز اشتباه است. اگر هنوز رمزی نساخته‌اید، یک‌بار با کد پیامک وارد شوید و از پروفایل رمز بسازید.' }
+    const authUid = data.session?.user.id ?? ''
+    const existing = state.users.find((u) => u.id === authUid || u.mobile === digits)
+    if (existing) {
+      if (existing.blocked) { await supabase.auth.signOut().catch(() => undefined); return { ok: false, error: 'این حساب مسدود شده است.' } }
+      setSessionId(existing.id)
+      toast(`خوش آمدید، ${existing.name}`)
+    } else {
+      setSessionId(authUid)
+      toast('خوش آمدید!')
+    }
+    void syncRemoteProfile()
+    void emailApi.welcome().catch(() => undefined)
     return { ok: true }
   }
 
@@ -412,7 +449,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addressLine: input.addressLine, trackingCode: order.trackingCode, note: order.note, createdAt: order.createdAt,
         note_local: 'وضعیت در دیتابیس: pending (گیت‌وی پرداخت واقعی هنوز وصل نشده است)',
       },
-    })
+    }).then((ok) => { if (ok) void emailApi.orderReceived(order.id).catch(() => undefined) })
     setState((s) => {
       const products = s.products.map((p) => {
         const line = cart.find((l) => l.productId === p.id)
@@ -622,10 +659,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (Object.keys(remote).length > 0) {
           const { profile } = await profileApi.update(remote)
           setState((s) => ({ ...s, users: s.users.map((u) => (u.id === userId ? { ...u, name: profile.name || u.name } : u)) }))
+          // اگر ایمیل تازه اضافه شد و هنوز خوشامدگویی نرفته، همین‌جا ارسال می‌شود (دیداپ در خود بک‌اند)
+          if (patch.email) void emailApi.welcome().catch(() => undefined)
         }
         toast('پروفایل ذخیره شد.')
-      } catch {
-        toast('ذخیره روی سرور انجام نشد؛ بعداً دوباره امتحان کنید.', 'warn')
+      } catch (e) {
+        toast('ذخیره روی سرور انجام نشد: ' + ((e as Error)?.message ?? 'خطای نامشخص') , 'warn')
       }
     })()
   }
@@ -650,7 +689,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     cart, currentUser, cartOpen, toasts, isAdmin,
     openCart: () => setCartOpen(true),
     closeCart: () => setCartOpen(false),
-    toast, login, register, logout, loginOtpSend, loginOtpVerify,
+    toast, login, register, logout, loginOtpSend, loginOtpVerify, loginPassword,
     addToCart, removeFromCart, setQty, clearCart, toggleFavorite,
     validateCoupon, completeOrder, walletCharge,
     saveProduct, deleteProduct, updateOrder, refundOrder, saveCoupon, deleteCoupon,

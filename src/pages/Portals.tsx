@@ -5,7 +5,7 @@ import {
   CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound,
   FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot,
 } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { supabase, OWNER_PHONE } from '../lib/supabase'
 import { profileApi, teamApi, type RemoteProfile } from '../lib/adminApi'
 import { useApp } from '../store/AppContext'
 import { cx, toFaDigits } from '../lib/format'
@@ -71,6 +71,7 @@ function PortalShell({ kind }: { kind: PortalKind }) {
     const d = normPhone(phone).replace(/^98/, '0')
     if (!/^09\d{9}$/.test(d)) { toast('شمارهٔ موبایل معتبر وارد کنید.', 'warn'); return }
     if (password.length < 6) { toast('رمز عبور حداقل ۶ کاراکتر است.', 'warn'); return }
+    if (kind === 'owner' && d !== OWNER_PHONE) { toast('این پنل فقط مخصوص شمارهٔ مالک فروشگاه است.', 'warn'); return }
     setBusy(true)
     const { error } = await supabase.auth.signInWithPassword({ phone: '+98' + d.slice(1), password })
     if (error) { setBusy(false); toast('شماره یا رمز اشتباه است.', 'warn'); return }
@@ -107,12 +108,17 @@ function PortalShell({ kind }: { kind: PortalKind }) {
     )
   }
 
+  const ownerHint = kind === 'owner'
+    ? `ورود فقط با شمارهٔ مالک و رمزی که خودتان در «حساب من ← پروفایل» تعریف کرده‌اید.`
+    : 'شماره و رمزی را که مالک فروشگاه برایتان ساخته است وارد کنید.'
+
   if (gate === 'login') {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16">
         <span className="rounded-3xl bg-white p-3 shadow-sm"><LogoMark size={56} /></span>
         <h1 className="mt-4 text-2xl font-black text-brand-950">{meta.title}</h1>
         <p className="mt-1 text-[11px] text-brand-800/65">{meta.subtitle}</p>
+        <p className="mt-1 max-w-xs text-center text-[9.5px] leading-5 text-brand-800/55">{ownerHint}</p>
         <form onSubmit={signIn} className="mt-6 w-full rounded-3xl border border-brand-900/10 bg-white p-6 shadow-sm">
           <label className="block text-[10.5px] font-black text-brand-900/75">شمارهٔ موبایل
             <input dir="ltr" inputMode="numeric" autoFocus value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0916…" autoComplete="tel"
