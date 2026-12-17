@@ -48,6 +48,85 @@ async function rest(path: string, init?: RequestInit): Promise<Response> {
   return fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...init, headers: { ...svcHeaders, ...(init?.headers ?? {}) } })
 }
 
+
+// ---------- Resend transactional email (owner-only actions + order status hooks) ----------
+const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? ''
+const RESEND_FROM = Deno.env.get('RESEND_FROM') ?? 'onboarding@resend.dev'
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+const esc = (s: string) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const cleanSubject = (s: unknown) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 180)
+const msgToHtml = (m: string) => esc(m).slice(0, 5000).replace(/\n/g, '<br>')
+
+function emailShell(title: string, bodyHtml: string): string {
+  return '<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;background:#f4efe4;padding:28px 12px">'
+    + '<div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e5dcc8">'
+    + '<div style="background:#101828;padding:16px 22px;color:#f6c453;font-size:20px;font-weight:800">یه<span style="color:#fda12b">جا</span>'
+    + '<span style="display:block;font-size:10px;color:#cbd5e1;font-weight:400;margin-top:2px">فروشگاه اینترنتی یه جا</span></div>'
+    + '<div style="padding:22px;color:#1f2937;font-size:13px;line-height:1.9"><h1 style="font-size:16px;margin:0 0 12px;color:#101828">' + esc(title) + '</h1>' + bodyHtml + '</div>'
+    + '<div style="border-top:1px solid #eee5d3;padding:12px 22px;font-size:10px;color:#8a7d63">این ایمیل به‌صورت خودکار از طرف yehja.ir ارسال شده است.</div>'
+    + '</div></div>'
+}
+
+async function sendResend(to: string[], subject: string, html: string): Promise<{ ok: boolean; id?: string; error?: string }> {
+  if (!RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY تنظیم نشده است' }
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + RESEND_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: 'یه جا <' + RESEND_FROM + '>', to, subject, html }),
+  })
+  const body = await res.json().catch(() => ({} as Record<string, unknown>))
+  if (!res.ok) return { ok: false, error: String((body as Record<string, unknown>)?.message ?? (body as Record<string, unknown>)?.error ?? ('resend http ' + res.status)).slice(0, 300) }
+  return { ok: true, id: String((body as Record<string, unknown>)?.id ?? '') }
+}
+
+async function logEmail(to: string, subject: string, event: string, status: string, error?: string | null) {
+  try {
+    await rest('yehja_email_logs', {
+      method: 'POST',
+      body: JSON.stringify({ to_addr: String(to).slice(0, 320), subject: String(subject).slice(0, 200), event, status, error: error ? String(error).slice(0, 500) : null }),
+      headers: { Prefer: 'return=minimal' },
+    })
+  } catch (e) { console.error('email log failed', e) }
+}
+
+const STATUS_EMAILS: Record<string, (orderNumber: string) => { subject: string; body: string }> = {
+  paid: (n) => ({ subject: `سفارش ${n} با موفقیت ثبت شد`, body: `<p>سفارش شما با شمارهٔ <b>${esc(n)}</b> پرداخت و ثبت شد. به‌زودی پردازش آن آغاز می‌شود.</p>` }),
+  processing: (n) => ({ subject: `سفارش ${n} در حال پردازش است`, body: `<p>تیم یه جا در حال آماده‌سازی سفارش شمارهٔ <b>${esc(n)}</b> است.</p>` }),
+  shipped: (n) => ({ subject: `سفارش ${n} ارسال شد`, body: `<p>سفارش شمارهٔ <b>${esc(n)}</b> تحویل پست شد. شمارهٔ رهگیری را می‌توانید در صفحهٔ سفارش‌های حساب خود ببینید.</p>` }),
+  delivered: (n) => ({ subject: `سفارش ${n} تحویل داده شد`, body: `<p>سفارش شمارهٔ <b>${esc(n)}</b> به شما تحویل داده شد. از خرید شما ممنونیم — نظرتان دربارهٔ محصولات، تجربهٔ دیگر مشتریان را بهتر می‌کند.</p>` }),
+}
+
+async function maybeSendOrderEmail(orderId: string, newStatus: string) {
+  try {
+    const tpl = STATUS_EMAILS[newStatus]
+    if (!tpl) return
+    const sRes = await rest('yehja_settings?id=eq.main&select=data&limit=1')
+    const sRows = sRes.ok ? await sRes.json() : []
+    if (sRows?.[0]?.data?.orderEmailNotifications === false) return
+    const oRes = await rest('yehja_orders?select=id,order_number,user_id&id=eq.' + encodeURIComponent(orderId) + '&limit=1')
+    const oRows = oRes.ok ? await oRes.json() : []
+    const order = oRows?.[0]
+    if (!order) return
+    const orderNumber = String(order.order_number ?? order.id ?? '')
+    let email: string | null = null
+    if (order.user_id) {
+      const uRes = await rest('yehja_users?select=email&id=eq.' + encodeURIComponent(String(order.user_id)) + '&limit=1')
+      const uRows = uRes.ok ? await uRes.json() : []
+      email = uRows?.[0]?.email ?? null
+    }
+    if (!email || !EMAIL_RE.test(email) || email.endsWith('@otp.yehja.ir')) {
+      await logEmail(email ?? '(none)', '', 'order_' + newStatus, 'skipped_no_recipient')
+      return
+    }
+    const t = tpl(orderNumber)
+    const html = emailShell(t.subject, t.body)
+    const r = await sendResend([email], t.subject, html)
+    await logEmail(email, t.subject, 'order_' + newStatus, r.ok ? 'sent' : 'failed', r.ok ? null : r.error ?? 'unknown')
+  } catch (e) {
+    console.error('order email failed', e)
+  }
+}
+
 const COLS = 'id,auth_user_id,phone,name,first_name,last_name,email,role,wallet_balance,is_blocked,province,city,address,postal_code'
 
 // Look up the caller profile by EXACT auth link only. Never rebind by phone:
@@ -241,7 +320,7 @@ Deno.serve(async (req: Request) => {
     if (!isOwner && !isAdmin && !isSeller) return json({ error: 'forbidden' }, 403)
     const TEAM_ACTIONS = new Set(['team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password'])
     if (TEAM_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
-    const OWNER_ONLY = new Set(['misc_get', 'misc_set', 'settings_get', 'settings_patch', 'sms_logs_list', 'security_events_list'])
+    const OWNER_ONLY = new Set(['misc_get', 'misc_set', 'settings_get', 'settings_patch', 'sms_logs_list', 'security_events_list', 'email_status', 'email_send', 'email_broadcast', 'email_broadcast_count', 'email_logs_list'])
     if (OWNER_ONLY.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
     const ADMIN_STORE = new Set(['categories_list', 'category_save', 'category_toggle', 'coupons_list', 'coupon_save', 'coupon_toggle', 'coupon_delete', 'reviews_list', 'review_set_status', 'review_delete'])
     if (ADMIN_STORE.has(action) && !isAdmin) return json({ error: 'forbidden: staff only' }, 403)
@@ -278,12 +357,17 @@ Deno.serve(async (req: Request) => {
       if (!isAdmin && !['processing', 'shipped', 'delivered'].includes(String(body.status))) {
         return json({ error: 'forbidden: seller can only set processing, shipped or delivered' }, 403)
       }
-      const res = await rest('yehja_orders?id=eq.' + encodeURIComponent(String(body.id)), {
+      const oid = encodeURIComponent(String(body.id))
+      const prevRes = await rest('yehja_orders?select=status&id=eq.' + oid + '&limit=1')
+      const prevRows = prevRes.ok ? await prevRes.json() : []
+      const prevStatus = String(prevRows?.[0]?.status ?? '')
+      const res = await rest('yehja_orders?id=eq.' + oid, {
         method: 'PATCH',
         body: JSON.stringify({ status: body.status, updated_at: new Date().toISOString() }),
         headers: { Prefer: 'return=minimal' },
       })
       if (!res.ok) throw new Error('rest failure: ' + res.status)
+      if (prevStatus !== String(body.status)) await maybeSendOrderEmail(String(body.id), String(body.status))
       return json({ ok: true })
     }
 
@@ -661,7 +745,7 @@ Deno.serve(async (req: Request) => {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return json({ error: 'patch required' }, 400)
       const STR_KEYS = ['storeName', 'slogan', 'heroTitle', 'heroSubtitle', 'heroBadge', 'announcementBar', 'supportMobile', 'supportHoursText', 'email', 'phone', 'address', 'deliveryEstimateText', 'storeNameEn']
       const NUM_KEYS: Record<string, [number, number]> = { taxPercent: [0, 100], freeShippingThreshold: [0, 100000000], defaultShippingCost: [0, 100000000] }
-      const BOOL_KEYS = ['announcementEnabled']
+      const BOOL_KEYS = ['announcementEnabled', 'orderEmailNotifications']
       const clean: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
         if (STR_KEYS.includes(k)) {
@@ -699,6 +783,57 @@ Deno.serve(async (req: Request) => {
       const res = await rest('yehja_security_events?select=id,event_type,ip,severity,details,created_at&order=created_at.desc&limit=50')
       if (!res.ok) throw new Error('rest failure: ' + res.status)
       return json({ events: await res.json() })
+    }
+
+    // ---------------- email (Resend) — owner only ----------------
+    if (action === 'email_status' && req.method === 'GET') {
+      return json({ configured: !!RESEND_API_KEY, from: RESEND_FROM })
+    }
+    if (action === 'email_broadcast_count' && req.method === 'GET') {
+      const res = await rest('yehja_users?select=email&role=eq.customer&email=not.is.null&limit=1000')
+      const rows = res.ok ? await res.json() : []
+      const count = (rows as { email: string | null }[]).filter((r) => r.email && EMAIL_RE.test(r.email) && !r.email.endsWith('@otp.yehja.ir')).length
+      return json({ count })
+    }
+    if (action === 'email_logs_list' && req.method === 'GET') {
+      const res = await rest('yehja_email_logs?select=id,to_addr,subject,event,status,error,created_at&order=created_at.desc&limit=50')
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ logs: await res.json() })
+    }
+    if (action === 'email_send' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const to = String(body?.to ?? '').trim().toLowerCase()
+      const subject = cleanSubject(body?.subject)
+      const message = String(body?.message ?? '').trim()
+      if (!EMAIL_RE.test(to)) return json({ error: 'ایمیل گیرنده نامعتبر است.' }, 400)
+      if (!subject) return json({ error: 'موضوع ایمیل الزامی است.' }, 400)
+      if (message.length < 2) return json({ error: 'متن ایمیل الزامی است.' }, 400)
+      const html = emailShell(subject, '<div>' + msgToHtml(message) + '</div>')
+      const r = await sendResend([to], subject, html)
+      await logEmail(to, subject, 'manual', r.ok ? 'sent' : 'failed', r.ok ? null : r.error)
+      if (!r.ok) return json({ error: 'ارسال ایمیل ناموفق بود: ' + (r.error ?? 'unknown') }, 502)
+      return json({ ok: true, id: r.id ?? null })
+    }
+    if (action === 'email_broadcast' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const subject = cleanSubject(body?.subject)
+      const message = String(body?.message ?? '').trim()
+      if (!subject) return json({ error: 'موضوع ایمیل الزامی است.' }, 400)
+      if (message.length < 2) return json({ error: 'متن ایمیل الزامی است.' }, 400)
+      const res = await rest('yehja_users?select=email,first_name,name&role=eq.customer&email=not.is.null&limit=500')
+      const rows = (res.ok ? await res.json() : []) as { email: string | null }[]
+      const recipients = [...new Set(rows.map((r) => (r.email ?? '').trim().toLowerCase()).filter((e) => EMAIL_RE.test(e) && !e.endsWith('@otp.yehja.ir')))].slice(0, 200)
+      if (recipients.length === 0) return json({ sent: 0, failed: 0, skipped: rows.length, note: 'هیچ مشتری با ایمیل معتبر یافت نشد.' })
+      const html = emailShell(subject, '<div>' + msgToHtml(message) + '</div>')
+      let sent = 0, failed = 0
+      for (let i = 0; i < recipients.length; i += 50) {
+        const chunk = recipients.slice(i, i + 50)
+        for (const to of chunk) {
+          const r = await sendResend([to], subject, html)
+          if (r.ok) { sent++; await logEmail(to, subject, 'broadcast', 'sent') } else { failed++; await logEmail(to, subject, 'broadcast', 'failed', r.error) }
+        }
+      }
+      return json({ sent, failed, skipped: rows.length - recipients.length })
     }
 
     return json({ error: 'unknown action' }, 404)

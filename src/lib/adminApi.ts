@@ -189,3 +189,12 @@ export const logsApi = {
   sms: () => call<{ logs: SmsLogRow[] }>('sms_logs_list'),
   security: () => call<{ events: SecurityEventRow[] }>('security_events_list'),
 }
+
+export interface EmailLogRow { id: string; to_addr: string; subject: string; event: string; status: string; error: string | null; created_at: string }
+export const emailApi = {
+  status: () => call<{ configured: boolean; from: string }>('email_status'),
+  broadcastCount: () => call<{ count: number }>('email_broadcast_count'),
+  send: (to: string, subject: string, message: string) => call<{ ok: boolean }>('email_send', undefined, { to, subject, message }),
+  broadcast: (subject: string, message: string) => call<{ sent: number; failed: number; skipped: number; note?: string }>('email_broadcast', undefined, { subject, message }),
+  logs: () => call<{ logs: EmailLogRow[] }>('email_logs_list'),
+}

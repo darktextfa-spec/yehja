@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   ShieldCheck, LayoutDashboard, ShoppingCart, Package, Users, LogOut, Plus, Ban,
   CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound,
-  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText,
+  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { profileApi, teamApi, type RemoteProfile } from '../lib/adminApi'
@@ -13,7 +13,7 @@ import LogoMark from '../components/LogoMark'
 import Dashboard from './admin/Dashboard'
 import OrdersAdmin from './admin/OrdersAdmin'
 import ProductsAdmin from './admin/ProductsAdmin'
-import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel } from './AdminRemote'
+import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel, EmailPanel } from './AdminRemote'
 
 type PortalKind = 'owner' | 'admin' | 'seller'
 
@@ -146,6 +146,7 @@ const TABS: Record<PortalKind, { id: string; label: string; icon: React.ReactNod
     { id: 'content', label: 'محتوا', icon: <FileText size={15} /> },
     { id: 'settings', label: 'تنظیمات', icon: <Settings size={15} /> },
     { id: 'logs', label: 'لاگ‌ها', icon: <ScrollText size={15} /> },
+    { id: 'email', label: 'ایمیل', icon: <Mail size={15} /> },
     { id: 'team', label: 'تیم و کاربران', icon: <Users size={15} /> },
   ],
   admin: [
@@ -211,6 +212,7 @@ function PortalChrome({ kind, profile, onSignOut }: { kind: PortalKind; profile:
         {tab === 'content' && kind === 'owner' && <ContentPanel />}
         {tab === 'settings' && kind === 'owner' && <SettingsPanel />}
         {tab === 'logs' && kind === 'owner' && <LogsPanel />}
+        {tab === 'email' && kind === 'owner' && <EmailPanel />}
         {tab === 'team' && kind === 'owner' && <TeamPanel />}
         <p className="mt-8 border-t border-brand-900/10 pt-3 text-center text-[9px] leading-5 text-brand-800/45">
           پنل خصوصی فروشگاه یه جا · همهٔ تغییرها مستقیماً در پایگاه‌دادهٔ yehja.ir ثبت می‌شود ·{' '}

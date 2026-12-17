@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Save, RefreshCw, ShieldAlert, Eye, EyeOff, Star, Trash2,
-  MessageSquareText, TicketPercent, FolderTree, FileText, Settings, ScrollText, Plus, Ban, Check,
+  MessageSquareText, TicketPercent, FolderTree, FileText, Settings, ScrollText, Plus, Ban, Check, Mail, Send, Users,
 } from 'lucide-react'
 import {
-  catalogApi, contentApi, settingsApi, logsApi,
+  catalogApi, contentApi, settingsApi, logsApi, emailApi,
   type RemoteCategory, type RemoteCoupon, type RemoteReview,
 } from '../lib/adminApi'
 import { useApp } from '../store/AppContext'
@@ -270,6 +270,7 @@ const SETTING_FIELDS: { key: string; label: string; kind: 'text' | 'number' | 'b
   { key: 'heroBadge', label: 'بج هیرو', kind: 'text' },
   { key: 'announcementBar', label: 'نوار اعلان بالا', kind: 'text' },
   { key: 'announcementEnabled', label: 'نمایش نوار اعلان', kind: 'bool' },
+  { key: 'orderEmailNotifications', label: 'ایمیل خودکار وضعیت سفارش', kind: 'bool' },
   { key: 'supportMobile', label: 'موبایل پشتیبانی', kind: 'text' },
   { key: 'supportHoursText', label: 'ساعات پاسخگویی', kind: 'text' },
   { key: 'email', label: 'ایمیل فروشگاه', kind: 'text' },
@@ -374,6 +375,111 @@ export function LogsPanel() {
                   </tr>
                 ))}
                 {(sec.data?.events ?? []).length === 0 && <tr><td colSpan={4} className="p-5 text-center text-brand-800/55">رویدادی ثبت نشده است.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+/* ---------------- ایمیل (Resend) — فقط مالک ---------------- */
+export function EmailPanel() {
+  const { toast } = useApp()
+  const status = useLoad(useCallback(() => emailApi.status(), []), [])
+  const count = useLoad(useCallback(() => emailApi.broadcastCount(), []), [])
+  const logs = useLoad(useCallback(() => emailApi.logs(), []), [])
+  const [auto, setAuto] = useState<boolean | null>(null)
+  const [single, setSingle] = useState({ to: '', subject: '', message: '' })
+  const [broadcast, setBroadcast] = useState({ subject: '', message: '' })
+  const [busy, setBusy] = useState<'single' | 'broadcast' | 'toggle' | null>(null)
+  const cfg = status.data
+  useEffect(() => {
+    // reflect current toggle from curated settings
+    settingsApi.get().then((r) => { if (r.settings) setAuto((r.settings.data as Record<string, unknown>)?.orderEmailNotifications !== false) }).catch(() => setAuto(true))
+  }, [])
+  const saveToggle = async (next: boolean) => {
+    setBusy('toggle')
+    try { await settingsApi.patch({ orderEmailNotifications: next }); setAuto(next); toast(next ? 'ایمیل خودکار سفارش فعال شد.' : 'ایمیل خودکار سفارش غیرفعال شد.') }
+    catch (e) { toast((e as Error).message, 'warn') } finally { setBusy(null) }
+  }
+  const sendSingle = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy('single')
+    try {
+      await emailApi.send(single.to.trim(), single.subject.trim(), single.message.trim())
+      toast('ایمیل ارسال شد.')
+      setSingle({ to: '', subject: '', message: '' })
+      logs.reload()
+    } catch (e2) { toast((e2 as Error).message, 'warn') } finally { setBusy(null) }
+  }
+  const sendBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const n = count.data?.count ?? 0
+    if (n === 0) { toast('هیچ مشتری با ایمیل معتبر ثبت نشده است.', 'warn'); return }
+    if (!window.confirm(`این ایمیل برای ${toFaDigits(n)} مشتری ارسال می‌شود. ادامه می‌دهید؟`)) return
+    setBusy('broadcast')
+    try {
+      const r = await emailApi.broadcast(broadcast.subject.trim(), broadcast.message.trim())
+      toast(`ارسال همگانی انجام شد: ${toFaDigits(r.sent)} موفق، ${toFaDigits(r.failed)} ناموفق.`)
+      setBroadcast({ subject: '', message: '' })
+      logs.reload()
+    } catch (e2) { toast((e2 as Error).message, 'warn') } finally { setBusy(null) }
+  }
+  return (
+    <div className="grid max-w-6xl gap-5 lg:grid-cols-5">
+      <div className="space-y-4 lg:col-span-2">
+        <div className={cardCls}>
+          <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><Mail size={17} className="text-saffron-600" /> پیکربندی Resend</h2>
+          {status.state === 'loading' && <p className="mt-2 text-[11px] text-brand-800/55">در حال بررسی…</p>}
+          {status.state === 'error' && <p className="mt-2 text-[10px] text-red-600">{status.err}</p>}
+          {cfg && (
+            <div className="mt-3 space-y-2 text-[10.5px] leading-6 text-brand-900">
+              <p className="flex items-center justify-between gap-2 rounded-2xl bg-cream px-4 py-2.5">کلید API<span className={cx('rounded-full px-2.5 py-0.5 text-[9px] font-black', cfg.configured ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600')}>{cfg.configured ? 'تنظیم شده' : 'تنظیم نشده'}</span></p>
+              <p className="flex items-center justify-between gap-2 rounded-2xl bg-cream px-4 py-2.5">فرستنده<span dir="ltr" className="font-mono text-[10px] font-bold">{cfg.from}</span></p>
+              {cfg.from === 'onboarding@resend.dev' && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-[9px] leading-5 text-amber-900">تا تأیید دامنه در Resend، ایمیل فقط به آدرس حساب Resend شما می‌رسد. پس از افزودن رکوردهای DNS، متغیر RESEND_FROM را به no-reply@yehja.ir تغییر دهید.</p>}
+            </div>
+          )}
+          <label className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-brand-900/10 px-4 py-3 text-[10.5px] font-bold text-brand-900">ایمیل خودکار تغییر وضعیت سفارش
+            <input type="checkbox" className="h-5 w-5 accent-emerald-700" disabled={busy === 'toggle' || auto === null} checked={auto ?? true} onChange={(e) => saveToggle(e.target.checked)} /></label>
+        </div>
+        <form onSubmit={sendSingle} className={cardCls}>
+          <h2 className="flex items-center gap-2 text-[12px] font-black text-brand-950"><Send size={16} className="text-saffron-600" /> ارسال تکی</h2>
+          <input dir="ltr" type="email" value={single.to} onChange={(e) => setSingle({ ...single, to: e.target.value })} placeholder="customer@example.com" className={fieldCls + ' mt-2 text-left'} required />
+          <input value={single.subject} onChange={(e) => setSingle({ ...single, subject: e.target.value })} placeholder="موضوع" className={fieldCls + ' mt-2'} required maxLength={180} />
+          <textarea value={single.message} onChange={(e) => setSingle({ ...single, message: e.target.value })} placeholder="متن پیام…" rows={4} className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11px] leading-6 outline-none focus:border-saffron-500" required />
+          <button type="submit" disabled={busy === 'single'} className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-brand-950 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800 disabled:opacity-60"><Send size={15} /> {busy === 'single' ? 'در حال ارسال…' : 'ارسال ایمیل'}</button>
+        </form>
+        <form onSubmit={sendBroadcast} className={cardCls}>
+          <h2 className="flex items-center gap-2 text-[12px] font-black text-brand-950"><Users size={16} className="text-saffron-600" /> ارسال همگانی<span className="mr-auto rounded-full bg-brand-50 px-2.5 py-0.5 text-[9px] font-black text-brand-900">{toFaDigits(count.data?.count ?? 0)} گیرنده</span></h2>
+          <p className="mt-1 text-[8.5px] leading-5 text-brand-800/55">فقط به مشتریانی می‌رسد که ایمیل معتبر ثبت کرده‌اند (ایمیل‌های موقت @otp.yehja.ir خودکار حذف می‌شوند).</p>
+          <input value={broadcast.subject} onChange={(e) => setBroadcast({ ...broadcast, subject: e.target.value })} placeholder="موضوع (مثال: حراج ویژهٔ یه جا)" className={fieldCls + ' mt-2'} required maxLength={180} />
+          <textarea value={broadcast.message} onChange={(e) => setBroadcast({ ...broadcast, message: e.target.value })} placeholder="متن پیام همگانی…" rows={4} className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11px] leading-6 outline-none focus:border-saffron-500" required />
+          <button type="submit" disabled={busy === 'broadcast'} className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-saffron-500 text-[11.5px] font-black text-brand-950 hover:bg-saffron-400 disabled:opacity-60"><Users size={15} /> {busy === 'broadcast' ? 'در حال ارسال…' : 'ارسال به همه'}</button>
+        </form>
+      </div>
+      <section className="lg:col-span-3">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><ScrollText size={17} className="text-saffron-600" /> ایمیل‌های اخیر (۵۰)</h2>
+          <button onClick={logs.reload} className="flex h-9 items-center gap-1.5 rounded-xl border border-brand-900/15 bg-white px-3 text-[10px] font-black"><RefreshCw size={13} /> رفرش</button>
+        </div>
+        <LoadBox state={logs.state} err={logs.err} onRetry={logs.reload} label="لاگ ایمیل" />
+        {logs.state === 'ready' && (
+          <div className="overflow-hidden rounded-3xl border border-brand-900/10 bg-white shadow-sm">
+            <table className="w-full text-right text-[9.5px]">
+              <thead className="bg-cream text-[8px] uppercase text-brand-800/55"><tr><th className="px-3 py-2">زمان</th><th className="px-3 py-2">گیرنده</th><th className="px-3 py-2">رویداد</th><th className="px-3 py-2">وضعیت</th><th className="px-3 py-2">موضوع</th></tr></thead>
+              <tbody className="divide-y divide-brand-900/5">
+                {(logs.data?.logs ?? []).map((l) => (
+                  <tr key={l.id}>
+                    <td className="whitespace-nowrap px-3 py-2 text-[8.5px] text-brand-800/60">{shamsiTime(Date.parse(l.created_at))}</td>
+                    <td className="px-3 py-2 font-mono text-[8.5px]" dir="ltr">{l.to_addr}</td>
+                    <td className="px-3 py-2 font-mono text-[8px] text-brand-800/70" dir="ltr">{l.event}</td>
+                    <td className="px-3 py-2"><span title={l.error ?? ''} className={cx('rounded-full px-2 py-0.5 text-[8px] font-black', l.status === 'sent' ? 'bg-emerald-100 text-emerald-700' : l.status.startsWith('skipped') ? 'bg-slate-100 text-slate-500' : 'bg-red-100 text-red-600')}>{l.status}</span></td>
+                    <td className="max-w-48 truncate px-3 py-2" title={l.subject}>{l.subject}</td>
+                  </tr>
+                ))}
+                {(logs.data?.logs ?? []).length === 0 && <tr><td colSpan={5} className="p-5 text-center text-brand-800/55">هنوز ایمیلی ارسال نشده است.</td></tr>}
               </tbody>
             </table>
           </div>
