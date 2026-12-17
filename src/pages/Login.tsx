@@ -83,7 +83,7 @@ export default function Login() {
           <h1 className="mt-4 text-2xl font-black leading-9">به <span className="text-saffron-400">یه جا</span> خوش آمدید؛<br />همه‌چیز، یه جا</h1>
           <p className="mt-2 text-[11.5px] leading-7 text-cream/75">با حساب کاربری «یه جا» از امکانات زیر استفاده کنید:</p>
           <ul className="mt-3 space-y-2 text-[11px] text-cream/85">
-            {['رهگیری سفارش و فاکتور قابل چاپ', 'کیف پول با شارژ آنی و پرداخت یک‌کلیکه', 'خرید اقساطی با دیجی‌پی، اسنپ‌پی و ترب‌پی', 'علاقه‌مندی‌ها، دیدگاه‌ها و تیکت پشتیبانی'].map((t) => (
+            {['رهگیری سفارش و فاکتور قابل چاپ', 'پرداخت نقدی هنگام تحویل — بدون اینترنتی', 'خرید اقساطی ۴ مرحله‌ای بدون ضامن', 'علاقه‌مندی‌ها، دیدگاه‌ها و پشتیبانی مستقیم'].map((t) => (
               <li key={t} className="flex items-center gap-2"><span className="flex h-5 w-5 items-center justify-center rounded-full bg-saffron-400/20 text-[10px] text-saffron-300">✓</span>{t}</li>
             ))}
           </ul>
@@ -122,7 +122,7 @@ export default function Login() {
             </Field>
           )}
           <Field label={mode === 'login' ? 'ایمیل یا شماره موبایل' : 'ایمیل (اختیاری)'} icon={<KeyRound size={16} />}>
-            <input value={identifier} onChange={(e) => setIdentifier(e.target.value)} required={mode === 'login'} placeholder={mode === 'login' ? 'user@yehja.ir یا 09121234567' : 'you@example.com'} dir="ltr" className={inputCls + ' text-left font-mono'} />
+            <input value={identifier} onChange={(e) => setIdentifier(e.target.value)} required={mode === 'login'} placeholder={mode === 'login' ? 'ایمیل یا شماره موبایل' : 'you@example.com'} dir="ltr" className={inputCls + ' text-left font-mono'} />
           </Field>
           {mode === 'register' && (
             <Field label="شماره موبایل *" icon={<span className="text-[13px]">📱</span>}>

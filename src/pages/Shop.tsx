@@ -36,7 +36,10 @@ export default function Shop() {
   const onsale = params.get('onsale') === '1'
   const installment = params.get('installment') === '1'
 
-  const installmentActive = gateways.some((g) => g.active && g.installments)
+  // production: کل فروشگاه با اعتبار ترب‌پی/اسنپ‌پی/دیجی‌پی (هماهنگی تلفنی) اقساطی است؛ dev: بر اساس گیت‌وی‌ها
+  const installmentActive = import.meta.env.DEV
+    ? gateways.some((g) => g.active && g.installments)
+    : true
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params)
@@ -120,7 +123,7 @@ export default function Shop() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-black text-brand-950">فروشگاه <span className="text-saffron-600">یه جا</span></h1>
-          <p className="text-[10.5px] text-brand-800/60">{toFaDigits(filtered.length)} محصول یافت شد{installmentActive && ' · همه‌ی اقلام با اعتبار اسنپ‌پی و دیجی‌پی قابل خریدند'}</p>
+          <p className="text-[10.5px] text-brand-800/60">{toFaDigits(filtered.length)} محصول یافت شد{installmentActive && ' · همه‌ی اقلام با اعتبار ترب‌پی/اسنپ‌پی/دیجی‌پی اقساطی قابل خریدند'}</p>
         </div>
         <div className="flex items-center gap-2">
           <button onClick={() => setShowFilters(!showFilters)} className="flex h-10 items-center gap-1.5 rounded-2xl border border-brand-900/15 bg-white px-3 text-[11px] font-bold text-brand-900 lg:hidden" aria-expanded={showFilters}><SlidersHorizontal size={15} /> فیلترها</button>

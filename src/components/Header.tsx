@@ -2,11 +2,13 @@ import React from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { Heart, Search, ShoppingCart, UserRound, Package, PhoneCall, LogOut } from 'lucide-react'
 import { useApp } from '../store/AppContext'
+import { useStoreInfo } from '../lib/useStoreInfo'
 import { cx, toFaDigits } from '../lib/format'
 import LogoMark from './LogoMark'
 
 export default function Header() {
   const { cart, openCart, currentUser, categories, content, logout } = useApp()
+  const storeInfo = useStoreInfo()
   const navigate = useNavigate()
   const location = useLocation()
   const [q, setQ] = React.useState('')
@@ -27,9 +29,11 @@ export default function Header() {
       {/* نوار بالایی */}
       <div className="bg-brand-950 text-cream/90 text-[11px]">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
-          <p className="truncate">✨ {content.bannerTop}</p>
-          <a href={`tel:${content.contactPhone}`} className="hidden items-center gap-1.5 hover:text-saffron-300 sm:flex" dir="ltr">
-            <PhoneCall size={12} /> {toFaDigits(content.contactPhone)}
+          {(storeInfo ? storeInfo.announcementEnabled : true) && (
+            <p className="truncate">{storeInfo?.announcementBar ?? content.bannerTop}</p>
+          )}
+          <a href={`tel:${storeInfo?.supportMobile ?? content.contactPhone}`} className="hidden items-center gap-1.5 hover:text-saffron-300 sm:flex" dir="ltr">
+            <PhoneCall size={12} /> {toFaDigits(storeInfo?.supportMobile ?? content.contactPhone)}
           </a>
         </div>
       </div>

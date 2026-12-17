@@ -14,6 +14,7 @@ type Tab = 'desc' | 'specs' | 'reviews'
 export default function ProductDetail() {
   const { id } = useParams<{ id: string }>()
   const { products, addToCart, toggleFavorite, favorites, currentUser, gateways, reviews, addReview, toast } = useApp()
+  const isDev = import.meta.env.DEV
   const navigate = useNavigate()
   const product = products.find((p) => p.id === id)
 
@@ -36,8 +37,12 @@ export default function ProductDetail() {
   const unit = product.salePrice ?? product.price
   const discountPct = product.salePrice ? Math.round((1 - product.salePrice / product.price) * 100) : 0
   const isFav = currentUser ? (favorites[currentUser.id] ?? []).includes(product.id) : false
-  const installmentActive = gateways.some((g) => g.active && g.installments)
-  const activeInstallmentNames = gateways.filter((g) => g.active && g.installments).map((g) => g.name.split(' (')[0]).join('، ')
+  const installmentActive = import.meta.env.DEV
+    ? gateways.some((g) => g.active && g.installments)
+    : true
+  const activeInstallmentNames = import.meta.env.DEV
+    ? gateways.filter((g) => g.active && g.installments).map((g) => g.name.split(' (')[0]).join('، ')
+    : 'ترب‌پی، اسنپ‌پی، دیجی‌پی'
   const related = products.filter((p) => p.id !== product.id)
   const lowStock = product.stock > 0 && product.stock <= 6
 
@@ -192,6 +197,7 @@ export default function ProductDetail() {
                   ))}
                 </ul>
               </div>
+              {isDev && (
               <form onSubmit={submitReview} className="h-fit rounded-2xl border border-brand-900/10 bg-white p-4 shadow-sm lg:col-span-2">
                 <h4 className="text-[12px] font-black text-brand-950">دیدگاه شما {currentUser ? '' : '(ابتدا وارد شوید)'}</h4>
                 <div className="mt-2 flex items-center gap-1" role="radiogroup" aria-label="امتیاز شما">
@@ -207,6 +213,15 @@ export default function ProductDetail() {
                   className="mt-2 w-full rounded-xl border border-brand-900/15 bg-cream p-3 text-[12px] leading-6 outline-none focus:border-saffron-500" />
                 <button type="submit" className="mt-2 w-full rounded-2xl bg-brand-900 py-2.5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800">ثبت دیدگاه</button>
               </form>
+              )}
+              {!isDev && (
+                <div className="h-fit rounded-2xl border border-brand-900/10 bg-white p-6 text-center shadow-sm lg:col-span-2">
+                  <Star size={34} strokeWidth={1.3} className="mx-auto text-saffron-500" />
+                  <p className="mt-2 text-[12px] font-black text-brand-950">ثبت دیدگاه آنلاین به‌زودی</p>
+                  <p className="mt-1 text-[10.5px] leading-6 text-brand-800/65">دیدگاه‌های آنلاین به‌زودی فعال می‌شود. تجربهٔ شما را با ما در میان بگذارید:</p>
+                  <a href="mailto:support@yehja.ir" className="mt-3 inline-block rounded-2xl bg-brand-950 px-6 py-2.5 text-[11px] font-black text-saffron-300 hover:bg-brand-800">support@yehja.ir</a>
+                </div>
+              )}
             </div>
           )}
         </div>

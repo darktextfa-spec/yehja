@@ -4,7 +4,8 @@ import {
   LayoutDashboard, Package, Wallet, MapPin, Heart, LifeBuoy, UserRound, Printer, RotateCcw,
   Ban, CheckCircle2, ChevronDown, Plus, Trash2, Star, Truck, CircleCheck, Circle, Send, LogOut, Smartphone, KeyRound } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { profileApi } from '../lib/adminApi'
+import { profileApi, myOrdersApi, type MyOrder } from '../lib/adminApi'
+import { ORDER_STATUS_FA } from '../lib/assistant/storefront'
 import { useApp } from '../store/AppContext'
 import ProductCard from '../components/ProductCard'
 import { PROVINCES } from '../data/seed'
@@ -50,7 +51,15 @@ export default function Account() {
     if (printOrder) { window.setTimeout(() => { window.print(); }, 60) }
   }, [printOrder])
 
+  const isDev = import.meta.env.DEV
+  const [remoteOrders, setRemoteOrders] = useState<MyOrder[] | null>(null)
+  useEffect(() => {
+    if (isDev || !currentUser) return
+    myOrdersApi.list().then((r) => setRemoteOrders(r.orders)).catch(() => setRemoteOrders([]))
+  }, [isDev, currentUser?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const myOrders = useMemo(() => (currentUser ? orders.filter((o) => o.userId === currentUser.id) : []), [orders, currentUser])
+  const remoteCount = remoteOrders?.length ?? 0
+  const remoteSpent = (remoteOrders ?? []).filter((o) => o.status !== 'cancelled' && o.status !== 'refunded').reduce((acc, o) => acc + Number(o.total_amount ?? 0), 0)
   const myTickets = useMemo(() => (currentUser ? tickets.filter((t) => t.userId === currentUser.id) : []), [tickets, currentUser])
   const myFavorites = useMemo(() => (currentUser ? (favorites[currentUser.id] ?? []).map((id) => products.find((p) => p.id === id)).filter(Boolean) : []), [favorites, currentUser, products])
   const totalSpent = myOrders.filter((o) => o.status !== 'cancelled' && o.status !== 'refunded').reduce((s, o) => s + o.total, 0)
@@ -89,14 +98,41 @@ export default function Account() {
         <section className="min-w-0 lg:col-span-3">
           {tab === 'overview' && (
             <Overview
-              name={currentUser.name} orderCount={myOrders.length} totalSpent={totalSpent}
-              wallet={currentUser.wallet} favCount={myFavorites.length} lastOrder={myOrders[0]}
+              name={currentUser.name} orderCount={isDev ? myOrders.length : remoteCount} totalSpent={isDev ? totalSpent : remoteSpent}
+              wallet={currentUser.wallet} favCount={myFavorites.length} lastOrder={isDev ? myOrders[0] : undefined}
+              isDev={isDev}
               onGoOrders={() => setParams({ tab: 'orders' }, { replace: true })}
               onGoWallet={() => setParams({ tab: 'wallet' }, { replace: true })}
             />
           )}
 
-          {tab === 'orders' && (
+          {tab === 'orders' && !isDev && (
+            <div className="space-y-3">
+              <h1 className="text-base font-black text-brand-950">سفارش‌های من ({toFaDigits(remoteCount)})</h1>
+              {remoteOrders === null && <p className="py-8 text-center text-[11px] text-brand-800/55">در حال بارگذاری سفارش‌ها…</p>}
+              {remoteOrders !== null && remoteOrders.length === 0 && <EmptyBox text="هنوز سفارشی ثبت نکرده‌اید." action={<Link to="/shop" className="rounded-2xl bg-brand-900 px-6 py-2.5 text-[11px] font-black text-saffron-300">شروع خرید</Link>} />}
+              {(remoteOrders ?? []).map((o) => (
+                <article key={o.id} className="overflow-hidden rounded-3xl border border-brand-900/10 bg-white shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-cream px-4 py-2.5">
+                    <div className="text-[10.5px]"><span className="font-mono font-black text-brand-950" dir="ltr">{o.order_number}</span><span className="mx-2 text-brand-800/40">·</span><span className="text-brand-800/70">{new Date(o.created_at).toLocaleDateString('fa-IR')}</span></div>
+                    <span className="rounded-full bg-amber-100 px-3 py-1 text-[9.5px] font-black text-amber-800">{ORDER_STATUS_FA[o.status] ?? o.status}</span>
+                  </div>
+                  <div className="p-4">
+                    <ul className="space-y-1.5 text-[11px]">
+                      {(o.items ?? []).map((it, i) => (
+                        <li key={i} className="flex justify-between gap-2"><span>{it.title} × {toFaDigits(it.qty)}</span></li>
+                      ))}
+                    </ul>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-brand-900/15 pt-3">
+                      <p className="text-[12px] font-black text-brand-950">مبلغ کل: {formatToman(Number(o.total_amount))}</p>
+                      <p className="text-[9.5px] font-bold text-brand-800/55">پرداخت: نقدی هنگام تحویل / هماهنگی تلفنی</p>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          {tab === 'orders' && isDev && (
             <div className="space-y-3">
               <h1 className="text-base font-black text-brand-950">سفارش‌های من ({toFaDigits(myOrders.length)})</h1>
               {myOrders.length === 0 && <EmptyBox text="هنوز سفارشی ثبت نکرده‌اید." action={<Link to="/shop" className="rounded-2xl bg-brand-900 px-6 py-2.5 text-[11px] font-black text-saffron-300">شروع خرید</Link>} />}
@@ -152,7 +188,16 @@ export default function Account() {
             </div>
           )}
 
-          {tab === 'wallet' && <WalletTab userId={currentUser.id} balance={currentUser.wallet} txs={walletTxs.filter((t) => t.userId === currentUser.id)} onCharge={walletCharge} />}
+          {tab === 'wallet' && (isDev
+            ? <WalletTab userId={currentUser.id} balance={currentUser.wallet} txs={walletTxs.filter((t) => t.userId === currentUser.id)} onCharge={walletCharge} />
+            : (
+              <div className="rounded-3xl border border-brand-900/10 bg-white p-8 text-center shadow-sm">
+                <Wallet size={44} strokeWidth={1.4} className="mx-auto text-brand-800/40" />
+                <h1 className="mt-3 text-base font-black text-brand-950">کیف پول یه جا</h1>
+                <p className="mt-1 text-[11px] leading-6 text-brand-800/65">کیف پول پس از فعال‌سازی درگاه پرداخت بانکی، فعال می‌شود. در حال حاضر پرداخت‌ها نقدی هنگام تحویل انجام می‌شود.</p>
+                <a href="tel:09924965205" className="mt-4 inline-flex items-center gap-2 rounded-2xl bg-brand-950 px-6 py-3 text-[11px] font-black text-saffron-300"><Smartphone size={14} /> <span dir="ltr">۰۹۹۲۴۹۶۵۲۰۵</span></a>
+              </div>
+            ))}
           {tab === 'addresses' && <AddressesTab userId={currentUser.id} addresses={currentUser.addresses} onSave={saveAddresses} />}
           {tab === 'favorites' && (
             <div>
@@ -172,7 +217,7 @@ export default function Account() {
         <div className="invoice-print fixed inset-0 z-[60] overflow-auto bg-white p-6 text-right" dir="rtl">
           <div className="mx-auto max-w-2xl border border-slate-300 p-6">
             <div className="flex items-center justify-between border-b-2 border-slate-800 pb-3">
-              <div className="flex items-center gap-2"><LogoMark size={48} /><div><p className="text-xl font-black">فروشگاه اینترنتی «یه جا»</p><p className="text-[10px] text-slate-500">yehja.ir — 021-91009100</p></div></div>
+              <div className="flex items-center gap-2"><LogoMark size={48} /><div><p className="text-xl font-black">فروشگاه اینترنتی «یه جا»</p><p className="text-[10px] text-slate-500">yehja.ir — 09924965205</p></div></div>
               <div className="text-left"><p className="text-sm font-black">فاکتور فروش</p><p className="font-mono text-[11px]" dir="ltr">{printOrder.code}</p><p className="text-[10px] text-slate-500">{shamsiTime(printOrder.createdAt)}</p></div>
             </div>
             <table className="mt-4 w-full text-[11px]">
@@ -201,9 +246,9 @@ export default function Account() {
   )
 }
 
-function Overview({ name, orderCount, totalSpent, wallet, favCount, lastOrder, onGoOrders, onGoWallet }: {
+function Overview({ name, orderCount, totalSpent, wallet, favCount, lastOrder, isDev, onGoOrders, onGoWallet }: {
   name: string; orderCount: number; totalSpent: number; wallet: number; favCount: number
-  lastOrder?: Order; onGoOrders: () => void; onGoWallet: () => void
+  lastOrder?: Order; isDev: boolean; onGoOrders: () => void; onGoWallet: () => void
 }) {
   return (
     <div className="space-y-4">
@@ -220,7 +265,7 @@ function Overview({ name, orderCount, totalSpent, wallet, favCount, lastOrder, o
       {lastOrder && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm">
           <div className="text-[11px]"><p className="font-black text-brand-950">آخرین سفارش: <code dir="ltr" className="font-mono">{lastOrder.code}</code></p><p className="text-brand-800/65">{shamsiTime(lastOrder.createdAt)} · وضعیت: <b>{STATUS_META[lastOrder.status].label}</b></p></div>
-          <div className="flex gap-2"><button onClick={onGoOrders} className="rounded-2xl bg-brand-900 px-4 py-2 text-[10.5px] font-black text-saffron-300 hover:bg-brand-800">همه سفارش‌ها</button><button onClick={onGoWallet} className="rounded-2xl border border-brand-900/15 px-4 py-2 text-[10.5px] font-bold text-brand-900 hover:bg-brand-50">شارژ کیف پول</button></div>
+          <div className="flex gap-2"><button onClick={onGoOrders} className="rounded-2xl bg-brand-900 px-4 py-2 text-[10.5px] font-black text-saffron-300 hover:bg-brand-800">همه سفارش‌ها</button>{isDev && <button onClick={onGoWallet} className="rounded-2xl border border-brand-900/15 px-4 py-2 text-[10.5px] font-bold text-brand-900 hover:bg-brand-50">شارژ کیف پول</button>}</div>
         </div>
       )}
     </div>
@@ -315,19 +360,34 @@ function AddressesTab({ userId, addresses, onSave }: { userId: string; addresses
 }
 
 function TicketsTab({ tickets, onCreate, onReply, onClose }: { tickets: import('../types').Ticket[]; onCreate: (s: string, b: string) => void; onReply: (id: string, from: 'user' | 'admin', body: string) => void; onClose: (id: string) => void }) {
+  const isDev = import.meta.env.DEV
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const [reply, setReply] = useState('')
   return (
     <div>
-      <h1 className="mb-3 text-base font-black text-brand-950">پشتیبانی و تیکت‌ها</h1>
+      <h1 className="mb-3 text-base font-black text-brand-950">پشتیبانی «یه جا»</h1>
+      {!isDev && (
+        <div className="rounded-3xl border border-brand-900/10 bg-white p-6 text-center shadow-sm">
+          <LifeBuoy size={40} strokeWidth={1.3} className="mx-auto text-brand-800/45" />
+          <p className="mt-2 text-[12px] font-black text-brand-950">پاسخ سریع و مستقیم</p>
+          <p className="mt-1 text-[10.5px] leading-6 text-brand-800/65">تیکت آنلاین به‌زودی راه‌اندازی می‌شود. تا آن زمان، راه‌های ارتباطی مستقیم ما:</p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <a href="tel:09924965205" className="flex h-11 items-center gap-2 rounded-2xl bg-brand-950 px-5 text-[11px] font-black text-saffron-300"><Smartphone size={15} /> <span dir="ltr">۰۹۹۲۴۹۶۵۲۰۵</span></a>
+            <a href="mailto:support@yehja.ir" className="flex h-11 items-center gap-2 rounded-2xl border border-brand-900/15 bg-cream px-5 text-[11px] font-bold text-brand-900">📧 support@yehja.ir</a>
+          </div>
+          <p className="mt-3 text-[9.5px] text-brand-800/55">همکاران «یه جا» در تایم اداری (شنبه تا چهارشنبه ۹ الی ۱۷، پنجشنبه) پاسخگوی شما هستند.</p>
+        </div>
+      )}
+      {isDev && (
       <form onSubmit={(e) => { e.preventDefault(); if (subject.trim() && body.trim()) { onCreate(subject.trim(), body.trim()); setSubject(''); setBody('') } }} className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm">
         <p className="text-[11.5px] font-black text-brand-950">تیکت جدید</p>
         <input value={subject} onChange={(e) => setSubject(e.target.value)} required placeholder="موضوع (مثلاً پیگیری سفارش…)" className={fieldCls + ' mt-2'} />
         <textarea value={body} onChange={(e) => setBody(e.target.value)} required rows={3} placeholder="متن پیام شما…" className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11.5px] leading-6 outline-none focus:border-saffron-500" />
         <button type="submit" className="mt-2 flex items-center gap-1.5 rounded-2xl bg-brand-900 px-6 py-2.5 text-[11px] font-black text-saffron-300 hover:bg-brand-800"><Send size={14} /> ارسال تیکت</button>
       </form>
+      )}
       <ul className="mt-4 space-y-2">
         {tickets.length === 0 && <EmptyBox text="هنوز تیکتی ثبت نکرده‌اید." />}
         {tickets.map((t) => (

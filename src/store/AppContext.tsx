@@ -34,21 +34,21 @@ interface SiteState {
   autoCommit: boolean
 }
 
-const STORAGE_KEY = 'yehja-state-v1'
+const STORAGE_KEY = 'yehja-state-v2' // v2: حذف داده‌های نمایشی و اطلاعات تماس واقعی
 
 const defaultContent: SiteContent = {
   heroTitle: 'همه‌چیز، یه جا',
-  heroSubtitle: 'با ارسال سریع سراسری، ضمانت اصالت و پرداخت اقساطی',
+  heroSubtitle: 'با ارسال مطمئن به سراسر کشور، ضمانت اصالت و پرداخت اقساطی بدون ضامن',
   heroCta: 'شروع خرید',
-  bannerTop: 'ارسال رایگان برای سفارش‌های بالای ۳٫۰۰۰٫۰۰۰ تومان',
-  aboutText: 'یه جا، فروشگاه اینترنتی «همه‌چیز فروشی» است؛ با تمرکز بر کیفیت، قیمت منصفانه و پشتیبانی واقعی. کالکشن فعال: ساعت هوشمند و ۵۰۰+ مدل کیف، کوله، ساک و چمدان به‌صورت تک و عمده (پخش بازار کیف).',
-  contactPhone: '021-9100۹۱۰۰',
+  bannerTop: '✨ به فروشگاه «یه جا» خوش آمدید | ارسال به سراسر کشور (۵ تا ۷ روز کاری) | پرداخت ۴ قسطه بدون ضامن',
+  aboutText: 'یه جا، فروشگاه اینترنتی «همه‌چیز فروشی» است؛ با تمرکز بر کیفیت، قیمت منصفانه و پشتیبانی واقعی. کالکشن فعال: ساعت هوشمند و کیف، کوله، ساک و چمدان به‌صورت تک و عمده (پخش بازار کیف).',
+  contactPhone: '09924965205',
   contactEmail: 'support@yehja.ir',
-  contactAddress: 'تهران، خیابان ولیعصر، بالاتر از پارک ساعی، پلاک ۲۱۰',
+  contactAddress: 'یزد، بلوار نواب، کوچه حضرت امیر، بن‌بست ۱۶',
   socials: { instagram: '@yehja.ir', telegram: 't.me/yehja_ir', linkedin: 'yehja-ir' },
   seoTitle: 'یه جا | همه‌چیز، یه جا — ساعت هوشمند و کیف و کوله',
-  seoDesc: 'خرید اینترنتی ساعت هوشمند نگین X9 و کوله لپ‌تاپ اروند با ارسال سریع، ۷ روز مهلت تست و پرداخت اقساطی با دیجی‌پی، اسنپ‌پی و ترب‌پی.',
-  freeShippingMin: 3000000,
+  seoDesc: 'خرید آنلاین ساعت هوشمند و کیف و کوله با ارسال مطمئن به سراسر کشور (۵ تا ۷ روز کاری)، ضمانت اصالت و پرداخت اقساطی ۴ مرحله‌ای بدون ضامن.',
+  freeShippingMin: 0,
 }
 
 const seedGitCommits: GitCommit[] = [
@@ -370,6 +370,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const validateCoupon: AppContextValue['validateCoupon'] = (code, subtotal) => {
+    if (!import.meta.env.DEV) return { ok: false, error: 'کدهای تخفیف فعلاً فعال نیستند.', discount: 0 }
     const c = state.coupons.find((x) => x.code.toUpperCase() === code.trim().toUpperCase())
     if (!c) return { ok: false, error: 'کد تخفیف نامعتبر است.', discount: 0 }
     if (!c.active) return { ok: false, error: 'این کد تخفیف غیرفعال شده است.', discount: 0 }
@@ -399,7 +400,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       items: lines.map(({ product, line }) => ({ productId: product.id, title: product.title, qty: line.qty, unitPrice: product.salePrice ?? product.price })),
       subtotal, shippingCost: input.shippingCost, shippingMethod: input.shippingMethodName,
       discount: input.discount, total, paymentMethod: input.gatewayName, installment: input.installment,
-      addressLine: input.addressLine, status: 'paid', trackingCode: '', note: '', createdAt: Date.now(),
+      addressLine: input.addressLine, status: 'pending', trackingCode: '', note: '', createdAt: Date.now(),
     }
     const refId = input.gatewayId === 'wallet' ? 'WALLET-' + Date.now().toString().slice(-8) : `${input.gatewayId.slice(3).toUpperCase()}-${Math.floor(1e8 + Math.random() * 9e8)}`
     void pushRemoteOrder({
@@ -426,10 +427,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const walletTxs: WalletTx[] = input.gatewayId === 'wallet'
         ? [{ id: uid('wt'), userId: u.id, type: 'purchase' as const, amount: -total, title: `خرید سفارش ${code}`, createdAt: Date.now() }, ...s.walletTxs]
         : s.walletTxs
-      const txns: Txn[] = [{
+      const txns: Txn[] = import.meta.env.DEV ? [{
         id: uid('t'), orderId, orderCode: code, gateway: input.gatewayName, amount: total, refId,
         status: 'success' as const, createdAt: Date.now(),
-      }, ...s.txns]
+      }, ...s.txns] : s.txns
       return maybeAutoCommit({
         ...s, products, users, coupons, orders: [order, ...s.orders], walletTxs, txns,
         auditLog: [{ id: uid('al'), at: Date.now(), actor: u.email, action: `ثبت سفارش ${code} (${input.gatewayName})` }, ...s.auditLog],

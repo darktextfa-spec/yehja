@@ -1,32 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, ArrowLeft, Sparkles, Flame, BadgePercent, Send } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ArrowLeft, Sparkles, Flame, BadgePercent, PhoneCall, Mail } from 'lucide-react'
 import { useApp, HERO_SLIDES } from '../store/AppContext'
 import ProductArt from '../components/ProductArt'
 import ProductCard from '../components/ProductCard'
 import { BRANDS } from '../data/seed'
 import { cx, toFaDigits, formatToman } from '../lib/format'
 
+import { useStoreInfo } from '../lib/useStoreInfo'
+
 export default function Home() {
-  const { products, categories, content, toast } = useApp()
+  const { products, categories, content } = useApp()
+  const storeInfo = useStoreInfo()
   const navigate = useNavigate()
   const [slide, setSlide] = useState(0)
-  const [email, setEmail] = useState('')
-  const [countdown, setCountdown] = useState({ h: 7, m: 59, s: 59 })
 
   useEffect(() => {
     const t = window.setInterval(() => setSlide((s) => (s + 1) % HERO_SLIDES.length), 6000)
     return () => window.clearInterval(t)
   }, [])
 
-  useEffect(() => {
-    const end = new Date(); end.setHours(23, 59, 59, 999)
-    const t = window.setInterval(() => {
-      let diff = Math.max(0, Math.floor((end.getTime() - Date.now()) / 1000))
-      setCountdown({ h: Math.floor(diff / 3600), m: Math.floor((diff % 3600) / 60), s: diff % 60 })
-    }, 1000)
-    return () => window.clearInterval(t)
-  }, [])
 
   const featured = products.filter((p) => p.featured)
   const bestsellers = [...products].sort((a, b) => b.sales - a.sales).slice(0, 4)
@@ -47,8 +40,8 @@ export default function Home() {
               <Link to={cur.to} className="group flex items-center gap-2 rounded-2xl bg-saffron-500 px-6 py-3.5 text-sm font-black text-brand-950 shadow-glow transition hover:bg-saffron-400">
                 {cur.cta} <ArrowLeft size={17} className="transition-transform group-hover:-translate-x-1" />
               </Link>
-              <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 py-2.5 text-[10px] text-cream/70">
-                <span className="font-black text-saffron-300">٪{toFaDigits(10)}</span> با کد <code className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-saffron-300">YEHJA10</code>
+              <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 py-2.5 text-[10px] leading-5 text-cream/80">
+                <span className="font-black text-saffron-300">✓</span> ضمانت اصالت کالا + ۷ روز مهلت تست
               </div>
             </div>
             {/* نقطه‌های اسلایدر */}
@@ -112,17 +105,9 @@ export default function Home() {
               <div className="flex items-center gap-3">
                 <div className="rounded-2xl bg-white/15 p-3"><BadgePercent size={26} /></div>
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-red-100/90">پیشنهاد ویژه امروز</p>
-                  <h3 className="text-lg font-black">تا پایان امشب، با تخفیف حسابی ببر</h3>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-red-100/90">فروش ویژه</p>
+                  <h3 className="text-lg font-black">محصولات با قیمت حراجی</h3>
                 </div>
-              </div>
-              <div className="flex items-center gap-2 self-start sm:self-auto" dir="ltr" role="timer" aria-label="زمان باقی‌مانده">
-                {[countdown.h, countdown.m, countdown.s].map((v, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <div className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl bg-black/35 font-mono"><span className="text-xl font-black leading-none">{toFaDigits(String(v).padStart(2, '0'))}</span><span className="mt-1 text-[8px] text-red-100/80">{['ساعت', 'دقیقه', 'ثانیه'][i]}</span></div>
-                    {i < 2 && <span className="text-xl font-black opacity-70">:</span>}
-                  </div>
-                ))}
               </div>
             </div>
             <div className="flex gap-3 overflow-x-auto bg-black/15 p-4 no-scrollbar">
@@ -159,17 +144,16 @@ export default function Home() {
           </div>
         </section>
 
-        {/* ===== خبرنامه ===== */}
+        {/* ===== ارتباط با ما ===== */}
         <section className="mt-10 flex flex-col items-center gap-3 rounded-3xl border border-brand-900/10 bg-white p-6 text-center shadow-sm sm:flex-row sm:justify-between sm:text-right">
           <div>
-            <h3 className="text-base font-black text-brand-950">عضو خبرنامه «یه جا» شو</h3>
-            <p className="text-[11px] text-brand-800/70">کد تخفیف ۱۰٪ و زودتر از همه متوجه‌ی حراج‌ها شو.</p>
+            <h3 className="text-base font-black text-brand-950">همیشه در دسترس شما</h3>
+            <p className="text-[11px] leading-5 text-brand-800/70">سوال دربارهٔ سفارش، ارسال یا محصول؟ مستقیم با پشتیبانی «یه جا» در تماس باشید.</p>
           </div>
-          <form onSubmit={(e) => { e.preventDefault(); if (email.trim()) { toast('عضویت شما در خبرنامه ثبت شد! کد YEHJA10 فعال است.'); setEmail('') } }} className="flex w-full max-w-sm gap-2">
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" dir="ltr" aria-label="ایمیل خبرنامه"
-              className="h-11 min-w-0 flex-1 rounded-2xl border border-brand-900/15 px-4 text-left text-sm outline-none focus:border-saffron-500 focus:ring-2 focus:ring-saffron-400/40" />
-            <button type="submit" aria-label="عضویت در خبرنامه" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-brand-900 text-saffron-300 transition hover:bg-brand-800"><Send size={18} /></button>
-          </form>
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
+            <a href={`tel:${storeInfo?.supportMobile ?? '09924965205'}`} className="flex h-11 items-center gap-2 rounded-2xl bg-brand-950 px-5 text-[11px] font-black text-saffron-300 transition hover:bg-brand-800"><PhoneCall size={16} /> <span dir="ltr">{toFaDigits(storeInfo?.supportMobile ?? '09924965205')}</span></a>
+            <a href={`mailto:${storeInfo?.email ?? 'support@yehja.ir'}`} className="flex h-11 items-center gap-2 rounded-2xl border border-brand-900/15 bg-cream px-5 text-[11px] font-bold text-brand-900 transition hover:bg-brand-50"><Mail size={16} /> ایمیل پشتیبانی</a>
+          </div>
         </section>
       </div>
     </div>

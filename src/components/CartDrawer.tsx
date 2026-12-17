@@ -19,8 +19,8 @@ export default function CartDrawer() {
   }, [cart, products])
 
   const freeMin = content.freeShippingMin
-  const remaining = Math.max(0, freeMin - subtotal)
-  const progress = Math.min(100, (subtotal / freeMin) * 100)
+  const remaining = freeMin > 0 ? Math.max(0, freeMin - subtotal) : 0
+  const progress = freeMin > 0 ? Math.min(100, (subtotal / freeMin) * 100) : 100
 
   return (
     <>
@@ -42,13 +42,17 @@ export default function CartDrawer() {
         <div className="border-b border-brand-900/10 bg-saffron-400/15 px-5 py-2.5">
           <p className="flex items-center gap-1.5 text-[11px] font-bold text-brand-950">
             <Truck size={13} />
-            {remaining > 0
-              ? <>تا <b className="text-saffron-700">ارسال رایگان</b> فقط <b>{formatToman(remaining)}</b> مانده!</>
-              : <span className="text-brand-800">🎉 تبریک! ارسال شما رایگان شد.</span>}
+            {freeMin > 0
+              ? remaining > 0
+                ? <>تا <b className="text-saffron-700">ارسال رایگان</b> فقط <b>{formatToman(remaining)}</b> مانده!</>
+                : <span className="text-brand-800">🎉 تبریک! ارسال شما رایگان شد.</span>
+              : <span className="text-brand-800">ارسال استاندارد «یه جا» — رایگان، ۵ تا ۷ روز کاری</span>}
           </p>
-          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-brand-900/10">
-            <div className="h-full rounded-full bg-gradient-to-l from-saffron-600 to-saffron-400 transition-all duration-500" style={{ width: `${progress}%` }} />
-          </div>
+          {freeMin > 0 && (
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-brand-900/10">
+              <div className="h-full rounded-full bg-gradient-to-l from-saffron-600 to-saffron-400 transition-all duration-500" style={{ width: `${progress}%` }} />
+            </div>
+          )}
         </div>
 
         {/* اقلام */}
