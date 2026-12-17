@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ShieldCheck, Truck, RotateCcw, Lock } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../store/AppContext'
@@ -47,10 +48,7 @@ export default function Footer() {
         <div>
           <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-saffron-400">نمادها و مجوزها</p>
           <div className="flex gap-2">
-            {/* ای‌نماد واقعی — لینک و تصویر از پنل enamad.ir (شناسه 9203084) */}
-            <a referrerPolicy="origin" target="_blank" rel="noreferrer" href="https://trustseal.enamad.ir/?id=9203084&Code=e8BNQWoJnn7rK4o1XIqq6DArejh7ZWqe" className="flex h-20 w-20 items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 hover:border-saffron-400/70" aria-label="نماد اعتماد الکترونیکی">
-              <img referrerPolicy="origin" src="https://trustseal.enamad.ir/logo.aspx?id=9203084&Code=e8BNQWoJnn7rK4o1XIqq6DArejh7ZWqe" alt="نماد اعتماد الکترونیکی" width="80" height="80" className="h-[72px] w-[72px] object-contain" />
-            </a>
+            <EnamadSeal />
             <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Lock size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">درگاه پرداخت<br />امن بانکی</span></div>
             <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Truck size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">ارسال<br />سراسری</span></div>
           </div>
@@ -60,5 +58,32 @@ export default function Footer() {
       </div>
       <div className="border-t border-white/10 py-3 text-center text-[10px] text-cream/50">© {toFaDigits('1404')} — فروشگاه اینترنتی «یه جا» | تمام حقوق محفوظ است.</div>
     </footer>
+  )
+}
+
+/** ای‌نماد: اگر تصویر سرور enamad (معمولاً خارج از ایران باز نمی‌شود) لود نشد، جعبهٔ سفید نده — نشان محلی با لینک به صفحهٔ رسمی تأیید اعتبار */
+function EnamadSeal() {
+  const [failed, setFailed] = useState(false)
+  const href = 'https://trustseal.enamad.ir/?id=9203084&Code=e8BNQWoJnn7rK4o1XIqq6DArejh7ZWqe'
+  if (failed) {
+    return (
+      <a referrerPolicy="origin" target="_blank" rel="noreferrer" href={href}
+         className="flex h-20 w-20 flex-col items-center justify-center gap-0.5 rounded-2xl border border-saffron-400/40 bg-saffron-400/10 text-center transition hover:border-saffron-400/70"
+         aria-label="نماد اعتماد الکترونیکی — تأیید اعتبار در enamad.ir">
+        <ShieldCheck size={22} className="text-saffron-400" />
+        <span className="text-[10px] font-black leading-4 text-cream/90">ای‌نماد</span>
+        <span className="text-[7px] leading-3 text-cream/60">نماد اعتماد<br />الکترونیکی</span>
+      </a>
+    )
+  }
+  return (
+    <a referrerPolicy="origin" target="_blank" rel="noreferrer" href={href}
+       className="flex h-20 w-20 items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 transition hover:border-saffron-400/70"
+       aria-label="نماد اعتماد الکترونیکی">
+      <img referrerPolicy="origin" src="https://trustseal.enamad.ir/logo.aspx?id=9203084&Code=e8BNQWoJnn7rK4o1XIqq6DArejh7ZWqe"
+           alt="نماد اعتماد الکترونیکی" width="80" height="80" loading="lazy"
+           onError={() => setFailed(true)}
+           className="h-[72px] w-[72px] object-contain" />
+    </a>
   )
 }
