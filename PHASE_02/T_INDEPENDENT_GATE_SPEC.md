@@ -1,0 +1,519 @@
+# T_INDEPENDENT_GATE_SPEC — دروازه‌های مستقل Controlled T (PHASE 02 — بازنگری Remediation R3؛ ۲۰۲۶-۱۲-۲۳)
+
+**مأموریت:** PHASE 02 — CONTROLLED T READINESS & INDEPENDENT GATE PREPARATION.
+**نقش:** تعریف دروازه‌های پذیرش فنی برای T؛ این سند **T را authorize نمی‌کند**. اجرای T فقط با تصمیم صریح Owner و عبور از این دروازه‌ها (با راستی‌آزمایی مستقل بازبین) امکان‌پذیر است.
+**بازبین مستقل:** ChatGPT · **تصمیم نهایی:** Owner · **H1 = BLOCKED · T = BLOCKED · Production = FORBIDDEN (بی‌وقفه).**
+**عدم‌خودتأییدی (no self-approval):** هیچ دروازه‌ای خودش را تأیید نمی‌کند. هر PASS فقط وقتی شمرده می‌شود که **شواهد مستقلِ قابل بازتولید** ثبت و توسط بازبین مستقل بررسی شود؛ تأیید Owner و بازبین مستقل دو گیت مجزاست؛ Operator نمی‌تواند هیچ‌یک از آن‌ها را امضا کند.
+
+> **بازنگری Remediation R3 (پس از رد R2 — ۲۰۲۶-۱۲-۲۳):** (الف) **هیچ probe نوشتنی روی Production نیست**؛ **اثبات فقط-خواندنی اکنون با دو گروه query صریح انجام می‌شود** — گروه A (V1..V9؛ نقش، membership بازگشتی با INHERIT/SET، privilegeهای PUBLIC، effective DML/TRUNCATE، CREATE/TEMP، SECURITY DEFINER، ownership) و گروه B (C1a..C4e؛ ACL snapshot / chunked-hash / bucket stats / config — فقط با مجوز Owner و فقط برای G6/G7/P8؛ در غیر این صورت DEFER) — هر query با متن fixشده و SHA-256 ثبت‌شده؛ direct-grant-only کافی نیست؛ هر عدم قطعیت ⇒ BLOCKED؛ تست denied-write فقط روی Drill دورریختنی (§۰-ج). **RQ (Read-only Session Check)** هویت endpoint را اثبات نمی‌کند و فقط session read-only را می‌سنجد؛ **هویت transport پیش از هر DB session اثبات می‌شود** (§۰-هـ). (ب) **G1 کاملاً offline**؛ **G2 فقط transport verification (TLS hostname/SAN/cert chain/fingerprint یا local system_identifier) قبل از هر session/query**؛ **هیچ DB protocol session پیش از آن باز نمی‌شود**؛ **P-PROV فقط پس از G1+G2 PASS** و D11 صریح Owner؛ **RQ در اولین session مجاز پس از P-PROV و هر session بعدی**؛ **Prod فقط با مجوز جداگانه §۰-ج/۲ تحت scope خودش** (§۰-هـ). (پ) Evidence sign-off اکنون **سه attestation canonical payload + امضای detached روی خود payload + زنجیرهٔ hash (Reviewer به Operator attestation+signature hash؛ Owner به Reviewer attestation+signature hash) + SIGNOFF_CHAIN_MANIFEST** است؛ SIGNOFF_CHAIN_MANIFEST پوشش ۶ فایل (operator/reviewer/owner .txt/.sig) + Gate ID + UTC دارد؛ **امضا روی manifest به‌تنهایی، فایل decision امضانشده را authenticate نمی‌کند**؛ **trust bootstrap بیرون از باند** (fingerprintها پیش از P0 independent verified؛ ثبت method؛ scope/expiry/revocation؛ کلیدها متمایز Operator/Reviewer/Owner؛ Reviewer≠Owner key)؛ **امضای ChatGPT وجود ندارد (نه GPG دارد نه fingerprint)؛ Owner باید human reviewer مستقل یا external review service را nominate کند**؛ اگر سازوکار authenticated در دسترس نباشد ⇒ Gate **نمی‌تواند PASS** شود (§۰-ز). (ت) outcome دقیقاً یکی: **PASS|FAIL|DEFER** برای G7/P8 (بدون تغییر). (ث) **D7**: Default Invariant + exception صریح Owner با **expiry اجباری — بدون expiry هیچ exception معتبر نیست؛ no indefinite exception**؛ exception ⇒ G4 = **DEFER / separately-accepted residual risk** (هرگز PASS) (§Gate 4). (ج) Ancestor isolation credentials حفظ می‌شود. (چ) ترتیب **P0 → G1(offline) → G2(transport) → P-PROV → G3..G7 → P8 → P9** در همهٔ سندها هم‌سان است.
+
+---
+
+## ۰) اصول بنیادین و قرارداد مشترک
+
+1. **Fail-closed:** هر شک، نبود شواهد، نبود ابزار لازم، نبود تصمیم Owner ⇒ ۹۱/بلوک. هیچ «تقریباً pass» وجود ندارد.
+2. **ترتیب و عدم ادامه خودکار:** دروازه‌ها به ترتیب ۱→۷ اجرا می‌شوند. شکست یک دروازهٔ اجباری ⇒ **توقف کامل**؛ هیچ دروازهٔ بعدی اجرا نمی‌شود؛ ازسرگیری فقط پس از رفع نقص + بازبینی مستقل تازه + مجوز دوبارهٔ Owner.
+3. **محیط اجرای اثبات‌شده (staging):** به‌علت اینکه `/home/user` با mode 0777 (بدون sticky) یک ancestor غیرمعتمد است (§۰-د)، تمام pin/verification/اجرا روی **نسخه‌های کپی‌شدهٔ staging** با sha256 تأییدشده انجام می‌شود؛ artifactهای پذیرفته‌شده هرگز تغییر نمی‌کنند.
+4. **شواهد:** هر دروازه یک پوشهٔ `YK_T_EVIDENCE_<gate>_<UTC-ts>/` می‌سازد طبق schema بخش «evidence pack» (§۰-ز).
+5. **Pristine-before:** پیش از هر دروازه، قبل/بعد snapshot مختصر (mounts/swaps/DB list) ثبت؛ drift غیرمنتظره = FAIL.
+6. **Scope pins:** Candidate `6607d788…` · regionها `46326e8e…` · SHA256SUMS `8b47d038…` · README `1cfe0cc0…`؛ هر مغایرت ⇒ پیش از هر دروازه توقف.
+7. **عدم‌استفاده از نتایج ns/stub به‌عنوان اثبات T:** Suiteهای بسته فقط consistency هستند؛ هر PASS این spec نیازمند شواهد سیستم دورریختنیِ واقعی است.
+8. **Owner decisions blocking:** هر گیت وابسته به تصمیمات §۲۳/§۲۴ Candidate (D1..D13) تا ثبت صریح آن تصمیمات اجرا نمی‌شوند. **D7 (TMP plaintext) و D8 (Disposal) نیز در همین دسته‌اند؛ رگرسیون «تصمیم اختیاری» در این بازنگری رفع شد: D7 یک invariant غیرقابل waiver دارد (§Gate 4).**
+
+---
+
+### ۰-ج) PRODUCTION ACCESS MODEL — دو گروه query (binding)
+
+**Production هرگز mutation target / restore destination / پروویژنینگ endpoint نیست؛ هیچ write (INSERT/UPDATE/DELETE/DDL/TRUNCATE) هرگز به Prod ارسال نمی‌شود — حتی permission-denial probe؛ هر اتصال خارج از این مدل ⇒ STOP TOTAL؛ هر عدم قطعیت ⇒ BLOCKED (هرگز PASS).**
+
+**جلسه/session boundary (binding):** «Session» = یک اتصال libpq احراز‌شدهٔ یکتا (TLS + credentials) به یک endpoint/database مشخص. **G1: صفر session؛ G2: transport verification فقط** (TLS handshake یا local system_identifier — هیچ DB protocol session)؛ **اولین DB session پس از P-PROV روی Drill دورریختنی** و هر session بعدی ابتدا **Read-only Session Check (RQ)** می‌خورد و باید `on` برگردد؛ **هر session تولید (Prod) فقط با مجوز §۰-ج/۲ صریح Owner — زیر scoped query scope — و هر session Prod ابتدا RQ می‌خورد**. هیچ query پیش از transport identity verification در G2 ارسال نمی‌شود.
+
+**گروه A — Production role verification queries (اثبات read-only بودن role؛ فقط برای Drill یا Prod با مجوز §۰-ج/۲؛ text عیناً — هر بایت متفاوت ⇒ اجرا نمی‌شود):**
+
+```
+RQ | SELECT current_setting('transaction_read_only');
+V1 | SELECT session_user, current_user;
+V2 | SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication, rolcanlogin, rolinherit FROM pg_roles WHERE rolname IN (session_user, current_user) ORDER BY rolname;
+V3 | WITH RECURSIVE membership AS (SELECT m.roleid, m.inherit_option, m.set_option, 1 AS depth FROM pg_auth_members m WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = session_user) UNION ALL SELECT m.roleid, m.inherit_option AND p.inherit_option, m.set_option AND p.set_option, p.depth + 1 FROM pg_auth_members m JOIN membership p ON m.member = p.roleid WHERE p.depth < 16) SELECT r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication, bool_or(membership.inherit_option) AS via_inherit, bool_or(NOT membership.inherit_option AND membership.set_option) AS set_path_only, min(membership.depth) AS min_depth FROM membership JOIN pg_roles r ON r.oid = membership.roleid GROUP BY r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication ORDER BY r.rolname;
+V4a | SELECT table_schema, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = 'PUBLIC' ORDER BY 1,2,3;
+V4b | SELECT sequence_schema, sequence_name, privilege_type FROM information_schema.role_sequence_grants WHERE grantee = 'PUBLIC' ORDER BY 1,2,3;
+V4c | SELECT table_schema, table_name FROM information_schema.role_table_grants WHERE grantee = 'PUBLIC' AND privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE') ORDER BY 1,2;
+V4d | SELECT n.nspname, p.proname, p.pronargs, p.prosecdef AS security_definer FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' ORDER BY 1,2,3;
+V4e | SELECT n.nspname, a.privilege_type FROM pg_namespace n, LATERAL aclexplode(n.nspacl) a WHERE a.grantee = 0 AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
+V4f | SELECT datname, a.privilege_type FROM pg_database d, LATERAL aclexplode(d.datacl) a WHERE a.grantee = 0 ORDER BY 1,2;
+V5 | SELECT n.nspname, c.relname, has_table_privilege(current_user, c.oid, 'INSERT') AS ins, has_table_privilege(current_user, c.oid, 'UPDATE') AS upd, has_table_privilege(current_user, c.oid, 'DELETE') AS del, has_table_privilege(current_user, c.oid, 'TRUNCATE') AS trunc FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
+V6a | SELECT n.nspname, has_schema_privilege(current_user, n.oid, 'CREATE') AS schema_create, has_schema_privilege(current_user, n.oid, 'USAGE') AS schema_usage FROM pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1;
+V6b | SELECT has_database_privilege(current_user, current_database(), 'CREATE') AS db_create, has_database_privilege(current_user, current_database(), 'TEMP') AS db_temp;
+V7 | SELECT n.nspname, c.relname, has_sequence_privilege(current_user, c.oid, 'USAGE') AS seq_usage, has_sequence_privilege(current_user, c.oid, 'UPDATE') AS seq_update FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
+V8 | SELECT n.nspname, p.proname, p.pronargs, p.prosecdef AS security_definer, (SELECT rolname FROM pg_roles WHERE oid = p.proowner) AS owner, has_function_privilege(current_user, p.oid, 'EXECUTE') AS exec_priv, has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AS public_exec FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' ORDER BY 1,2,3;
+V9a | SELECT n.nspname, c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = session_user) AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
+V9b | SELECT n.nspname FROM pg_namespace n WHERE n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = session_user) AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1;
+V9c | SELECT datname FROM pg_database d WHERE d.datdba = (SELECT oid FROM pg_roles WHERE rolname = session_user) ORDER BY 1;
+V9d | SELECT n.nspname, p.proname, p.pronargs FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.proowner = (SELECT oid FROM pg_roles WHERE rolname = session_user) AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2,3;
+```
+
+SHA-256 (recompute at P0؛ ارسال نمی‌شوند):
+```
+RQ 7200618e3f89c8fb8c6f8dbc187d1709fe056f6aadee9577cad1b02a1bb0476e
+V1 0b35ed378958aa80a8aabcd9173713e9da98735e7040b672253c655629fda27b
+V2 9ed67f8a685e17c236f1b908138a6e1b794bcf73b03a3866453699bdd2be9639
+V3 1200cc77403283d40ae66ebec741370e3693d28f70b1d6a88ad45f3a5969f53f
+V4a a906cd9e9bbc07b89f1d285e32626c7bf374acf6f65d2d709ba8275b5c172c95
+V4b 040e210ad29bce1111f0a8769ab7304ee236cef629ff11b501b32992523689c9
+V4c fc482cd72266ec58578f1a5dd32dcce983a539d5cc6ab85fde263c0893fe4345
+V4d 41bab7c4db602ed598df3182c3840cbf7279afb90d36ba6d65791c8d38630ebd
+V4e c97a0b16ae54f3cb5ecaf17a3c1091afc1577e7cb530db30d6d7fa487b53984f
+V4f ccdd41d8579e049d8078156198a353cd1716b17056fb3960a5d20bfa041830fe
+V5 56cc767556e2d41ebb95661687934b2a2bb869f25a6080ebdbcfbe0caaac035c
+V6a eb465049c8a7ffeb1d2f443c9c07cb9f7b316966379e532cd4a1dce74244feb2
+V6b dc9e5763a5b996934637d5514b6fd34e300fd89c9bc123caecafdb471cd155ca
+V7 47c120f3a7316ae79a7b320d68191cede515a981c5f7e975670413b72eaefbcd
+V8 1c35f1896da86a8fa38b97167f5aadacfb6c04c1167d8866c4b571da0dd8e2ad
+V9a 14fedf36e0bdcd045951949b214142c380a72d8e200861d83558535afe20c5ee
+V9b 75ff32dec5b6fe3d917bcfc14118621ca3768cc8dd18b9646ec755f012d944e4
+V9c aa1ae4d40ecc14c8fd42ea34c0c4fe42a970397fa091784817917622749d99db
+V9d 041c5a247fe386e5985f9c3c6a5102b681739ae91902ae33c8741bf56179fd90
+```
+
+**پوشش الزامی (اثبات کامل — direct grants کافی نیست؛ هر عدم قطعیت ⇒ BLOCKED):** session_user و current_user (V1)؛ role attributes هر دو (V2)؛ **membership مستقیم و ارثی بازگشتی با وضعیت INHERIT/SET** (V3؛ `via_inherit=f` یعنی مسیر SET-only است و باید در گزارش صریح شود؛ هر نقش elevated ارثی/SET ⇒ BLOCKED مگر Owner صریحاً ثبت کرده باشد — و ثبت آن هرگز به PASS تبدیل نمی‌شود)؛ **privilegeهای PUBLIC** روی tables/sequences/schemas/databases/functions (V4a–V4f؛ هر SECURITY DEFINER در خروجی V4d ⇒ BLOCKED)؛ **effective** INSERT/UPDATE/DELETE/TRUNCATE با اعمال INHERIT+PUBLIC (V5؛ هر `t` ⇒ not-read-only ⇒ BLOCKED)؛ **CREATE/USAGE schema و CREATE/TEMP database** (V6a/V6b؛ db_temp=t پیش‌فرض PG است — باید ثبت شود و مگر Owner ریسک آن را صریح نپذیرد، «اثبات read-only» کامل تلقی نمی‌شود)؛ **sequence USAGE/UPDATE** (V7؛ هر `t` ⇒ BLOCKED)؛ **EXECUTE توابع + SECURITY DEFINER + ownership + public_exec** (V8؛ هر SECURITY DEFINER اجراشدنی بدون پیش‌ثبت Owner ⇒ BLOCKED)؛ **ownership اشیا** (V9a–V9d؛ هر row ⇒ نقش read-only نیست ⇒ BLOCKED). **RQ در هر session لازم است؛ RQ وضعیت transaction_read_only را ثابت می‌کند نه هویت endpoint** — هویت destination فقط در G2 اثبات می‌شود.
+
+**گروه B — Production comparison queries (برای G6/G7/P8 — صرفاً با مجوز صریح Owner دقیقاً برای همین مجموعه؛ تا آن زمان همه BLOCKED/DEFER هستند؛ هرگز PASS نیستند):**
+
+```
+C1a | SELECT n.nspname, c.relname, c.relkind, COALESCE(c.relacl::text, '<NULL>') AS acl FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = :'schema' ORDER BY n.nspname, c.relname;
+C1b | SELECT n.nspname, c.relname, a.attnum, a.attname, COALESCE(a.attacl::text, '<NULL>') AS acl FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = :'schema' AND a.attacl IS NOT NULL AND NOT a.attisdropped ORDER BY n.nspname, c.relname, a.attnum;
+C1c | SELECT n.nspname, p.proname, p.pronargs, COALESCE(p.proacl::text, '<NULL>') AS acl FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = :'schema' AND p.proacl IS NOT NULL ORDER BY n.nspname, p.proname, p.pronargs;
+C1d | SELECT n.nspname, COALESCE(n.nspacl::text, '<NULL>') AS acl FROM pg_namespace n WHERE n.nspname = :'schema';
+C1e | SELECT pg_get_userbyid(d.defaclrole) AS role, d.defaclobjtype AS objtype, COALESCE(d.defaclnamespace::regnamespace::text, '<global>') AS namespace, COALESCE(d.defaclacl::text, '<NULL>') AS acl FROM pg_default_acl d WHERE d.defaclnamespace = 0 OR d.defaclnamespace::regnamespace::text = :'schema' ORDER BY 1,2,3;
+C1f | SELECT n.nspname, t.typname, COALESCE(t.typacl::text, '<NULL>') AS acl FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = :'schema' AND t.typacl IS NOT NULL ORDER BY n.nspname, t.typname;
+C2a | SELECT min(:pk) AS lo, max(:pk) AS hi, count(*) FROM :'table';
+C2b | SELECT count(*), md5(string_agg(t.*::text, '|' ORDER BY t.:pk)) FROM (SELECT * FROM :'table' WHERE :pk BETWEEN :'lo' AND :'hi' ORDER BY :pk) t;
+C3a | SELECT count(*) FILTER (WHERE :pk < :'b0') AS bucket_0, count(*) FILTER (WHERE :pk >= :'b0' AND :pk < :'b1') AS bucket_1, count(*) AS total FROM :'table';
+C4a | SELECT name, setting FROM pg_settings WHERE name IN ('server_version','server_encoding','lc_collate','lc_ctype','timezone','max_connections','shared_buffers','wal_level','data_checksums','max_wal_size','synchronous_commit') ORDER BY name;
+C4b | SELECT extname, extversion FROM pg_extension ORDER BY extname;
+C4c | SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication, rolcanlogin FROM pg_roles ORDER BY rolname;
+C4e | SELECT datname, pg_encoding_to_char(encoding) AS enc, datcollate, datctype, pg_get_userbyid(datdba) AS db_owner FROM pg_database WHERE datname = current_database();
+```
+
+SHA-256 (recompute at P0؛ ارسال نمی‌شوند):
+```
+C1a 8032962ae5127655b8d40512c930cbbd51690aea0cd89933a978e75d9b7c07a4
+C1b 842b9735f0aa556faf044c20119d09de9ae78e14c20883f86f85efdfb638ed00
+C1c 340f2e244a58e97f287e6908dbc65552d69465fdc1bdc4262072f760a4372e65
+C1d 2cec3c54c00b167f24cc8233e1108d7e6d2a6d66b5614eba30ccddba572cc157
+C1e 3c60be753f3c26769ba02d3474fa0b41425021da4fbffe4dd4346063c85b93da
+C1f 25f99f6e53e1eee6509c724413c1f03ed4e546978366da1cb9bcf03bdc6c7aee
+C2a ea2099451326acb183623adf52e03592daed504c0c9f6807d99264a741656865
+C2b b86b5363df5e25ae36e4992096840c839a2c57376be6042cfbd02bf793eb8a5a
+C3a c717c2adf8dfda40ad8ae256879773c6a37dec57aee1946ca8550d44a2100632
+C4a 18acddd5b4127a66764a3d824be57c43677f0a6f1da15bfbe8169fdfccfe25e6
+C4b d6a13d00cbb0605127c18ceaf45f3e6c9bc58d7326428e418b92151ba2ad40ba
+C4c 395d3aa238afc5517163b3712a184e977615e42ecd07f7fc8ca129958c910a1b
+C4e a2bc16621931b75430fdcafe5193255ca33733e5b7417b48477412715853bb2a
+```
+
+| شناسه | parameter schema | allowed schemas/tables | max rows/batch | timeout | output hashing | data minimization | expected result | failure behavior |
+|---|---|---|---|---|---|---|---|---|
+| C1a | `:'schema'` ∈ Owner allowlist (یک schema در هر اجرا) | فقط schemas ثبت‌شده | ≤1,000,000 rows؛ abort بالاتر | 30s | sha256(normalized ordered text) در runner | فقط ACL text؛ بدون row data | Drill≡Prod یا diff == pre-approved allowlist | error/timeout ⇒ FAIL(FAIL-DRIFT) اگر مجوز valid بود؛ وگرنه DEFER؛ session terminated |
+| C1b | idem | idem | idem | 30s | idem | idem | idem | idem |
+| C1c | idem | idem | idem | 30s | idem | idem | idem | idem |
+| C1d | idem | idem | idem | 30s | idem | idem | idem | idem |
+| C1e | idem | idem | idem | 30s | idem | idem | idem | idem |
+| C1f | idem | idem | idem | 30s | idem | idem | idem | idem |
+| C2a | `:pk` ∈ PK allowlist؛ `:'table'` ∈ table allowlist | فقط tables ثبت‌شده | ۱ ردیف | 30s | sha256 | فقط bounds+count | chunk size ≤10,000 یا repartition | error ⇒ FAIL/DEFER |
+| C2b | `:'table'`, `:pk`, `:'lo'`, `:'hi'` | idem | chunk ≤10,000؛ کل ≤1,000,000؛ حداکثر 2,000 batch | 60s هر chunk | md5 db-side؛ sha256 در runner | فقط count+md5؛ بدون row data | دو فهرست hash یکسان ⇒ ۰ diff | mismatch ⇒ FAIL (data drift)؛ license غایب ⇒ DEFER؛ overflow/timeout ⇒ DEFER |
+| C3a | `:'table'`, `:pk`, `:'b0'`, `:'b1'` از Owner-registered bucket profile (file هش‌شده) | idem | ۱ ردیف | 30s | sha256 | aggregate فقط | برابر Prod | profile غایب ⇒ DEFER (هرگز PASS)؛ mismatch ⇒ FAIL |
+| C4a | بدون پارامتر | — | ≤64 ردیف | 30s | sha256 | فقط name/setting | برابر (هر diff ثبت/تحلیل) | diff ⇒ FAIL |
+| C4b | بدون پارامتر | — | ≤500 ردیف | 30s | sha256 | فقط name/version | برابر | diff ⇒ FAIL |
+| C4c | بدون پارامتر | — | ≤500 ردیف | 30s | sha256 | فقط specs | برابر | diff ⇒ FAIL |
+| C4e | بدون پارامتر | — | ۱ ردیف | 30s | sha256 | فقط identity/encoding | برابر | diff ⇒ FAIL |
+
+**قواعد گروه B (binding):** scope فقط طبق مجوز Owner (endpoint + schema list + table list + bucket profile + expiry/UTC window)؛ **Production comparisons به طور پیش‌فرض BLOCKED‌اند**؛ مجوز رد ⇒ G6/G7/P8 **DEFER** — هیچ PASS اختراعی؛ **هیچ write query هرگز**؛ هر error/timeout/mismatch/overflow ⇒ session بسته می‌شود؛ **هیچ retry خودکار**؛ evidence = normalized output + sha256؛ گزارش H1 bucket profile (C3a) بدون Owner-registered profile ساخته نمی‌شود؛ `server_version` Drill/Prod باید هم‌راستا ثبت شود (G2/P-PROV evidence) تا C2 معتبر باشد.
+
+**مجوزهای Prod در این بسته ثبت نشده‌اند.** بدون آن: هیچ session Prod باز نمی‌شود.
+
+### ۰-د) HOST PATH ISOLATION & ANCESTOR POLICY (binding؛ اکنون شامل credentials)
+
+**مشاهدۀ verified در BASELINE_VERIFICATION.md: `/home/user` mode 0777، بدون sticky، مالک uid 1000.** این یعنی **هر کاربر محلی می‌تواند هر entry در `/home/user` را rename/unlink کند** (naming substitution)؛ بنابراین هیچ فایلی صرفاً به خاطر «مالک EUID من + sha256 درست» trusted نیست.
+
+الزامات Gate 1 (اجباری):
+1. **ancestor verification — فهرست کاملِ مسیرها:** مالکیت (chown/uid) و mode و canonical path (realpath واقعی، نه رشتهٔ خام) و مقاومت در برابر replacement برای **همهٔ** موارد زیر بررسی و در evidence ثبت می‌شود:
+   (الف) installation root اجرای Gate (ریشهٔ `gate/` و باینری‌ها)؛
+   (ب) evidence directory؛
+   (ج) `YK_TAINT_REGISTRY`؛
+   (د) Backup destination (به‌همراه خودِ dir)؛
+   (هـ) staging directory؛
+   (و) **`PGPASSFILE`** و **دایرکتوری والد آن**؛
+   (ز) **`SSL_ROOTCERT`** و **دایرکتوری والد آن**؛
+   (ح) هر fixture/inputs artifact که Gate 2+ مصرف می‌کند (pin فایل‌ها).
+   برای هر مسیر ثبت: realpath · uid/mode هر ancestor · برای فایل‌های leaf: regular-file؟ · symlink؟ (هرگز) · hardlink count (جایز نیست مگر در فهرست تأییدشده) · digest/mode؛ هر symlink/replacement غیرمنتظره ⇒ FAIL.
+   **`/home/user` (0777 non-sticky) روی هیچ مسیر binding پذیرفته نمی‌شود** حتی با leaf مال EUID و sha256 درست.
+2. **substitution window:** فاصلهٔ pin-check→exec بسته می‌شود: (الف) کپی artifacts به درخت staging تازه §۰-د/۳؛ (ب) re-verify درون staging؛ (ج) اجرا فقط درون staging؛ (د) pin re-verify بی‌درنگ پیش از هر گیت؛ (هـ) credentials نیز پیش از هر مصرف re-verify می‌شوند (PGPASSFILE: mode==0600 · مالک==EUID · نه symlink · محتوا hash با digest گزارش‌شده)؛ (و) evidence پس از P9 فقط با re-hash منتقل می‌شود.
+3. **Secure staging option (اجباری یکی از دو راه):**
+   - **(A) staging در مسیر sticky یا root-owned trusted:** درخت تازه mode 0700 EUID زیر `/tmp` یا `/var/tmp` (root-owned / sticky 1777)؛ کپی artifacts + re-verify درون staging؛ credentials فقط برای دسترسی خود Gate به staging کپی نمی‌شوند — فقط digest/mode بررسی می‌شوند و از مسیر اصلی خوانده می‌شوند (نه کپی) — کپی credential روی دیسک ممنوع؛ یا
+   - **(B) trusted root صریح Owner** (خارج از `/home/user`؛ نیازمند تغییر میزبان؛ فقط با تصمیم Owner؛ هرگز توسط Agent).
+   بدون یکی از (A)/(B)، **Gate 1 = BLOCKED**.
+4. **`/home/user` تغییر نمی‌یابد؛ میزبان تغییر نمی‌یابد؛ هیچ chmod اجرا نمی‌شود.** (ثبت توصیه در HOST-ENVIRONMENT.md L08 = تصمیم Owner، خارج این بسته).
+5. **G1 fail condition:** هر ancestor غیرمعتمد یا هر credential نامطابق (mode/مالک/symlink/replacement) ⇒ Gate 1 FAIL.
+
+### ۰-هـ) ترتیب اجرا (P0 → G1 → G2 → P-PROV → G3 …) — NO DB SESSION BEFORE G1+G2 + Session Boundary
+
+**هیچ اتصال DB (از جمله Prod)، هیچ session، هیچ query و هیچ create/drop پیش از G1 و G2 PASS ممکن نیست. فقط offline checks (P0) و transport verification (G2) پیش از هر session مجازند.**
+
+```
+P0 Pins + Ancestor/Staging (offline) ──► G1 Environment (NO connections at all)
+        ──► G2 Host/Device Identity (transport identity first — TLS hostname/SAN/cert chain/fingerprint یا local system_identifier؛ هیچ DB session تا این تطبیق ثبت نشود)
+        ──► P-PROV Authorized Drill Provisioning (D11؛ فقط پس از G1+G2 PASS)
+        ──► G3 Destination & Taint ──► G4 Encryption & Swap (+D7) ──► G5 Durability
+        ──► G6 ACL Full Fidelity (۷ لایه) ──► G7 Restore Integrity & Post-Restore ──► P9 Sign-off
+```
+
+**P0 — Pins + Ancestor/Staging (Offline only):** pin-check (Candidate/region/sums/README)؛ ancestor verification کامل (§۰-د) از جمله credentials؛ staging (A) یا (B)؛ **offline environment checks** (uname/id/findmnt/swaps؛ ns smoke)؛ **هیچ اتصال شبکه‌ای و هیچ Db**؛ ثبت D1..D12.
+
+**G1 — Environment Identity & Isolation (NO connections):** namespace + environment + credential allowlist (فقط `PGPASSFILE` 0600 + در صورت ثبت Owner `SSL_ROOTCERT`) + ancestor verification؛ **هیچ اتصال DB؛ هیچ اتصال Prod؛ هیچ create/drop؛ هیچ DDL/DML/extension/ACL؛ هیچ query — حتی read-only**. endpoint identity/fingerprint در این Gate انجام نمی‌شود.
+
+**G2 — Host/Device Identity (transport first):**
+- **transport identity verification:** تطبیق hostname/certificate (CN/Issuer/fingerprint) و endpoint پیش‌ثبت‌شده (یا `YK_LOCAL_SYSTEM_ID` برای مسیر local)؛ در مسیر supabase دورریختنی: `db.<ref>.supabase.co` + verify-full + `SSL_ROOTCERT`؛ در مسیر local: `system_identifier` مستقیماً از ماشین؛ **بدون تطبیق transport، هیچ query ارسال نمی‌شود**؛
+- **Read-only Session Check (RQ):** `SELECT current_setting('transaction_read_only');` — **این query وضعیت transaction_read_only را می‌سنجد و هویت endpoint را اثبات نمی‌کند؛** فقط در اولین session مجاز پس از P-PROV و در هر session بعدی اجرا می‌شود و باید `on` بازگردد؛ در Prod — فقط اگر Owner session Prod را صریحاً مجاز کرده باشد — در هر session Prod هم اجرا می‌شود؛
+- مقاصد ≠ Prod اثبات‌شده (guard-only رشته؛ هیچ اتصال Prod)؛ **اگر مجوز read-only Prod ثبت نشده باشد: هیچ اتصال Prod — period**؛
+- **هیچ query دیگری پیش از transport verification مجاز نیست**؛
+- identity پروژهٔ Supabase دورریختنی یا system_identifier local؛ هرگز Prod.
+
+**P-PROV — Authorized Drill Provisioning (فقط پس از G1 و G2 PASS):**
+- ثبت صریح **D11** (PGPASSFILE 0600 policy یا سیاست تأییدشدهٔ Owner؛ اگر Owner `PGPASSWORD` بخواهد ⇒ بازطراحی/re-audit Gate 1 و P0 پیش از هر T — این سند فعال نمی‌کند)؛
+- مسیر **local**: ساخت **یک** DB دورریختنی با `DRILL_CREATE_DB=1` و **تأیید صریح Owner**؛ نام از evidence hash مشتق (`yehja_drill_<UTC-ts>_<short-sha>`)؛ createdb دقیقاً یک بار (N27)؛ ثبت identity (نام/port/owner) در `inputs.sha256`؛ **هرگز reuse DB موجود/ناشناخته**؛
+- مسیر **supabase دورریختنی**: identity پروژهٔ Owner تأیید؛ هیچ ساخت/حذف پروژهٔ Prod هرگز؛
+- **هیچ DROP/reuse بدون تأیید صریح Owner**؛ ثبت در evidence الزامی.
+
+**G3 به بعد** فقط روی مقصد provisioned اجرا می‌شوند.
+
+**وابستگی تصمیمات Owner (binding):** P0 ← D1,D2,D3,D4,D5,D6,**D7,D8**,D9,D10,D11,D12 · G1 ← D7,D9,D11(credential allowlist) · G2 ← D9,D11 · P-PROV ← **D11** · G3 ← D1 · G4 ← D2,D5,D6,**D7** · G5 ← D3 · G6 ← D12 (+ مجوز §۰-ج/۲ برای snapshot Prod) · G7 ← D4,D8,D10,D11 (+ read-only Prod فقط با مجوز §۰-ج/۲) · P9 ← همه + fingerprints of signing keys (Owner).
+
+### ۰-و) Credential Policy — سیاست احراز هویت (binding در این اجرای T)
+
+- **فقط `PGPASSFILE` با mode 0600** (به‌علاوهٔ `SSL_ROOTCERT` برای verify-full) مجاز است — دقیقاً همان allowlist Gate 1/P0 این بسته.
+- **`PGPASSWORD` پشتیبانی نمی‌شود** و این اسناد آن را فعال نمی‌کنند؛ اگر Owner صراحتاً `PGPASSWORD` را انتخاب کند، Gate 1 و P0 و تمام معیارهای sign-off باید **بازطراحی و re-audit** شوند پیش از هر T؛ این سند به‌جای Owner تصمیم نمی‌گیرد و silently PGPASSWORD را فعال نمی‌کند.
+- **توصیهٔ فنی (بدون اعمال):** `PGPASSFILE` 0600 + `SSL_ROOTCERT`، هماهنگ با اجرا-کنتراکت فعلی؛ تصمیم نهایی با Owner (D11). هر دو وضعیت پیامد فنی‌شان: `PGPASSWORD` در env به‌راحتی readonly leak می‌شود (ps/proc/log)؛ `PGPASSFILE` فایل 0600 با lifecycle صریح قبل/بعد از T پاک‌سازی می‌شود.
+- هر `PG*` خارج از allowlist unset می‌شود (env-strip)؛ `PGPASSFILE` به‌طور صریح Owner-generated و 0600 بررسی می‌شود (Gate 1).
+
+### ۰-ز) Evidence Manifest + Authenticated Sign-off Schema (الزام‌آور برای هر Gate)
+
+**هیچ امضای متنی ساده، هیچ verdict متنی ChatGPT، و هیچ فایلی به‌تنهایی Gate را قبول نمی‌کند. هر Gate فقط وقتی PASS است که EVIDENCE_MANIFEST + سه attestation canonical payload امضا‌شده (Operator → Reviewer → Owner) + SIGNOFF_CHAIN_MANIFEST موجود و verify شده باشند.**
+
+#### (الف) Evidence Manifest (canonical) — بدون تغییر در این دور
+برای هر پوشهٔ evidence `YK_T_EVIDENCE_<gate>_<UTC-ts>/` یک مانیفست canonical ساخته می‌شود:
+- فرمت: هر خط = `<sha256>  <filetype>  <bytes>  <relative-path>`؛ filetype ∈ `regular|symlink|hardlink` (symlink/hardlink فقط با allowlist ثبت‌شدهٔ Owner)؛ ordering **byte-wise sorted بر اساس relative-path**؛ relative-path با `/`؛ بدون `.`/`..`.
+- پوشش: **همهٔ** فایل‌های evidence به‌صورت بازگشتی (شامل gate_report، inputs.sha256، logs، fixtures، snapshots، negctrl/). manifest خودش در manifest نیست؛ sha256 آن مستقل ثبت و امضا می‌شود.
+- **verification:** بازساخت manifest از disk (sorted؛ re-hash؛ re-stat) و مقایسه؛ هر mismatch/فایل لیست‌نشده/دوگانه/گم‌شده/جایگزین‌شده ⇒ **Gate FAIL**.
+- نام: `EVIDENCE_MANIFEST.txt`؛ sha256 آن در هر سه attestation ثبت می‌شود.
+
+#### (ب) سه canonical attestation payload (binding)
+هر attestation یک فایل متنی canonical تک‌خطی است؛ امضا (detached) روی **بایت‌های همان خط** انجام می‌شود — **هرگز روی فایل تصمیم امضانشده؛ هرگز روی manifest به‌تنهایی**.
+
+**فرمت canonical خط (single line؛ LF-terminated؛ UTF-8؛ حق background whitespace ممنوع؛ فیلدها با `|` جدا؛ مقادیر فیلد هرگز شامل `|` یا newline نمی‌شوند):**
+```
+YK-ATTEST|v1|gate=<GATE_ID>|role=operator|identity=<identity>|fingerprint=<signer-fp>|manifest_sha256=<hex>|decision=PASS|utc=<RFC3339>|scope=<gate-scope>|prev=<hex|initial>
+```
+
+**۱) Operator Execution Attestation** (`signoff_operator.txt` + `signoff_operator.sig`): `role=operator` · identity/fingerprint Operator · Gate ID · manifest sha256 · decision (PASS/FAIL/DEFER) · UTC RFC3339 · **scope** (شناسهٔ scope Gate، مثلاً `gate:G7:restore`) · **previous state** (`prev=<sha256 attestation قبلی این operator برای همین Gate>` یا `prev=initial`).
+
+**۲) Independent Reviewer Verification** (`signoff_reviewer.txt` + `signoff_reviewer.sig`): همهٔ فیلدهای پایه با `role=reviewer` + `manifest_sha256` + **`operator_attestation_sha256=<sha256 فایل signoff_operator.txt>`** + **`operator_signature_sha256=<sha256 فایل signoff_operator.sig>`** + **`manifest_verification=complete:rehashed-N-entries:reproduced-k-artifacts`** (N و k ارقام واقعی) + decision + scope + prev.
+
+**۳) Owner Authorization** (`signoff_owner.txt` + `signoff_owner.sig`): همهٔ فیلدهای پایه با `role=owner` + **`reviewer_attestation_sha256=<sha256 signoff_reviewer.txt>`** + **`reviewer_signature_sha256=<sha256 signoff_reviewer.sig>`** + **`authorization_scope=<متن صریح scope تأیید>`** + **`authorization_expiry=<RFC3339 | until-revoked (scope-limited)>`** (الزامی — بدون آن Owner attestation معتبر نیست) + decision + scope + prev.
+
+**زنجیرهٔ امضا (binding):** Reviewer attestation باید به Operator attestation و signature hash bind شود؛ Owner attestation باید به Reviewer attestation و signature hash bind شود — **هر تغییری در هر entry/bytes/attestation قبلی ⇒ همهٔ attestationهای بعدی باطل‌اند و از صفر ساخته می‌شوند**.
+
+#### (ج) SIGNOFF_CHAIN_MANIFEST — پوشش کامل زنجیرهٔ امضا
+برای هر Gate یک فایل canonical `SIGNOFF_CHAIN_MANIFEST.txt` ساخته می‌شود؛ محتوا: gate id + UTC + **شش entry** به ترتیب `<sha256>  <filetype>  <bytes>  <relative-path>` برای `signoff_operator.txt`, `signoff_operator.sig`, `signoff_reviewer.txt`, `signoff_reviewer.sig`, `signoff_owner.txt`, `signoff_owner.sig`؛ ordering byte-wise؛ **این manifest خودش در EVIDENCE_MANIFEST امضا نمی‌شود** اما sha256 آن در gate_report و در هر سه attestation `prev`-chain ثبت می‌شود و در P9 تجمیع می‌شود. **امضای یک manifest به‌تنهایی قادر به authenticate کردن یک decision امضانشدهٔ جداگانه نیست — زنجیره کامل لازم است.**
+
+#### (د) Trust Bootstrap (غیر مدور — پیش از P0؛ binding)
+**fingerprintها نباید صرفاً در همان P0 evidence که امضا می‌شود ثبت شوند** — وابستگی مدور ممنوع است.
+1. **Independent pre-P0 verification:** هر یک از سه fingerprint (Operator/Reviewer/Owner) **پیش از شروع T و پیش از P0** از مسیر out-of-band مستقل (احراز حضور فیزیکی / تماس تلفنی معتمد / channel از پیش تأییدشدهٔ Owner؛ به‌نحو ثبت‌شدهٔ کتبی در `trust_bootstrap.txt`) تأیید می‌شود؛
+2. **روش احراز هر fingerprint ثبت می‌شود** (چه چیزی، چه زمانی (UTC)، توسط چه کانالی، با چه مدرکی)؛ هیچ fingerprintی بدون روش احراز ثبت‌شده پذیرفته نمی‌شود؛
+3. **record برای هر fingerprint:** role (operator/reviewer/owner) · identity · scope (کدام Gateها) · expiry (RFC3339 یا `until-revoked` به‌همراه scope) · **revocation procedure** (چه کسی، کجا ثبت می‌شود، چه اثری دارد) · کانال تأیید out-of-band؛
+4. **هویت‌های امضا مشترک ممنوع:** Operator، Reviewer و Owner هرکدام کلید/fingerprint مخصوص خود؛ **هیچ دو نقشی از یک کلید استفاده نمی‌کنند**؛ **Reviewer key باید از Owner key متمایز باشد**؛ **Reviewer نمی‌تواند Agent یا Operator باشد**؛
+5. **ChatGPT این verdict فنی را می‌دهد اما GPG signature یا signing fingerprint ندارد** — و **هیچ‌گاه نباید برای آن fingerprint درخواستی شود یا ساخته شود**؛ اگر Reviewer انسانی مستقل تعیین نشده باشد، **Owner باید او یا یک external review service را nominate کند** — تا آن زمان Gateهای نیازمند sign-off در PENDING_OWNER/DEFER می‌مانند؛
+6. **revocation/expiry (binding؛ ثبت در trust_bootstrap.txt):** انقضا/لغو هر کلید ⇒ تمام امضاهای آن روی هر manifest باطل؛ rotation = registration جدید در P0/Trust Bootstrap + هر سه re-attestation از صفر؛ **نبود revocation policy ⇒ P0 نمی‌تواند PASS شود**؛
+7. **تأیید مجوز Owner برای T fingerprint هیچ کلیدی را عوض/تجدید نمی‌کند**؛ suspension/revocation فقط با متن Owner + ثبت در trust_bootstrap + اطلاع out-of-band.
+
+#### (هـ) Authentication — امضا باید قابل راستی‌آزمایی باشد (هیچ کلید private توسط Agent ساخته نمی‌شود)
+- **روش امضای تأییدشده:** امضای detached (`gpg --detach-sign` یا معادل تأییدشدهٔ Owner) روی **فایل attestation canonical** (نه فقط manifest)؛ کلید عمومی هر امضاکننده **از قبل از P0 در trust_bootstrap ثبت و out-of-band تأیید** شده باشد؛
+- گام‌های verification (به همین ترتیب، همه الزامی): (۱) fingerprint هر امضای بررسی‌شده با فهرست trust_bootstrap تطبیق دارد و هنوز valid/unexpired/unrevoked است؟ (۲) signature روی attestation payload معتبر است؟ (۳) attestation به EVIDENCE_MANIFEST فعلی و Gate ID bind است؟ (۴) chain: Operator attestation/sig hash در Reviewer attestation هست و تطبیق دارد؟ (۵) chain: Reviewer attestation/sig hash در Owner attestation هست و تطبیق دارد؟ (۶) ordering: Operator → Reviewer → Owner — **بدون override، بدون role substitution، بدون self-approval**؛ (۷) manifest re-verified از disk؟ (۸) SIGNOFF_CHAIN_MANIFEST برای همان شش فایل تطبیق دارد؟
+- **اگر هیچ روش امضای تأییدشده‌ای در دسترس نباشد ⇒ Gate نمی‌تواند PASS شود** — حتی اگر همهٔ کارها درست باشد؛ نتیجه همیشه DEFER تا روش ثبت شود؛
+- **امضای متنی Owner و verdict متنی ChatGPT جایگزین امضای authenticated نیستند** — صرفاً شواهد اطلاعاتی؛
+- **کلید خصوصی هرگز توسط این Agent ساخته/درخواست/مشاهده نمی‌شود؛ فقط درخواست public key + fingerprint از کانال تأییدشده مجاز است؛ private key هرگز در chat درخواست نمی‌شود**؛
+- **approval برای attestation/manifest hash قدیمی هرگز reusable نیست**: هر تغییر در هر entry (حتی یک بایت) ⇒ manifest جدید ⇒ هر سه attestation + هر سه SIGNOFF_CHAIN_MANIFEST دوباره از صفر.
+
+#### (و) ترتیب سخت‌گیرانه
+Operator record → Reviewer verification → Owner authorization. **هیچ ترتیب دیگری FAIL است.** Owner حق override این ترتیب را ندارد. **Reviewer باید کل manifest + همهٔ لایه‌های chain را بررسی کند** (نه فقط gate_report).
+
+### ۰-ح) Rollback semantics — صریح و محدود
+
+- **`pg_restore --single-transaction`** تنها چیزی است که rollback تراکنشی واقعی می‌دهد: تمام DDL/DML شکست‌خوردهٔ restore در Postgres به حالت قبل برمی‌گردد.
+- **سیستم فایلی / انتشار / registry / evidence تراکنش DB نیستند.** مدل بازیابی آن‌ها:
+  (الف) **انتشار اتمیک No-Replace** (`renameat2(RENAME_NOREPLACE)`؛ هیچ fallback به rename عادی؛ errno map صریح) — یعنی "یا کامل یا هیچ چیز در مقصد نهایی"؛
+  (ب) **quarantine** — مقصد/بستهٔ مشکوک با marker `.yehja_tainted_*` (noclobber+umask 077) قرنطینه می‌شود و در `YK_TAINT_REGISTRY` ثبت می‌گردد؛ هرگز reuse نمی‌شود؛
+  (ج) **taint registry** — ثبت پایدار حتی پس از Restart؛ مسیر مطلق EUID-owned؛ survive TMPDIR deletion؛
+  (د) **Owner-approved disposal** — حذف نهایی فقط با تأیید Owner (D8)؛ هرگز DROP خودسرانه؛ هرگز حذف evidence؛
+  (هـ) **evidence NEVER destroyed** — هیچ rollback evidence را حذف نمی‌کند؛ evidence همیشه حفظ، hash، و در صورت نیاز به Owner منتقل می‌شود.
+- **هیچ ادعای "rollback کامل"** در این اسناد وجود ندارد؛ پایان T همیشه یک از اینهاست: (سبز کامل) یا (FAILED/TAINTED + قرنطینه + Disposal با Owner) یا (DEFER).
+
+---
+
+## ۱) روند تصمیم کلی
+
+```
+P0 Pre-Flight Pins & Ancestor/Staging Verify ─► G1 (NO DB) ─► G2 (Identity) ─► P-PROV (D11؛ پس از G1+G2)
+   ─► G3 Destination & Taint ─► G4 Encryption & Swap (+D7) ─► G5 Durability
+   ─► G6 ACL Full Fidelity (۷ لایه؛ read-only Prod فقط مطابق §۰-ج/۲) ─► G7 Restore Integrity & Post-Restore
+   ─► P9 Evidence Pack + Authenticated Sign-offs ─► [Owner تصمیم نهایی H1/T]
+```
+
+**وابستگی تصمیمات Owner:** G3 ← D1 (registry) · G4 ← D2 (swap) + D5 (dmsetup) + D6 (fscrypt) + **D7 (TMP plaintext invariant/exception)** · G5 ← D3 (durability) · G6 ← D12 (ACL rule) + (read-only Prod، در صورت نیاز، بند §۰-ج/۲) · G7 ← D4 (Protocol A/B) + D8 (Disposal) + D10 (MANIFEST/RSS/retention) + D11 (credential policy) · P-PROV ← **D11** · P0 ← D1,D2,D3,D4,D5,D6,**D7,D8**,D9,D10,D11,D12 · G1 ← D7 (staging/encryption) · D9 (timing) · **D11 (credential allowlist)** · G2 ← D9 · **D11**. **هیچ Gateای بدون ثبت متناظر اجرا نمی‌شود.**
+
+---
+
+## Gate 1 — Environment Identity & Isolation (NO connections of any kind)
+
+**هدف:** اثبات اینکه T روی محیط دورریختنی صحیح و ایزوله اجرا می‌شود؛ **فقط تأیید آفلاین محیط؛ هیچ اتصال DB/Prod؛ هیچ query — حتی read-only**.
+
+**Preconditions:** P0 کامل؛ **pristine pins (Candidate/region/sums/README) green**؛ **ancestors §۰-د (از جمله credentials) verified یا staging (A)/(B) provisioned**؛ Linux x86_64؛ user namespace فعال (`unshare -Urm true` ⇒ rc 0)؛ PGPASSFILE mode 0600 بررسی‌شده (fs checks، نه اتصال)؛ env-strip دقیقاً `PGPASSFILE`+(در صورت ثبت Owner)`SSL_ROOTCERT` (§۰-و)؛ `DRILL_MODE` صریح؛ **هیچ DB وجود/ساخت در این Gate؛ هیچ شبکه؛ D7 ثبت‌شده (invariant در صورت عدم ثبت exception)**.
+
+**Independent evidence:**
+- `pre.env.txt` + `ancestors.txt`: uname, id, findmnt, /proc/swaps + ownership/mode/uid همهٔ مسیرهای §۰-د (نصب، evidence، registry، مقصد، staging، **PGPASSFILE و SSL_ROOTCERT و والدهایشان**) با realpath؛
+- staging evidence: درخت کپی mode 0700 + re-verify sha256 درون staging (Candidate/region/binaries) + لیست exact files + (در صورت ثبت) digest credentialها — **credentials فقط از مسیر اصلی خوانده/بررسی می‌شوند؛ کپی نمی‌شوند**؛
+- خروجی env-strip: فقط allowlist باقی‌مانده؛ هر `PG*` دیگر absent؛ PGPASSFILE mode=600/مالک=euid (fstat/lstat، نه اتصال)؛
+- ns smoke: `unshare -Urm` روی scratch mode 0700 زیر staging؛ rc 0؛ **هیچ mount واقعی روی /**؛
+- **هیچ اتصال DB/Prod؛ هیچ query در هیچ حالت؛ endpoint checks در G1 انجام نمی‌شوند.**
+- pin re-verify بی‌درنگ پیش از ثبت gate_report.
+
+**Positive test:** staging/ancestors §۰-د green (از جمله credentials) + pins سبز + ns ok + env-strip exact ⇒ Gate 1 ثبت می‌شود.
+**Negative test:** (الف) ancestor 0777 non-sticky باقی ⇒ FAIL؛ (ب) env-strip leakage (PGHOST/PGHOSTADDR/PGUSER/…) ⇒ FAIL؛ (پ) PGPASSFILE mode≠600/مالک≠euid/symlink ⇒ FAIL؛ (ت) هر اتصال DB/Prod/Redis/هر network در این Gate ⇒ FAIL + STOP TOTAL؛ (ث) هر fixture مفق/اضافه در staging ⇒ FAIL؛ (ج) هر query ارسالی ⇒ FAIL.
+
+**Fail-closed:** هر نبود/غیرشفافیت ⇒ Gate FAIL ⇒ توقف؛ صفر اتصال.
+**Acceptance criteria (همه لازم):** (1) ancestors/staging §۰-د کامل (incl. credentials) اثبات‌شده؛ (2) env-strip دقیقاً allowlist + PGPASSFILE 0600؛ (3) namespace smoke ok؛ (4) **صفر اتصال DB/Prod؛ صفر query؛ صفر create/drop/delete/DDL/DML/ACL/extension**؛ (5) همهٔ checks آفلاین‌اند.
+**Verification of the Gate (NO self-approval):** §۰-ز؛ Operator attestation → Independent Reviewer verification (کل manifest) → Owner authorization؛ سه attestation + SIGNOFF_CHAIN_MANIFEST (Operator→Reviewer→Owner؛ EVIDENCE_MANIFEST-bound؛ chain hash-binding).
+**Stop conditions:** هر اتصال DB/Prod؛ هر ancestor غیرمعتمد؛ هر credential نامطابق؛ هر query؛ هر create/drop؛ هر staging ناقص.
+
+---
+
+## Gate 2 — Host/Device Identity (transport identity FIRST — هیچ DB session پیش از آن)
+
+**هدف:** اثبات هویت میزبان و مقصد Drill **پیش از باز شدن هر DB session**؛ مقصد هرگز Prod؛ RQ هویت را اثبات نمی‌کند — transport verification جداگانه و پیش از هر query انجام می‌شود.
+
+**Preconditions:** Gate 1 PASS (signoff کامل روی manifest فعلی)؛ D9 ثبت (local) یا D11+SSL_ROOTCERT (supabase دورریختنی)؛ D4/D8 زمان‌بندی شده؛ **هیچ query پیش از transport verification مجاز نیست**.
+
+**Independent evidence (به همین ترتیب):**
+- **(۱) Transport identity verification (Core؛ مکانیزم دقیق):**
+  - **مسیر supabase دورریختنی:** `openssl s_client -connect db.<ref>.supabase.co:5432 -servername db.<ref>.supabase.co -showcerts </dev/null` — استخراج **SAN list، full cert chain، و fingerprint هر cert**؛ تطبیق SAN با endpoint پیش‌ثبت‌شده؛ تطبیق fingerprint(s) با fingerprintهای پیش‌ثبت‌شدهٔ P0 (out-of-band تأییدشده)؛ `sslmode=verify-full` + `SSL_ROOTCERT` برای اتصال واقعی لازم است. **این دستshake یک DB protocol session نیست و هیچ query ارسال نمی‌کند.**
+  - **مسیر local:** خواندن `system_identifier` مستقیماً از خود ماشین (به‌عنوان command محلی، بدون network) و تطبیق با `YK_LOCAL_SYSTEM_ID` ثبت‌شدهٔ Owner (D9)؛ در نبود registry: P0 نمی‌تواند PASS شود؛
+  - **تطبیق hostname/certificate (CN/SAN/Issuer) و endpoint fingerprint با پیش‌ثبت‌شده؛ هر mismatch ⇒ FATAL پیش از هر session.**
+- **(۲) Guard-only Prod refs:** فقط به‌عنوان رشتهٔ ورودی به گارد مقایسه می‌شود — **هیچ session، هیچ query، هیچ اتصال Prod**؛ mismatch/== Prod ⇒ FATAL.
+- **(۳) Prod؟** — **در این بسته ثبت نشده است**: هیچ session Prod؛ اگر Owner بعداً مجوز §۰-ج/۲ را ثبت کرد، صرفاً **پس از** (۱) و فقط با queryهای گروه A و/یا B مطابق scope مجوز (و RQ در هر session) انجام می‌شود.
+- **(۴) در این Gate هیچ query ارسال نمی‌شود** — نه RQ، نه هیچ چیز دیگری؛ **اولین RQ در اولین session پس از P-PROV اجرا می‌شود.**
+- mounts/ancestry TMP/swap مطابق Gate 4/5؛ دستگاه دستی Owner درج‌شده.
+
+**Positive test:** local+system_identifier مطابق (transport ok) ⇒ Gate سبز (**صفر session**)؛ یا supabase دورریختنی+verify-full (transport ok) ⇒ سبز.
+**Negative test:** (الف) تونل ssh/socat (N51) ⇒ fingerprint mismatch ⇒ FATAL پیش از هر session؛ (ب) Prod ref به‌عنوان drill/guard (N10-as-string-only) ⇒ FATAL؛ (پ) SSL_ROOTCERT پروژهٔ دیگر ⇒ verify-full شکست ⇒ FATAL؛ (ت) هر query پیش از transport verification ⇒ FAIL؛ (ث) هر session Prod در نبود مجوز §۰-ج/۲ ⇒ STOP TOTAL؛ (ج) RQ غیر-`on` در اولین session پس از P-PROV ⇒ توقف؛ (د) system_identifier ثبت‌نشده ⇒ توقف؛ (هـ) SAN/cert chain/fingerprint مطابق نیست ⇒ توقف.
+
+**Acceptance criteria:** (1) transport identity verified (یا mismatch⇒FAIL)؛ (2) مقصد ≠ Prod اثبات‌شده؛ (3) **صفر query در این Gate؛ صفر DB session**؛ (4) در نبود مجوز §۰-ج/۲: **صفر session Prod**؛ (5) صفر create/drop/DDL (ساخت فقط در P-PROV)؛ (6) mounts مطابق برنامه.
+**Verification of the Gate:** §۰-ز (Operator/Reviewer/Owner؛ سه attestation + SIGNOFF_CHAIN_MANIFEST؛ روی EVIDENCE_MANIFEST فعلی؛ chain hash-binding الزامی).
+**Stop conditions:** هر mismatch؛ هر session Prod در نبود مجوز؛ هر query در این Gate؛ هر حدس/fallback دستی؛ هر تلاش ایجاد DB در این Gate.
+
+---
+
+---
+
+## P-PROV — Authorized Drill Provisioning (مرحلهٔ جدا؛ فقط پس از G1+G2 PASS)
+
+**هدف:** ساخت/تأیید مقصد Drill دورریختنی با مجوز D11؛ **پیش از آن G1 و G2 باید هر دو PASS باشند و هر دو signoff داشته باشند.**
+
+**Preconditions:** G1 PASS + G2 PASS ( هر دو signoff کامل؛ sha256ها ثبت‌شده )؛ D11 ثبت‌شده (§۰-و)؛ D8 ثبت‌شده (مسیر disposal در صورت ساخت DB جدید)؛ evidence state جاری hash دار.
+
+**کارها:**
+- مسیر local: **یک** `DRILL_CREATE_DB=1` با تأیید صریح Owner؛ نام DB از evidence hash مشتق/ثبت (`yehja_drill_<UTC-ts>_<short-sha>`)؛ createdb دقیقاً یک بار (N27)؛ لاگ سرور pg ثبت؛ رکورد در `inputs.sha256` gate_report؛ **هرگز reuse DB موجود یا ناشناخته**.
+- مسیر supabase دورریختنی: identity پروژهٔ دورریختنی Owner تأیید؛ هیچ ساخت/حذف پروژهٔ Prod هرگز.
+- **هیچ DROP/reuse در هیچ حالتی بدون تأیید صریح Owner انجام نمی‌شود.**
+
+**PASS:** identity ساخته/تأیید شده و دقیقاً در evidence ثبت + Owner signoff (D11) + Reviewer re-hash.
+**FAIL:** هر تلاش create/drop پیش از G1/G2؛ هر reuse؛ هر عدم ثبت D11 ⇒ STOP TOTAL.
+**Verification of the stage:** §۰-ز (Operator/Reviewer/Owner).
+
+---
+
+## Gate 3 — Backup Destination Isolation & Taint Registry
+
+**هدف:** اثبات اینکه انتشار Backup از لحظهٔ publish تا بازیافت، آلودگی/placeholder/reuse ناممکن است؛ مسیرهای FAILED/TAINTED پایدار و غیرقابل reuse هستند.
+
+**Preconditions:** Gates 1–2 و P-PROV PASS؛ D1 ثبت‌شده؛ DEST_DIR انتخاب Owner؛ `YK_TAINT_REGISTRY` مسیر مطلق EUID-owned، نه symlink، mode ۷۰۰/۷۵۰، **خارج از TMPDIR** و ایزوله از مقصدها؛ ancestors §۰-د برای مقصد بررسی‌شده؛ `EXPECTED_MANIFEST_SHA256` ثبت‌شده (گزارش H1 مرجع) یا ثبت در gate_report با تأیید Owner.
+
+**Independent evidence:**
+- canonical realpath مسیر مقصد؛ containment نسبت به ریپوی git (نه خود ریپو، نه داخل آن، نه والد آن)؛ `/`, `$HOME`, `/etc|...` رد می‌شوند (N34–N38)؛
+- publish فقط با `renameat2(RENAME_NOREPLACE)` و هیچ fallback (libc/FS probe؛ glibc ≥ 2.28/kernel ≥ 3.15 یا probe مستقل OK — N39/N40/N42)؛
+- قفل مقصد (`FATAL: قفل مقصد … موجود`) — اجرای همزمان دوم رد می‌شود (N41)؛
+- pre-publish validator (`validate_package`): بستهٔ ۶‌عضوی قطعی با نام‌گذاری از `PKG_ID=yehja-public-<yyyymmdd-HHMMSS>-<18hex>`: `<PKG_ID>.dump.age`, `.dump.age.sha256`, `.dump.sha256`, `.window_start.txt`, `.window_end.txt` (۵ عضو داده در manifest) + `<PKG_ID>.manifest.txt` (دقیقاً ۵ رکورد داده + HEADER؛ NF==۳ per رکورد؛ filename قطعی از PKG_ID — N49)؛
+- YK_TAINT_REGISTRY: (الف) تنظیم‌نشده ⇒ preflight FATAL؛ (ب) روی tmpfs/tmp/زیر TMPDIR ⇒ FATAL؛ (ج) symlink/mode غلط/مالک غیرخودی ⇒ FATAL؛ (د) پس از Restart (TMPDIR پاک‌شده) registry خواندنی؛ دو فایل (run-local + registry) باقی می‌مانند؛ مقصد آلوده هرگز reuse (N62) — **نیازمند gate approval Owner**؛
+- انتشار اتمیک No-Replace با errno map صریح (20=EEXIST؛ 25=ENOTDIR؛ 18=EXDEV؛ 21=ENOSYS؛ …)؛ هر errno خارج از لیست ⇒ توقف + گزارش، نه retry بصری؛
+- **ancestors of destination §۰-د re-verified بلافاصله پیش از publish** (پنجرهٔ substitution بسته شد).
+
+**Positive test:** Backup دورریختنی در T منتشر می‌شود؛ بستهٔ ۶‌عضوی با validator + renameat2 NOREPLACE؛ ls نهایی + sha256 اعضا + manifest ثبت؛ step دست‌خط smoke خالی.
+**Negative test:** (الف) publish روی PKG_ID موجود ⇒ EEXIST/20 ⇒ FATAL؛ (ب) symlink نهایی شکسته ⇒ pre-publish FATAL؛ (پ) corrupt یک عضو ⇒ validate شکست ⇒ **فقط بستهٔ این اجرا** حذف (N43)؛ (ت) registry روی tmpfs ⇒ FATAL؛ (ث) ancestor غیرمعتمد در لحظهٔ publish ⇒ FAIL.
+
+**Acceptance criteria:** (1) realpath containment pass؛ (2) renameat2 NOREPLACE (بدون fallback) اثبات‌شده؛ (3) validator صفر خطا؛ (4) registry سالم + ثبت FAILED/TAINTED survive Restart؛ (5) هیچ فایل خارج از بستهٔ این اجرا حذف/تغییر نکرده؛ (6) ancestors of DEST re-verified pre-publish.
+**Verification of the Gate:** §۰-ز (Operator/Reviewer/Owner).
+**Stop conditions:** هر rename موفق بدون NOREPLACE؛ هر overwrite یک عضو؛ هر مقصد reuse پس از FAILED/TAINTED؛ مقصد group/other-writable (N38)؛ هر ancestor غیرمعتمد pre-publish.
+
+---
+
+## Gate 4 — Encryption & Swap Policy (+ D7 invariant)
+
+**هدف:** اثبات رمزنگاری واقعی هر فضای درگیر (بستهٔ digest؛ TMP؛ swap) و اعمال سیاست swap انتخاب Owner؛ **D7 (TMP plaintext) الزاماً ثبت می‌شود — تصمیم Owner، نه تصمیم این مأموریت.**
+
+**Preconditions:** Gates 1–P-PROV PASS؛ **D2 ثبت‌شده (swap policy)**؛ **D3 ثبت‌شده (durability؛ لازم برای Gate 5 ولی pre-req)**؛ **D5 (dmsetup)، D6 (fscrypt) ثبت‌شده**؛ **D7 ثبت‌شده** (بند زیر)؛ PGPASSFILE فقط (§۰-و).
+
+**D7 — TMP plaintext روی دیسک عادی (Default Invariant + Owner-registered exception؛ این Agent هیچ‌کدام را انتخاب نمی‌کند):**
+- **Default Invariant (غیرفقابل waiver به‌صورت پیش‌فرض):** هیچ plaintext backup/staging artifact روی دیسک عادی (unencrypted) **هرگز** پذیرفته نیست — مگر یک استثنای **مکتوب و صریح Owner** با scope + expiry + compensating controls.
+- **این Agent هیچ استثنا را انتخاب/تأیید/اعطا نکرده است**؛ و این سند T را با exception فعال نمی‌کند.
+- **دو حالت ممکن (فقط ثبت Owner):** **(i) اعمال Default Invariant** (TMPDIR در tmpfs یا مسیر encrypted؛ §۲۳ v5.11 FIX 18؛ توصیه) یا **(ii) استثنای صریح Owner** با متن مکتوب: scope دقیق، expiry، compensating controls، و شیوهٔ گزارش ریسک باقی‌مانده.
+- **اگر Owner استثنا را ثبت نکند (یا (i) را ثبت کند):** Gate 4 برای مسیر TMP دیسک-plaintext FAIL است؛ فقط مسیر tmpfs/encrypted پذیرفته می‌شود.
+- **اگر Owner حالت (ii) را ثبت کند:** Gate 4 outcome برای این شاخه **DEFER / separately-accepted residual-risk state** است — **هرگز PASS**؛ این حالت **هرگز اثبات encryption یا secure deletion نیست**؛ در گزارش H1 باید صریحاً «residually-accepted plaintext-on-disk staging (D7 exception) — not an encryption proof» درج شود؛ H1 نمی‌تواند Green باشد.
+- **محدودیت واقعیِ حذف روی رسانه‌ها (ثبت الزامی در گزارش، هیچ absolute claim):** حذف/unlink روی **SSD، CoW (btrfs/ZFS)، journalling (ext4/xfs)، snapshots و نسخه‌سازی** هیچ تضمین بازیافت‌ناپذیر بودن نمی‌دهد؛ داده‌های قبلی ممکن است در بلوک‌های آزاد/Journal/Snapshot/Wear-leveling باقی بمانند؛ «secure-erase» نمی‌تواند این را مطلق کند؛ این اسناد هرگز ادعای «پاک‌سازی قابل‌اعتماد» نمی‌کنند.
+- **compensating controls حالت (ii)** (نمونه‌های حداقلی؛ همه توسط Owner تأیید شوند): staging روی tmpfs قبل از publish؛ حذف فایل پس از publish با digest ثبت‌شده **ولی بدون ادعای بازیافت‌ناپذیری**؛ restrictive permissions؛ ثبت حذف در H1 به‌عنوان residual risk صریح؛ عدم reuse media pool.
+- **Gate 4 باید D7 را در gate_report بخواند و حالت ثبت‌شده را عیناً ثبت کند**؛ هر گزارش بدون این ثبت ⇒ **Gate FAIL**.
+- **توصیه (اعمال‌نشده):** حالت **(i)**. این سند هرگز (ii) را اعطا نمی‌کند.
+
+**Independent evidence:**
+- بسته: `age` فایل با کلید مالک؛ decrypt round-trip فقط در گیت خودمان؛ passphrase هرگز log؛ HISTFILE=/dev/null؛ umask 077؛
+- TMP: (الف) tmpfs/ramfs ⇒ ثبت best-effort؛ (ب) TMP روی دیسک: فقط با اثبات block-layer تمام-crypt از 0 تا end (LUKS روی partition زیرین یا mapper row یا crypt-only ancestry + dmsetup table کامل-crypt پیوسته) — «LUKS به‌تنهایی هرگز PASS نیست»؛ fscrypt: فقط exactly-one canonical `Encrypted: yes` با پرچم Owner (D6) ⇒ ۰؛ در غیر آن ⇒ ۹۱ (N114–N121)؛ fscrypt مدرک block-layer نیست؛
+- swap: (الف) swap خاموش ⇒ best-effort؛ (ب) swap روی LUKS اثبات‌شده ⇒ مطابق N83؛ (پ) swap plain + `YK_TMP_ALLOW_SWAP=1` (D2) ⇒ **WAIVED_UNENCRYPTED_SWAP** (RC=0، هرگز PASS) + ثبت H1 الزامی؛ Gate 4 فقط با امضای Owner «Accepted with waiver» ثبت می‌کند (N96/N98/N100/N101/N134/N137)؛ (ت) هر حالت دیگر ⇒ ۹۰/۹۱؛
+- dmsetup table (D5): **هر segment target=crypt** (aes-xts-plain64 فقط؛ POLICY (b))؛ integrity-separate/linear/gap/overlap/start≠0/length=0/جدول خالی ⇒ رد (N69/N84–N89)؛ طول صفر/منفی ⇒ ۱؛ malformed ⇒ ۹۱؛
+- fscrypt (D6): case-strict canonical — هر خط غیر canonical ⇒ ۹۱ (N138–N141)؛ صفر خط canonical ⇒ ۹۱؛
+- network/overlay/unknown/NFS/CIFS/malformed findmnt ⇒ ۹۱ حتی با flag (N102–N108, N136).
+
+**Positive test:** swap خاموش + TMP tmpfs ⇒ سبز؛ یا swap روی LUKS اثبات‌شده ⇒ سبز؛ + ثبت صریح D7=(i) در evidence.
+**Negative test:** (الف) swap plain بدون waiver ⇒ ۹۰؛ (ب) TMP دیسک بدون crypt ⇒ ۹۰؛ (پ) fscrypt خراب/multi ⇒ ۹۱؛ (ت) dmsetup malformed/absent ⇒ ۹۱؛ (ث) waiver ثبت‌نشده در H1 ⇒ FAIL حتی با RC=0؛ (ج) D7 ثبت‌نشده/استثنای بدون compensating controls ⇒ FAIL.
+
+**Acceptance criteria:** (1) age round-trip اثبات؛ (2) TMP: tmpfs یا block-layer crypt اثبات‌شده یا fscrypt+پرچم (D6) + **D7 در gate_report ثبت‌شده**؛ (3) swap: خاموش یا LUKS یا waiver امضا‌شده (D2) + ثبت H1؛ (4) dmsetup table کامل-crypt یا غیبت مستند (D5)؛ (5) PGPASSFILE فقط (§۰-و).
+**Verification of the Gate:** §۰-ز.
+**Stop conditions:** swap plain بدون waiver؛ هر WAIVED=PASS؛ هر linear پذیرفته؛ هر fscrypt غیرcanonical؛ هر network fs؛ هر plaintext-on-disk بدون استثنای ثبت‌شدهٔ D7.
+
+---
+
+## Gate 5 — Filesystem Durability
+
+**هدف:** اثبات پایداری دیسکی مقصد Backup و TMP (sync/fsync/journal/CoW/overlay/NFS) **سطحِ ثبت‌شدهٔ Owner** پیش از publish واقعی.
+
+**Preconditions:** Gates 1–4 PASS؛ **D3 ثبت‌شده** (ext4+journalling [+UPS] / btrfs / xfs / …)؛ دستگاه مقصد و ancestry مشخص؛ D7 ثبت‌شده (نه اجباراً؛ ولی ترکیب انتخاب‌شده باید سازگار باشد).
+
+**Independent evidence:**
+- `findmnt -T <DEST_DIR>` + NF==۲ canonical (v5.21 FIX 01)؛ FSTYPE محلی شناخته‌شده (ext4/xfs/btrfs/tmpfs/…)؛ NFS/CIFS/overlay ⇒ ۹۱ (N102–N104, N136)؛
+- fsync/fdatasync واقعی روی فایل بسته + دایرکتوری والد (fsync parent dir) — با strace یا fixture fault؛ شبکه‌ای/overlay ⇒ fsync شکست ⇒ exit ۹۱ (N57)؛
+- محدودیت پایداری/حذف: **SSD/CoW/journaling/snapshot هیچ erasure تضمینی نمی‌دهند**؛ این همیشه «residual risk باقی‌مانده» ثبت می‌شود؛ هیچ absolute claim برای secure-delete مجاز نیست؛
+- **pre-publish sync -f** روی مقصد؛ در صورت شکست ⇒ FATAL ۹۱ ⇒ بستهٔ این اجرا قرنطینه (marker `.yehja_tainted_*` با noclobber+umask 077 — N58) + **تصمیم Owner برای قرنطینهٔ FAILED/TAINTED** (§۲۳ v5.14 FIX 04/08)؛
+- هیچ ادعای fstrim/secure-delete یا «پاک‌سازی کامل» مطلق ثبت نمی‌شود؛ اگر مالک خواهان چیزی beyond این است ⇒ تصمیم Owner (D3/D7) ثبت شود.
+
+**Positive test:** fsync روی ext4 مقصد fixture ⇒ rc 0؛ sync -f موفق؛ ثبت durability owner.
+**Negative test:** (الف) NFS/overlay fixture ⇒ fsync شکست ⇒ ۹۱ (N57)؛ (ب) dmsetup barrier صفر ⇒ ۹۱؛ (پ) FSTYPE نامعتبر/mysteryfs + هر flag ⇒ ۹۱ (N71/N126/N136)؛ (ت) NF≠۲ findmnt ⇒ ۹۱.
+
+**Acceptance criteria:** (1) FSTYPE محلی ثبت‌شدهٔ Owner؛ (2) fsync parent+file موفق؛ (3) network fs هرگز؛ (4) durability در gate_report درج؛ (5) صفر ادعای absolute secure-delete.
+**Verification of the Gate:** §۰-ز.
+**Stop conditions:** هر fsync شکست؛ هر FSTYPE نامعتبر؛ هر cloud block نامشخص؛ هر durability ناثبت.
+
+---
+
+## Gate 6 — ACL Full Fidelity (هر ۷ لایه)
+
+**هدف:** اثبات بازیابی کامل ACL (هر ۷ لایه: relacl, attacl, proacl, nspacl, defacl_global, defacl_schema, typeacl) پس از replay — مطابق §گام‌های ۱۰ Candidate؛ بدون این Gate هیچ «Full ACL Restore» مجاز نیست؛ فقط "Partial with owner registration" ممکن است.
+
+**Preconditions:** Gates 1–5 PASS؛ P-PROV done؛ محیط Drill دورریختنی provisioned؛ **Owner تأیید کرده برنامهٔ ACL در T اجرا شود (D12)**؛ target snapshot: اگر §۰-ج/۲ مجوز read-only Prod داده شده، snapshot Public/ACL روی Prod **فقط** با آن مجوز و allowlist اجرا می‌شود؛ در غیر این‌صورت snapshot از fixture/بستهٔ دورریختنی تأمین می‌شود و T برای مسیر Prod-comparison BLOCKED ثبت می‌کند؛ TSVها و queryها مطابق ledger tuple v1؛ grantor/revoke artifacts ساخته؛ `gen_post.sql`/`diff_<layer>.sql` تولید.
+
+**Independent evidence (هر ۷ لایه):**
+- TSVها: `_tgt_relacl.tsv`, `_tgt_attacl.tsv`, `_tgt_proacl.tsv` (+prokind، ۷۷ cols), `_tgt_nspacl.tsv`, `_tgt_defacl_global.tsv`, `_tgt_defacl_schema.tsv`, `_tgt_typeacl.tsv` — فرمت دقیقاً `(object_key, grantee, grantor, priv, is_grantable, is_owner_tuple)` (proacl انتها `prokind`)؛ defacl_global key = `for_role|objtype|GLOBAL`؛ defacl_schema key = `for_role|objtype|namespace`؛ typeacl key = `quote_ident(nspname).'.'.quote_ident(typname)`؛ NF per awk صحیح؛ هر ردیف خارج از NF ⇒ FATAL پیش از \copy (N60)؛
+- Query خروجی هر لایه دقیقاً همین ستون‌ها همین ترتیب؛ `psql -At -F $'\t'`؛ \copy بدون لیست ستون؛ quote_ident/quote_literal؛
+- Multi-grantor: `array_agg(DISTINCT grantor ORDER BY grantor)`؛ انتخاب deterministic اولین grantor با SET-ability (`pg_has_role(...,'SET')=t`)؛ implicit هرگز؛ همهٔ grantorها در `acl_grantor_report.txt`؛
+- گام ۱۰ — **هر ۸ شرط** (§ Candidate «Full Fidelity»): (۱) replay کامل بدون خطا + پیش‌شرط ۴-الف (SET-feasibility per grantor از `acl_revoke_sections.tsv`) همه PASS؛ فقط `acl_revoke_approved.sql` و `acl_grant_approved.sql` اجرا شدند؛ (۱-ب) `acl_revoke_sections.tsv` empty ⇒ فقط diff grant/revoke؛ (۲) ز1–ز10 روی Drill پس از replay == Prod برای **هر ۷ لایه** — `post_replay_diff.txt` موجود، regular file، بدون هیچ ردیف diff غیر از سربرگ لایه؛ (۳) بیش‌مجوزی = ۰؛ (۴) unrecoverable = ۰؛ (۵) `acl_grantor_lost.txt` خالی یا waiver صریح Owner؛ `acl_revoke_grantor_lost.txt` خالی (بدون استثنا)؛ (۶) report شامل هر دو ledger + `acl_grantor_report.txt` + `acl_revoke_grantors.txt` + `acl_grant_grantors.txt`؛ (۷) **تست در T برای هر ۷ لایه سبز** (§۲۲؛ بدون آن Full ادعا نمی‌شود)؛ (۸) برای هر revoke section، `SET LOCAL ROLE` صریح داخل section ثبت و قابل بازرسی؛
+- is_grantable مستقل per key با bool_or؛ type/domain زیرخط‌دار (`_custom_test`,`_dom_test`) حاضر؛ PUBLIC invariant؛ WITH GRANT OPTION round-trip؛ N4b فقط در T با مجوز Owner (D12/N4b).
+- Statementها parse؛ هر خروجی خارج از whitelist ⇒ مردود.
+
+**Positive test:** یک دور کامل target snapshot → replay → post-diff = ۰ برای هر ۷ لایه؛ گزارش Full Fidelity با ۸ شرط satisfied.
+**Negative test:** (الف) هر diff غیر صفر ⇒ FATAL؛ (ب) TSV NF غلط ⇒ FATAL؛ (پ) grantor بدون SET-ability ⇒ revoke section غیرفعال (N28)؛ (ت) typeacl زیرخط‌دار غایب ⇒ رد؛ (ث) replay با کوچک‌ترین خطا ⇒ توقف؛ Partial فقط با waiver صریح Owner.
+
+**Acceptance criteria:** هر ۸ شرط گام ۱۰ برای هر ۷ لایه؛ post_replay_diff صفر diff؛ unrecoverable=۰؛ grantor_lost خالی/waiver؛ SET LOCAL ROLE ثبت؛ report complete.
+**Verification of the Gate:** §۰-ز (Reviewer باید post_replay_diff.txt را خودش re-hash/parse کند).
+**Stop conditions:** هر diff غیر صفر؛ نبود/symlink/غیر regular post_replay_diff؛ grantor_lost پر؛ unrecoverable؛ TSV NF غلط؛ اجرای `acl_grant|revoke.sql` اصلی اشتباهاً.
+
+---
+
+## Gate 7 — Restore Integrity & Post-Restore Verification (PASS / FAIL / DEFER — بدون «blocked اما pass»)
+
+**هدف:** اثبات کاملِ end-to-end بازیابی: بستهٔ backup معتبر؛ restore در یک تراکنش کامل؛ داده+ACL+schema+extensions دقیقاً baseline؛ مقاصد آلوده reuse نمی‌شوند؛ گزارش H1 کامل. **هر حالت (state) دقیقاً یک outcome دارد: PASS یا FAIL یا DEFER.**
+
+**Preconditions:** Gates 1–6 PASS؛ **P-PROV done (مقصد Drill identity ثبت‌شده)**؛ بستهٔ backup ۶‌عضوی سالم (Gate 3)؛ **EXPECTED_MANIFEST_SHA256**؛ **D4** ثبت؛ **D8** ثبت؛ **D10** ثبت؛ D11 (§۰-و)؛ (اگر comparison با Prod لازم است: §۰-ج/۲ مجوز read-only Owner).
+
+**Independent evidence:**
+- pre-restore: sha256 هر ۶ عضو بسته == manifest؛ decrypt round-trip؛ `.dump.sha256`؛ age fail ⇒ toc.txt ساخته نمی‌شود (N33)؛
+- restore: `pg_restore --single-transaction --exit-on-error`؛ اولین خطا ⇒ rollback کامل + مقصد FAILED/TAINTED + registry (N6/N45/N59/N62)؛ **هرگز resume، هرگز reuse**؛ `pg_restore --list` پیش از مقصد نهایی؛
+- Canary (۳ جدول + schema public)؛ مقاصد canary-missing reject (N44)؛
+- post-restore اثبات داده: **chunked hash diff Prod vs Drill — فقط اگر §۰-ج/۲ مجوز read-only Prod داده شده**؛ در غیر این‌صورت: مقایسهٔ dump-to-drill hash-only (Drill vs بسته) + ثبت **DEFER** صریح (به دلیل نبود مجوز Owner برای مقایسهٔ Prod)؛ **این DEFER هرگز PASS تلقی نمی‌شود**؛
+- cfg byte-identical؛ extensions/roles/sequences inventory؛ no extension نصب/حذف مگر با تأیید؛
+- integrity report `H1_REPORT.md`: MANIFEST_SHA256، ۳ canary، chunk-diff (یا DEFER-blocked)، ACL 7-layer=0، extensions، RSS، Protocol mode، waivers، taint registry paths، UTC؛
+- **Disposal (D8)** فقط با Owner؛ **evidence هرگز حذف نمی‌شود**.
+
+**PASS semantics (همه لازم؛ و هیچ blocked comparison وجود ندارد):** (۱) اعضای بسته sha256-verified؛ (۲) restore تراکنش واحد موفق؛ (۳) **chunked-hash diff Prod≡Drill = ۰ اجرا شد و سبز** (شرط لازم برای PASS — نبود مجوز §۰-ج/۲ ⇒ **DEFER**)؛ (۴) ACL ۷ لایه = ۰ diff؛ (۵) extensions/canary/roles اثبات؛ (۶) گزارش complete + MANIFEST_SHA256 جدید؛ (۷) مقصد سالم؛ (۸) صفر reuse؛ (۹) **evidence دست‌نخورده**. **هیچ PASSی بدون (۳) مجاز نیست.**
+
+**FAIL semantics (هرکدام ⇒ Gate FAIL؛ T متوقف؛ H1 نمی‌تواند Green باشد):**
+- هر checksum/age/TOC ناموفق؛ هر restore error؛ هر canary FAIL؛ هر ACL diff غیرصفر؛ هر extensions drift؛ هر reuse؛ هر cfg اختلاف؛ **هر blocked-state پنهان‌شده**؛
+- **security-critical catalogue drift قبل/بعد restore = FAIL اجباری (hard fail)** — موارد حداقلی:
+  (الف) **RLS disabled یا policy تغییر کرده/حذف**؛
+  (ب) **هر اختلاف ACL / privilege روی object یا role** (از جمله PUBLIC grants و `WITH ADMIN OPTION`)؛
+  (ج) **هر تغییر در `SECURITY DEFINER` functions**: مالک (owner)، `search_path` setting، execution privilege (EXECUTE)، proconfig؛
+  (د) **هر اختلاف Trigger** (تعریف، enabled/disabled، لزن وابسته)؛
+  (هـ) **هر اختلاف Constraintی که امنیت/تمامیت را تحت تأثیر قرار دهد** (NOT NULL/CHECK/UNIQUE/FK/EXCLUDE که در restore گمشده/تغییر کرده)؛
+  (و) **هر schema/table/function/extension غیرمجاز (جدید یا حذف‌شده)** — می‌بایست یا صفر باشد یا در pre-approved allowlist ثبت‌شده (زیر)؛
+  (ز) **هر افشای غیرمنتظرهٔ داده/RPCهای public** (جدول/RPC public که در baseline نیست/تغییر کرده)؛
+  (ح) هر role membership تغییرکرده (به‌خصوص escalation با superuser/bypassRLS/createrole).
+- **هیچ acceptance پست‌فکتوOwner این hard-failها را به PASS تبدیل نمی‌کند.** Owner فقط می‌تواند اجرای T را متوقف کند یا remediation بخواهد؛ هرگز «drift را بپذیر».
+
+**DEFER semantics (Gate نه PASS است نه FAIL — اما T نمی‌تواند ادامهٔ Green بگیرد):**
+- **مجوز read-only Prod ثبت نشده»** ⇒ chunked-hash/ACL/bucket_stats/cfg comparisons **BLOCKED** ⇒ **DEFER (BLOCKED_BY_OWNER_DECISION)** — نه PASS؛ H1/T non-green؛
+- هر ابزار/fixture الزامی غایب (مثلاً dmsetup برای Gate 4) ⇒ **DEFER** برای گیت مربوطه (نه PASS)؛
+- هر تصمیم Owner ثبت‌نشده که Gate به آن نیاز دارد (مثل D4/D8) ⇒ **DEFER**؛
+- **هر DEFER نیازمند ثبت صریح «BLOCKED_BY_OWNER_DECISION» یا «DEFER — pending <decision>» در gate_report است؛ هرگز بدون ثبت رد نمی‌شود.**
+
+**Pre-approved allowlist (فقط برای اختلافات غیر امنیتی؛ ثبت پیش از اجرا):**
+- مثال‌های مجاز (باید **پیش از** هر run و **پیش از** تولید گزارش، توسط Owner در evidence ثبت شوند): ترتیب serialize/dump-format artifacts که semantic نیستند؛ comment/title دلخواه غیر-row در فایل report؛ physical ordering in TSV-lines که semantic نیست (اگر sort پایدار استفاده شده). **هر چیز غیر از این فهرست = hard FAIL.**
+- هر exception پذیرفته‌شده باید (الف) صریحاً classified و reviewed ثبت‌شده، (ب) در گزارش صریح «exception — accepted by Owner — <id/evidence>» درج، (ج) هرگز برای پنهان کردن missing comparison استفاده شود.
+
+**P8 — Post-Restore Catalogue & Cross-Check (نتیجه دقیقاً یکی):**
+| یافته | outcome |
+|---|---|
+| drift=۰ (یا فقط pre-approved allowlist) + تمام comparisons Green | **PASS** |
+| هر security-critical drift (بند FAIL) | **FAIL** |
+| مقایسهٔ Prod انجام‌نشده/مجوز Owner غایب | **DEFER** |
+| گزارش کامل نیست یا evidence دست‌کاری‌شده | **FAIL** |
+
+**G7 state table (نتیجه دقیقاً یکی):**
+| state | outcome |
+|---|---|
+| همهٔ بندهای PASS (۱)–(۹) | **PASS (+three authenticated signoffs §۰-ز)** |
+| هر hard-fail security-critical drift | **FAIL** |
+| chunked-hash/Prod comparison blocked (نبود مجوز §۰-ج/۲) | **DEFER (BLOCKED_BY_OWNER_DECISION)** — **هرگز PASS** |
+| هر ثبت‌نشده decision/Tool/dependency | **DEFER** |
+| هر تناقض در evidence/manifest | **FAIL** |
+
+**Verification of the Gate:** §۰-ز (Reviewer باید کل EVIDENCE_MANIFEST را بازرسی کند؛ ≥۱ checksum و ≥۱ parse Diff از خودش).
+**Stop conditions:** هر FAIL در PASS/FAIL list؛ هر QA blocked به‌عنوان PASS گزارش شده؛ هر blocked-state پنهان‌شده؛ هر Writer روی Prod؛ هر reuse؛ هر drift امنیتی.
+**Fail-closed:** هر چیز مبهم ⇒ FAIL یا DEFER (هرگز PASS).
+
+---
+
+---
+
+## ۲) روند تصمیم و حفظ H1 BLOCKED تا تأیید نهایی
+
+- عبور هر ۷ Gate (+P-PROV) ⇒ **«T Ready For Owner Decision — NOT AUTHORIZED»**؛ H1 BLOCKED می‌ماند تا Owner صریحاً authorize کند.
+- هر Gate FAIL ⇒ **«T Failed — No Continuation»**؛ ازسرگیری فقط با رفع نقص + بازبینی مستقل تازه + مجوز دوبارهٔ Owner؛ **هرگز auto-continuation**.
+- هیچ‌یک از این Gateها «H1 را سبز» نمی‌کند؛ H1 فقط وقتی مطرح است که Owner + بازبین مستقل T را تأیید کرده باشند و این spec evidence-complete باشد.
+- **PASSِ یک Suite ns هرگز Gate PASS نیست.**
+
+نگارش: ۲۰۲۶-۱۲-۲۳ (Remediation R3) · بازبینی: مستقل (ChatGPT؛ رد R2 — در انتظار re-verdict R3) · تصمیم نهایی عملیاتی: Owner.
