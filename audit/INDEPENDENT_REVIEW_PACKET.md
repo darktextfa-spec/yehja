@@ -1,10 +1,10 @@
 # INDEPENDENT_REVIEW_PACKET — PHASE_02 Remediation R4
 
 **Repository:** `darktextfa-spec/yehja`
-**Branch:** `remediation/r4-phase02-evidence` (dedicated per-cycle branch; never `main`)
+**Branch:** `remediation/r4-phase02-evidence` (dedicated per-cycle branch; never `main`) · **Pull Request:** #1 — https://github.com/darktextfa-spec/yehja/pull/1 (open; do not merge)
 **Base branch:** `main` · **Base commit SHA:** `3bd97e17395e06d895510473529a39b747294364`
 **Payload commit SHA:** `ddfa1defe7032fc98b37359e57117eefee96d930` (19 files added; nothing modified)
-**Branch tip:** this packet-finalizing commit (packet-only delta); its exact SHA is reported in the delivery note/PR description and via `git rev-parse HEAD` on `remediation/r4-phase02-evidence`; branch contains exactly two commits: `ddfa1de…` (payload) + this commit.
+**History:** `ddfa1de…` (payload, 19 files) → `a0e7abb…` (packet finalization) → branch tip (this commit, records PR #1 URL; packet-only delta). Exact tip SHA: `git rev-parse HEAD` / delivery note / PR conversation.
 **Date (UTC):** 2026-12-23 · **Type:** documentation-remediation delivery · **Cycle:** R4
 **Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN.** Nothing in this PR authorizes operational action.
 **Self-acceptance:** None. Final technical acceptance = independent auditor. Final operational authorization = Owner.
@@ -98,7 +98,7 @@ See `audit/evidence/PHASE_02_R4/UNRESOLVED_FINDINGS.md`. Critical: ERRATA-R14/R1
 
 ## ۱۰) Next recommended action
 
-1. Owner configures GitHub write access for the execution agent (install `gh` + authenticate, or git remote with credential helper / token via env) — or pushes `remediation/r4-phase02-evidence` themselves and opens the PR.
+1. ✅ Owner-provided write PAT pushed `remediation/r4-phase02-evidence`; PR #1 opened targeting `main` (do-not-merge by authoring agent).
 2. Independent auditor reviews the actual PR diff + `audit/evidence/PHASE_02_R4/**` (not the summary).
 3. After verdict, Owner rules on merge; only thereafter may gate-specific OAR steps begin.
 
