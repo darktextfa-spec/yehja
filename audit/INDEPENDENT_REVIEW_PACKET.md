@@ -3,8 +3,8 @@
 **Repository:** `darktextfa-spec/yehja`
 **Branch:** `remediation/r4-phase02-evidence` (dedicated per-cycle branch; never `main`)
 **Base branch:** `main` · **Base commit SHA:** `3bd97e17395e06d895510473529a39b747294364`
-**Payload commit SHA (this branch, prior commit):** `FILLED_IN_FINAL_COMMIT`
-**Finalizing commit (branch tip):** reported in the delivery note; `git rev-parse HEAD` on `remediation/r4-phase02-evidence`
+**Payload commit SHA:** `ddfa1defe7032fc98b37359e57117eefee96d930` (19 files added; nothing modified)
+**Branch tip:** this packet-finalizing commit (packet-only delta); its exact SHA is reported in the delivery note/PR description and via `git rev-parse HEAD` on `remediation/r4-phase02-evidence`; branch contains exactly two commits: `ddfa1de…` (payload) + this commit.
 **Date (UTC):** 2026-12-23 · **Type:** documentation-remediation delivery · **Cycle:** R4
 **Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN.** Nothing in this PR authorizes operational action.
 **Self-acceptance:** None. Final technical acceptance = independent auditor. Final operational authorization = Owner.
