@@ -1,9 +1,13 @@
-# T_INDEPENDENT_GATE_SPEC — دروازه‌های مستقل Controlled T (PHASE 02 — بازنگری Remediation R3؛ ۲۰۲۶-۱۲-۲۳)
+# T_INDEPENDENT_GATE_SPEC — دروازه‌های مستقل Controlled T (PHASE 02 — R3 2026-12-23؛ هماهنگ‌شده با R5 — 2026-12-24)
 
 **مأموریت:** PHASE 02 — CONTROLLED T READINESS & INDEPENDENT GATE PREPARATION.
 **نقش:** تعریف دروازه‌های پذیرش فنی برای T؛ این سند **T را authorize نمی‌کند**. اجرای T فقط با تصمیم صریح Owner و عبور از این دروازه‌ها (با راستی‌آزمایی مستقل بازبین) امکان‌پذیر است.
 **بازبین مستقل:** ChatGPT · **تصمیم نهایی:** Owner · **H1 = BLOCKED · T = BLOCKED · Production = FORBIDDEN (بی‌وقفه).**
 **عدم‌خودتأییدی (no self-approval):** هیچ دروازه‌ای خودش را تأیید نمی‌کند. هر PASS فقط وقتی شمرده می‌شود که **شواهد مستقلِ قابل بازتولید** ثبت و توسط بازبین مستقل بررسی شود؛ تأیید Owner و بازبین مستقل دو گیت مجزاست؛ Operator نمی‌تواند هیچ‌یک از آن‌ها را امضا کند.
+
+> **بازنگری Remediation R5 (پس از verdict مستقل NEEDS REMEDIATION روی R4 — ۲۰۲۶-۱۲-۲۴):** این دور، ایرادهای R4 را اعمال کرد؛ **هیچ PASS‌ بدون اجرای واقعی صادر نمی‌شود؛ هیچ SQL عملیاتی اجرا نشد؛ هیچ مجوز Prod صادر نشد؛ H1/T BLOCKED و PRODUCTION FORBIDDEN بدون تغییر است.** (۱) **§۰-ز بازنویسی شد — مدل manifest اکنون acyclic است:** **M0 (raw evidence leaves؛ دامنه/استثنا صریح) → M1 (EVIDENCE_MANIFEST؛ فقط M0) → gate_report.txt (فقط M1_SHA) → signoff_operator → signoff_reviewer → signoff_owner → M2 (SIGNOFF_CHAIN_MANIFEST؛ دقیقاً ۶ فایل) → gate_report.append.txt (فقط M2_SHA؛ append-only) → [P9 فقط] AGGREGATE_MANIFEST (M1_SHA/M2_SHA هر Gate؛ exclude self)**؛ ترتیب تولید binding است؛ «یال‌های ممنوع» صریح‌اند؛ هر خروجی از این ترتیب ⇒ Gate FAIL؛ (۲) **V4a/V4b/V4c بازطراحی شد** — از کاتالوگ‌های معتبر PostgreSQL (`pg_class`/`pg_namespace`/`pg_attribute`/`pg_proc`/`pg_type`/`pg_database`/`pg_default_acl` + `aclexplode` با `grantee = 0` برای PUBLIC)؛ **V4b دیگر به هیچ View ناموجود وابسته نیست** (مستقیماً `relacl` روی `relkind='S'`)؛ (۳) **V3 بازنویسی شد** — بازگشتی بدون سقف عمق ثابت؛ cycle-breaking با `WHERE NOT m.roleid = ANY (p.path)`؛ رهگیری `via_inherit` (همهٔ لبه‌ها INHERIT)، `set_path_only` (SET-only) و **`via_admin_option` (وجود admin_option در مسیر؛ قابلیت SET خاردار)**؛ **فقط PostgreSQL 16 و 17 پشتیبانی می‌شوند** (`pg_auth_members.inherit_option/set_option/admin_option` از PG16)؛ خارج از این دامنه ⇒ گروه A نامعتبر/BLOCKED؛ **هر نتیجهٔ ناقص یا غیرقابل‌قطعیت ⇒ BLOCKED (هرگز PASS)**؛ (۴) **V5 توسعه یافت** — `relkind IN ('r','p','v','m','f')` (جدول، partitioned، **view، matview، foreign table**) هم برای `current_user` و هم برای `PUBLIC`؛ و effective DDL: V6a/V6b (CREATE روی schema/database) برای current_user و PUBLIC؛ (۵) **C2a/C2b/C3a بازطراحی شد** — identifier substitution با نشانگرهای `⟦TBL:table⟧`/`⟦COL:pk⟧` + allowlist سخت (regex `^[a-z_][a-z0-9_]{0,62}$` یا allowlist ثبت‌شدهٔ Owner) + **identifier quoting صحیح** (double-quote؛ `"` داخلی دوبرابر)؛ resolved statement با sha256 ثبت می‌شود؛ مقایسهٔ قطعه‌ای **deterministic و SHA-256-based روی `row_to_json(t)::text` نرمال‌شده (LF) سمت runner** — **هیچ MD5؛ هیچ `string_agg(::text)`**؛ `row_to_json` فقط روی همان server major (۱۶ یا ۱۷) معتبر است؛ ناسازگاری ⇒ DEFER؛ (۶) **Group B برای Gate 6/Gate 7 کامل شد**: C1g (relrowsecurity/force) · C1h (pg_policy + polqual/polwithcheck/polroles) · C1i (pg_trigger؛ بدون tgisinternal) · C1j (pg_constraint + pg_get_constraintdef) · C1k (pg_indexes) · C1l (view/matview defs) · C4d (prosecdef/proconfig/owner/pub_exec) · C4g (membership graph با admin/inherit/set) · C4h (partition bounds)؛ هر query parameters/scope/timeout/output-cap/output-hash/failure(defer|fail|block) در جدول ثبت شد؛ (۷) **هر شش سند PHASE_02 هماهنگ شدند**؛ N1–N145، ۱۴۶ ردیف، طبقه‌بندی ۱۳۳/۵/۸ بدون تغییر؛ manifest پس از آخرین تغییر بازساخته و verify شد؛ (۸) نام‌های فایل‌ها (`EVIDENCE_MANIFEST.txt`، `SIGNOFF_CHAIN_MANIFEST.txt`) حفظ شدند اما معنا/دامنه/ترتیب دقیق آن‌ها §۰-ز تثبیت شد.
+
+---
 
 > **بازنگری Remediation R3 (پس از رد R2 — ۲۰۲۶-۱۲-۲۳):** (الف) **هیچ probe نوشتنی روی Production نیست**؛ **اثبات فقط-خواندنی اکنون با دو گروه query صریح انجام می‌شود** — گروه A (V1..V9؛ نقش، membership بازگشتی با INHERIT/SET، privilegeهای PUBLIC، effective DML/TRUNCATE، CREATE/TEMP، SECURITY DEFINER، ownership) و گروه B (C1a..C4e؛ ACL snapshot / chunked-hash / bucket stats / config — فقط با مجوز Owner و فقط برای G6/G7/P8؛ در غیر این صورت DEFER) — هر query با متن fixشده و SHA-256 ثبت‌شده؛ direct-grant-only کافی نیست؛ هر عدم قطعیت ⇒ BLOCKED؛ تست denied-write فقط روی Drill دورریختنی (§۰-ج). **RQ (Read-only Session Check)** هویت endpoint را اثبات نمی‌کند و فقط session read-only را می‌سنجد؛ **هویت transport پیش از هر DB session اثبات می‌شود** (§۰-هـ). (ب) **G1 کاملاً offline**؛ **G2 فقط transport verification (TLS hostname/SAN/cert chain/fingerprint یا local system_identifier) قبل از هر session/query**؛ **هیچ DB protocol session پیش از آن باز نمی‌شود**؛ **P-PROV فقط پس از G1+G2 PASS** و D11 صریح Owner؛ **RQ در اولین session مجاز پس از P-PROV و هر session بعدی**؛ **Prod فقط با مجوز جداگانه §۰-ج/۲ تحت scope خودش** (§۰-هـ). (پ) Evidence sign-off اکنون **سه attestation canonical payload + امضای detached روی خود payload + زنجیرهٔ hash (Reviewer به Operator attestation+signature hash؛ Owner به Reviewer attestation+signature hash) + SIGNOFF_CHAIN_MANIFEST** است؛ SIGNOFF_CHAIN_MANIFEST پوشش ۶ فایل (operator/reviewer/owner .txt/.sig) + Gate ID + UTC دارد؛ **امضا روی manifest به‌تنهایی، فایل decision امضانشده را authenticate نمی‌کند**؛ **trust bootstrap بیرون از باند** (fingerprintها پیش از P0 independent verified؛ ثبت method؛ scope/expiry/revocation؛ کلیدها متمایز Operator/Reviewer/Owner؛ Reviewer≠Owner key)؛ **امضای ChatGPT وجود ندارد (نه GPG دارد نه fingerprint)؛ Owner باید human reviewer مستقل یا external review service را nominate کند**؛ اگر سازوکار authenticated در دسترس نباشد ⇒ Gate **نمی‌تواند PASS** شود (§۰-ز). (ت) outcome دقیقاً یکی: **PASS|FAIL|DEFER** برای G7/P8 (بدون تغییر). (ث) **D7**: Default Invariant + exception صریح Owner با **expiry اجباری — بدون expiry هیچ exception معتبر نیست؛ no indefinite exception**؛ exception ⇒ G4 = **DEFER / separately-accepted residual risk** (هرگز PASS) (§Gate 4). (ج) Ancestor isolation credentials حفظ می‌شود. (چ) ترتیب **P0 → G1(offline) → G2(transport) → P-PROV → G3..G7 → P8 → P9** در همهٔ سندها هم‌سان است.
 
@@ -28,24 +32,27 @@
 
 **جلسه/session boundary (binding):** «Session» = یک اتصال libpq احراز‌شدهٔ یکتا (TLS + credentials) به یک endpoint/database مشخص. **G1: صفر session؛ G2: transport verification فقط** (TLS handshake یا local system_identifier — هیچ DB protocol session)؛ **اولین DB session پس از P-PROV روی Drill دورریختنی** و هر session بعدی ابتدا **Read-only Session Check (RQ)** می‌خورد و باید `on` برگردد؛ **هر session تولید (Prod) فقط با مجوز §۰-ج/۲ صریح Owner — زیر scoped query scope — و هر session Prod ابتدا RQ می‌خورد**. هیچ query پیش از transport identity verification در G2 ارسال نمی‌شود.
 
-**گروه A — Production role verification queries (اثبات read-only بودن role؛ فقط برای Drill یا Prod با مجوز §۰-ج/۲؛ text عیناً — هر بایت متفاوت ⇒ اجرا نمی‌شود):**
+**نسخه‌های PostgreSQL پشتیبانی‌شده (binding):** فقط **PostgreSQL 16 و 17** — گروه A به `pg_auth_members.inherit_option` / `set_option` / `admin_option` نیاز دارد (PG16+)؛ هر خروجی `server_version` خارج از این دامنه ⇒ **همهٔ این گروه نامعتبر و BLOCKED** (هرگز PASS). نسخهٔ سرور باید در evidence ثبت شود (C4a)؛ نبود آن یا عدم تطابق ⇒ BLOCKED.
+
+**گروه A — Production role verification queries (اثبات read-only بودن role؛ فقط برای Drill یا Prod با مجوز §۰-ج/۲؛ text عیناً — هر بایت متفاوت ⇒ اجرا نمی‌شود؛ identifiers در این گروه ثابت‌اند؛ literalها فقط `current_user`/`session_user`/کاتالوگ‌اند):**
 
 ```
 RQ | SELECT current_setting('transaction_read_only');
 V1 | SELECT session_user, current_user;
 V2 | SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication, rolcanlogin, rolinherit FROM pg_roles WHERE rolname IN (session_user, current_user) ORDER BY rolname;
-V3 | WITH RECURSIVE membership AS (SELECT m.roleid, m.inherit_option, m.set_option, 1 AS depth FROM pg_auth_members m WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = session_user) UNION ALL SELECT m.roleid, m.inherit_option AND p.inherit_option, m.set_option AND p.set_option, p.depth + 1 FROM pg_auth_members m JOIN membership p ON m.member = p.roleid WHERE p.depth < 16) SELECT r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication, bool_or(membership.inherit_option) AS via_inherit, bool_or(NOT membership.inherit_option AND membership.set_option) AS set_path_only, min(membership.depth) AS min_depth FROM membership JOIN pg_roles r ON r.oid = membership.roleid GROUP BY r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication ORDER BY r.rolname;
-V4a | SELECT table_schema, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = 'PUBLIC' ORDER BY 1,2,3;
-V4b | SELECT sequence_schema, sequence_name, privilege_type FROM information_schema.role_sequence_grants WHERE grantee = 'PUBLIC' ORDER BY 1,2,3;
-V4c | SELECT table_schema, table_name FROM information_schema.role_table_grants WHERE grantee = 'PUBLIC' AND privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE') ORDER BY 1,2;
+V3 | WITH RECURSIVE membership(base, roleid, depth, path, via_inherit, via_set, via_admin) AS (SELECT 'session_user', m.roleid, 1, ARRAY[m.roleid], COALESCE(m.inherit_option, true), COALESCE(m.set_option, true), COALESCE(m.admin_option, false) FROM pg_auth_members m WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = session_user) UNION ALL SELECT 'current_user', m.roleid, 1, ARRAY[m.roleid], COALESCE(m.inherit_option, true), COALESCE(m.set_option, true), COALESCE(m.admin_option, false) FROM pg_auth_members m WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = current_user) AND session_user IS DISTINCT FROM current_user UNION ALL SELECT p.base, m.roleid, p.depth + 1, p.path || m.roleid, p.via_inherit AND COALESCE(m.inherit_option, true), p.via_set AND COALESCE(m.set_option, true), p.via_admin OR COALESCE(m.admin_option, false) FROM pg_auth_members m JOIN membership p ON m.member = p.roleid WHERE NOT m.roleid = ANY (p.path)) SELECT base, r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication, bool_or(p.via_inherit) AS via_inherit, bool_or(NOT p.via_inherit AND p.via_set) AS set_path_only, bool_or(p.via_admin) AS via_admin_option, min(p.depth) AS min_depth, count(*) AS paths_found FROM membership p JOIN pg_roles r ON r.oid = p.roleid GROUP BY base, r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication ORDER BY base, r.rolname;
+V4a | SELECT n.nspname, c.relname, c.relkind, a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, LATERAL aclexplode(c.relacl) a WHERE a.grantee = 0 AND c.relkind IN ('r','p','v','m','f') AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2,3,4;
+V4b | SELECT n.nspname, c.relname, a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, LATERAL aclexplode(c.relacl) a WHERE a.grantee = 0 AND c.relkind = 'S' AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2,3;
+V4c | SELECT n.nspname, c.relname, c.relkind, a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, LATERAL aclexplode(c.relacl) a WHERE a.grantee = 0 AND a.privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE') AND c.relkind IN ('r','p','v','m','f') AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2,3,4;
 V4d | SELECT n.nspname, p.proname, p.pronargs, p.prosecdef AS security_definer FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' ORDER BY 1,2,3;
 V4e | SELECT n.nspname, a.privilege_type FROM pg_namespace n, LATERAL aclexplode(n.nspacl) a WHERE a.grantee = 0 AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
 V4f | SELECT datname, a.privilege_type FROM pg_database d, LATERAL aclexplode(d.datacl) a WHERE a.grantee = 0 ORDER BY 1,2;
-V5 | SELECT n.nspname, c.relname, has_table_privilege(current_user, c.oid, 'INSERT') AS ins, has_table_privilege(current_user, c.oid, 'UPDATE') AS upd, has_table_privilege(current_user, c.oid, 'DELETE') AS del, has_table_privilege(current_user, c.oid, 'TRUNCATE') AS trunc FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
-V6a | SELECT n.nspname, has_schema_privilege(current_user, n.oid, 'CREATE') AS schema_create, has_schema_privilege(current_user, n.oid, 'USAGE') AS schema_usage FROM pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1;
-V6b | SELECT has_database_privilege(current_user, current_database(), 'CREATE') AS db_create, has_database_privilege(current_user, current_database(), 'TEMP') AS db_temp;
-V7 | SELECT n.nspname, c.relname, has_sequence_privilege(current_user, c.oid, 'USAGE') AS seq_usage, has_sequence_privilege(current_user, c.oid, 'UPDATE') AS seq_update FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
-V8 | SELECT n.nspname, p.proname, p.pronargs, p.prosecdef AS security_definer, (SELECT rolname FROM pg_roles WHERE oid = p.proowner) AS owner, has_function_privilege(current_user, p.oid, 'EXECUTE') AS exec_priv, has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AS public_exec FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' ORDER BY 1,2,3;
+V4g | SELECT pg_get_userbyid(d.defaclrole) AS owner, d.defaclobjtype, COALESCE(d.defaclnamespace::regnamespace::text, '<global>') AS nsp, a.privilege_type, a.grantee FROM pg_default_acl d, LATERAL aclexplode(d.defaclacl) a WHERE a.grantee = 0 ORDER BY 1,2,3,4,5;
+V5 | SELECT n.nspname, c.relname, c.relkind, has_table_privilege(current_user, c.oid, 'INSERT') AS ins_cu, has_table_privilege(current_user, c.oid, 'UPDATE') AS upd_cu, has_table_privilege(current_user, c.oid, 'DELETE') AS del_cu, has_table_privilege(current_user, c.oid, 'TRUNCATE') AS trunc_cu, has_table_privilege('PUBLIC', c.oid, 'INSERT') AS ins_pub, has_table_privilege('PUBLIC', c.oid, 'UPDATE') AS upd_pub, has_table_privilege('PUBLIC', c.oid, 'DELETE') AS del_pub, has_table_privilege('PUBLIC', c.oid, 'TRUNCATE') AS trunc_pub FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
+V6a | SELECT n.nspname, has_schema_privilege(current_user, n.oid, 'CREATE') AS cu_create, has_schema_privilege('PUBLIC', n.oid, 'CREATE') AS pub_create, has_schema_privilege(current_user, n.oid, 'USAGE') AS cu_usage FROM pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1;
+V6b | SELECT has_database_privilege(current_user, current_database(), 'CREATE') AS cu_create, has_database_privilege('PUBLIC', current_database(), 'CREATE') AS pub_create, has_database_privilege(current_user, current_database(), 'TEMP') AS cu_temp, has_database_privilege('PUBLIC', current_database(), 'TEMP') AS pub_temp;
+V7 | SELECT n.nspname, c.relname, has_sequence_privilege(current_user, c.oid, 'USAGE') AS cu_usage, has_sequence_privilege(current_user, c.oid, 'UPDATE') AS cu_update, has_sequence_privilege('PUBLIC', c.oid, 'USAGE') AS pub_usage, has_sequence_privilege('PUBLIC', c.oid, 'UPDATE') AS pub_update FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
+V8 | SELECT n.nspname, p.proname, p.pronargs, p.prosecdef AS security_definer, p.proconfig, (SELECT rolname FROM pg_roles WHERE oid = p.proowner) AS owner, has_function_privilege(current_user, p.oid, 'EXECUTE') AS cu_exec, has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AS pub_exec FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' ORDER BY 1,2,3;
 V9a | SELECT n.nspname, c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = session_user) AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
 V9b | SELECT n.nspname FROM pg_namespace n WHERE n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = session_user) AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1;
 V9c | SELECT datname FROM pg_database d WHERE d.datdba = (SELECT oid FROM pg_roles WHERE rolname = session_user) ORDER BY 1;
@@ -57,27 +64,35 @@ SHA-256 (recompute at P0؛ ارسال نمی‌شوند):
 RQ 7200618e3f89c8fb8c6f8dbc187d1709fe056f6aadee9577cad1b02a1bb0476e
 V1 0b35ed378958aa80a8aabcd9173713e9da98735e7040b672253c655629fda27b
 V2 9ed67f8a685e17c236f1b908138a6e1b794bcf73b03a3866453699bdd2be9639
-V3 1200cc77403283d40ae66ebec741370e3693d28f70b1d6a88ad45f3a5969f53f
-V4a a906cd9e9bbc07b89f1d285e32626c7bf374acf6f65d2d709ba8275b5c172c95
-V4b 040e210ad29bce1111f0a8769ab7304ee236cef629ff11b501b32992523689c9
-V4c fc482cd72266ec58578f1a5dd32dcce983a539d5cc6ab85fde263c0893fe4345
+V3 e058d5972036048a23c0200024229470ef69507dac05240ac223501066d98df2
+V4a 4757f12753d4d033fb73a24544d8dac960cd1da26bfb4472bcf27cab327ee9a2
+V4b 889e8c351664cfd1707424b8823c2c93e44d71a15340ae86c3f37d861d526d71
+V4c 4774c2d298b8b60ea11849b2747a3591a0e4ee88f9359a39bbf28e718fac54ff
 V4d 41bab7c4db602ed598df3182c3840cbf7279afb90d36ba6d65791c8d38630ebd
 V4e c97a0b16ae54f3cb5ecaf17a3c1091afc1577e7cb530db30d6d7fa487b53984f
 V4f ccdd41d8579e049d8078156198a353cd1716b17056fb3960a5d20bfa041830fe
-V5 56cc767556e2d41ebb95661687934b2a2bb869f25a6080ebdbcfbe0caaac035c
-V6a eb465049c8a7ffeb1d2f443c9c07cb9f7b316966379e532cd4a1dce74244feb2
-V6b dc9e5763a5b996934637d5514b6fd34e300fd89c9bc123caecafdb471cd155ca
-V7 47c120f3a7316ae79a7b320d68191cede515a981c5f7e975670413b72eaefbcd
-V8 1c35f1896da86a8fa38b97167f5aadacfb6c04c1167d8866c4b571da0dd8e2ad
+V4g 0b0247814c72d13d312295a3b93aa3d5d08bb7d1e9073229cc1b952d6fd3e1ec
+V5 1ee730cd2f20633f93ae7896fdfa5485a0a311385bd08a0ab573701bc28526d0
+V6a 12f31ef34c78fbf1c4e177f718ef20cc99fe15fc4deef5c36d627abc59b3c3bd
+V6b 02826748588688f176ced5cf1362b4f4e7fd065f3deff6824606f54cfd7ee05d
+V7 50e57260e9d545d53b21f2fd84bd5fc221a3cbb5d453c1d2b305294438506dea
+V8 f05d52f7d67203c5688202a6a90be1777ff1eb8bad0badad3fcd9552f151e61f
 V9a 14fedf36e0bdcd045951949b214142c380a72d8e200861d83558535afe20c5ee
 V9b 75ff32dec5b6fe3d917bcfc14118621ca3768cc8dd18b9646ec755f012d944e4
 V9c aa1ae4d40ecc14c8fd42ea34c0c4fe42a970397fa091784817917622749d99db
 V9d 041c5a247fe386e5985f9c3c6a5102b681739ae91902ae33c8741bf56179fd90
 ```
 
-**پوشش الزامی (اثبات کامل — direct grants کافی نیست؛ هر عدم قطعیت ⇒ BLOCKED):** session_user و current_user (V1)؛ role attributes هر دو (V2)؛ **membership مستقیم و ارثی بازگشتی با وضعیت INHERIT/SET** (V3؛ `via_inherit=f` یعنی مسیر SET-only است و باید در گزارش صریح شود؛ هر نقش elevated ارثی/SET ⇒ BLOCKED مگر Owner صریحاً ثبت کرده باشد — و ثبت آن هرگز به PASS تبدیل نمی‌شود)؛ **privilegeهای PUBLIC** روی tables/sequences/schemas/databases/functions (V4a–V4f؛ هر SECURITY DEFINER در خروجی V4d ⇒ BLOCKED)؛ **effective** INSERT/UPDATE/DELETE/TRUNCATE با اعمال INHERIT+PUBLIC (V5؛ هر `t` ⇒ not-read-only ⇒ BLOCKED)؛ **CREATE/USAGE schema و CREATE/TEMP database** (V6a/V6b؛ db_temp=t پیش‌فرض PG است — باید ثبت شود و مگر Owner ریسک آن را صریح نپذیرد، «اثبات read-only» کامل تلقی نمی‌شود)؛ **sequence USAGE/UPDATE** (V7؛ هر `t` ⇒ BLOCKED)؛ **EXECUTE توابع + SECURITY DEFINER + ownership + public_exec** (V8؛ هر SECURITY DEFINER اجراشدنی بدون پیش‌ثبت Owner ⇒ BLOCKED)؛ **ownership اشیا** (V9a–V9d؛ هر row ⇒ نقش read-only نیست ⇒ BLOCKED). **RQ در هر session لازم است؛ RQ وضعیت transaction_read_only را ثابت می‌کند نه هویت endpoint** — هویت destination فقط در G2 اثبات می‌شود.
+**پوشش الزامی (اثبات کامل — direct grants کافی نیست؛ هر عدم قطعیت ⇒ BLOCKED):** session_user و current_user (V1)؛ role attributes هر دو (V2)؛ **membership مستقیم و بازگشتیِ کامل** — V3 هر مسیر قابل‌دسترس را از هر دو پایه (session_user و current_user) تا نقطهٔ تغییر نقش طی می‌کند؛ **هیچ سقف عمقی وجود ندارد**؛ چرخه‌ها با `WHERE NOT m.roleid = ANY(p.path)` شکسته می‌شوند (کامل ولی متناهی)؛ هر لبه `INHERIT`/`SET`/`admin_option` باید در مسیر معتبر باشد — `via_inherit=true` یعنی همهٔ لبه‌های مسیر INHERIT دارند؛ `set_path_only=true` یعنی مسیر SET-only است (باید صریح گزارش شود)؛ **`via_admin_option=true` یعنی admin option در مسیر وجود دارد (قابلیت SET خاردار)**؛ هر نقش elevated از هر مسیر ⇒ BLOCKED مگر Owner صریحاً ثبت کرده باشد — ثبت هرگز به PASS تبدیل نمی‌شود. **privilegeهای PUBLIC روی relations (V4a؛ شامل r/p/v/m/f)، sequences (V4b؛ مستقیماً `pg_class relacl` — بدون هیچ View مبهمی)، TRANS DML (V4c)، توابع EXECUTE+SECURITY DEFINER (V4d)، schemas (V4e)، databases (V4f) و default ACLهای PUBLIC (V4g)**؛ **effective DML/TRUNCATE هم برای current_user و هم برای PUBLIC** روی همهٔ نوع relation (V5 — **tables، partitioned tables، views، matviews، foreign tables**؛ هر `ins/upd/del/trunc_cu=t` یا `ins/upd/del/trunc_pub=t` ⇒ not-read-only ⇒ BLOCKED؛ write-priv روی view هرچند غیر-updatable باشد به‌صورت محافظه‌کارانه BLOCKED شمرده می‌شود و دلیل باید در گزارش بیاید؛ هر DDL effective: CREATE روی schema/database (V6a/V6b برای current_user و PUBLIC) ⇒ not-read-only ⇒ BLOCKED)؛ **sequence USAGE/UPDATE هم current_user و هم PUBLIC** (V7)؛ **EXECUTE توابع + SECURITY DEFINER + `proconfig` (search_path و …) + ownership + pub_exec** (V8؛ هر SECURITY DEFINER اجراشدنی بدون پیش‌ثبت Owner ⇒ BLOCKED؛ `proconfig` غیر-NULL و بدون ثبت ⇒ BLOCKED)؛ **ownership اشیا** (V9a–V9d؛ هر row ⇒ نقش read-only نیست ⇒ BLOCKED)؛ **RQ در هر session لازم است؛ RQ وضعیت transaction_read_only را ثابت می‌کند نه هویت endpoint** — هویت destination فقط در G2 اثبات می‌شود.
 
-**گروه B — Production comparison queries (برای G6/G7/P8 — صرفاً با مجوز صریح Owner دقیقاً برای همین مجموعه؛ تا آن زمان همه BLOCKED/DEFER هستند؛ هرگز PASS نیستند):**
+**گروه B — Production comparison queries (برای G6/G7/P8 — صرفاً با مجوز صریح Owner دقیقاً برای همین مجموعه؛ تا آن زمان همه BLOCKED/DEFER هستند؛ هرگز PASS نیستند).**
+
+**قرارداد جایگزینی پارامترها (binding؛ بدون این قرارداد این کوئری‌ها اجرا نمی‌شوند):**
+1. **نشانگر شناسه (identifier placeholder):** در متن کوئری‌ها هرگز شناسهٔ خام نمی‌آید؛ به‌جای آن `⟦TBL:table⟧` (schema-qualified table) و `⟦COL:pk⟧` (نام ستون PK/بکت) می‌آیند. runner باید پیش از اجرا: (الف) هر شناسه را با regex سخت `^[a-z_][a-z0-9_]{0,62}$` تطبیق دهد یا در allowlist ثبت‌شدهٔ Owner (فایل هش‌شده) باشد؛ (ب) آن را با **identifier quoting صحیح** جایگزین کند: double-quote و هر `"` داخلی دوبرابر (هرچند با allowlist غیرقابل رخداد)؛ (پ) برای schema-qualified: `"schema"."table"`. هر عدم تطابق ⇒ session abort + FAIL.
+2. **literalها فقط با quoting صحیح psql:** مقادیر (مانند `:'lo'`, `:'hi'`, `:'schema'`, `:'b0'`, `:'b1'`) از psql `:'var'` استفاده می‌کنند (quoted literal — درست است)؛ **هرگز برای شناسه از psql interpolation استفاده نمی‌شود** (psql syntax برای quoted literal است نه identifier)؛ **هیچ جای دیگری با psql substitution حلقه‌ای نمی‌شود**.
+3. **resolved statement ثبت و هش می‌شود** (sha256 متن نهایی پس از جایگزینی) و در evidence + manifest می‌رود؛ عدم تطابق نشانگرها با allowlist ⇒ FAIL.
+4. **مقایسهٔ قطعه‌ای deterministic و مبتنی بر SHA-256 (runner-side):** هر chunk (≤10,000 ردیف؛ کل ≤1,000,000؛ ≤2,000 batch) با یک `SELECT` بازه‌ای بر اساس PK خوانده می‌شود؛ runner هر ردیف را به `row_to_json(t)::text` (PostgreSQL **16/17 فقط**، همان server major برای مقایسهٔ Drill↔Prod — در غیر این صورت DEFER) تبدیل؛ خطوط با LF جدا؛ **SHA-256 روی بایت‌های stream** حساب می‌شود و فهرست hashها مقایسه می‌شود؛ **هیچ MD5 و هیچ `::text` روی کل ردیف‌های string_agg استفاده نمی‌شود**؛ server major ناسازگار ⇒ DEFER (هرگز PASS).
+5. **خروجی normalization:** متن ORDER BY قطعی؛ runner خطوط انتهایی را normalize (LF) می‌کند؛ sha256 در evidence ثبت می‌شود.
 
 ```
 C1a | SELECT n.nspname, c.relname, c.relkind, COALESCE(c.relacl::text, '<NULL>') AS acl FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = :'schema' ORDER BY n.nspname, c.relname;
@@ -86,13 +101,22 @@ C1c | SELECT n.nspname, p.proname, p.pronargs, COALESCE(p.proacl::text, '<NULL>'
 C1d | SELECT n.nspname, COALESCE(n.nspacl::text, '<NULL>') AS acl FROM pg_namespace n WHERE n.nspname = :'schema';
 C1e | SELECT pg_get_userbyid(d.defaclrole) AS role, d.defaclobjtype AS objtype, COALESCE(d.defaclnamespace::regnamespace::text, '<global>') AS namespace, COALESCE(d.defaclacl::text, '<NULL>') AS acl FROM pg_default_acl d WHERE d.defaclnamespace = 0 OR d.defaclnamespace::regnamespace::text = :'schema' ORDER BY 1,2,3;
 C1f | SELECT n.nspname, t.typname, COALESCE(t.typacl::text, '<NULL>') AS acl FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = :'schema' AND t.typacl IS NOT NULL ORDER BY n.nspname, t.typname;
-C2a | SELECT min(:pk) AS lo, max(:pk) AS hi, count(*) FROM :'table';
-C2b | SELECT count(*), md5(string_agg(t.*::text, '|' ORDER BY t.:pk)) FROM (SELECT * FROM :'table' WHERE :pk BETWEEN :'lo' AND :'hi' ORDER BY :pk) t;
-C3a | SELECT count(*) FILTER (WHERE :pk < :'b0') AS bucket_0, count(*) FILTER (WHERE :pk >= :'b0' AND :pk < :'b1') AS bucket_1, count(*) AS total FROM :'table';
+C1g | SELECT n.nspname, c.relname, c.relkind, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname = :'schema' ORDER BY n.nspname, c.relname;
+C1h | SELECT n.nspname, c.relname, p.polname, p.polcmd, pg_get_expr(p.polqual, p.polrelid) AS qual, pg_get_expr(p.polwithcheck, p.polrelid) AS with_check, ARRAY(SELECT rolname FROM pg_roles WHERE oid = ANY(p.polroles)) AS roles FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = :'schema' ORDER BY n.nspname, c.relname, p.polname;
+C1i | SELECT n.nspname, c.relname, t.tgname, t.tgenabled, pg_get_triggerdef(t.oid) AS def FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname = :'schema' ORDER BY n.nspname, c.relname, t.tgname;
+C1j | SELECT n.nspname, COALESCE(c.relname, '<domain:' || t.typname || '>') AS obj, con.conname, con.contype, pg_get_constraintdef(con.oid) AS def FROM pg_constraint con LEFT JOIN pg_class c ON c.oid = con.conrelid LEFT JOIN pg_type t ON t.oid = con.contypid JOIN pg_namespace n ON n.oid = con.connamespace WHERE n.nspname = :'schema' ORDER BY 1,2,3;
+C1k | SELECT schemaname AS schema, tablename AS table_name, indexname, indexdef FROM pg_indexes WHERE schemaname = :'schema' ORDER BY 1,2,3;
+C1l | SELECT n.nspname, c.relname, c.relkind, pg_get_viewdef(c.oid, true) AS def FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('v','m') AND n.nspname = :'schema' ORDER BY 1,2;
+C2a | SELECT min(⟦COL:pk⟧) AS lo, max(⟦COL:pk⟧) AS hi, count(*) FROM ⟦TBL:table⟧;
+C2b | SELECT row_to_json(t)::text FROM (SELECT * FROM ⟦TBL:table⟧ WHERE ⟦COL:pk⟧ BETWEEN :'lo' AND :'hi' ORDER BY ⟦COL:pk⟧) t;
+C3a | SELECT count(*) FILTER (WHERE ⟦COL:pk⟧ < :'b0') AS bucket_0, count(*) FILTER (WHERE ⟦COL:pk⟧ >= :'b0' AND ⟦COL:pk⟧ < :'b1') AS bucket_1, count(*) AS total FROM ⟦TBL:table⟧;
 C4a | SELECT name, setting FROM pg_settings WHERE name IN ('server_version','server_encoding','lc_collate','lc_ctype','timezone','max_connections','shared_buffers','wal_level','data_checksums','max_wal_size','synchronous_commit') ORDER BY name;
 C4b | SELECT extname, extversion FROM pg_extension ORDER BY extname;
 C4c | SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication, rolcanlogin FROM pg_roles ORDER BY rolname;
+C4d | SELECT n.nspname, p.proname, p.pronargs, p.prosecdef, p.proconfig, pg_get_userbyid(p.proowner) AS owner, has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AS pub_exec FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2,3;
 C4e | SELECT datname, pg_encoding_to_char(encoding) AS enc, datcollate, datctype, pg_get_userbyid(datdba) AS db_owner FROM pg_database WHERE datname = current_database();
+C4g | SELECT ro.rolname AS member, rn.rolname AS role, m.admin_option, m.inherit_option, m.set_option FROM pg_auth_members m JOIN pg_roles ro ON ro.oid = m.member JOIN pg_roles rn ON rn.oid = m.roleid ORDER BY 1,2;
+C4h | SELECT n.nspname, c.relname, pg_get_expr(c.relpartbound, c.oid) AS bound FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relispartition AND n.nspname = :'schema' ORDER BY 1,2;
 ```
 
 SHA-256 (recompute at P0؛ ارسال نمی‌شوند):
@@ -103,32 +127,50 @@ C1c 340f2e244a58e97f287e6908dbc65552d69465fdc1bdc4262072f760a4372e65
 C1d 2cec3c54c00b167f24cc8233e1108d7e6d2a6d66b5614eba30ccddba572cc157
 C1e 3c60be753f3c26769ba02d3474fa0b41425021da4fbffe4dd4346063c85b93da
 C1f 25f99f6e53e1eee6509c724413c1f03ed4e546978366da1cb9bcf03bdc6c7aee
-C2a ea2099451326acb183623adf52e03592daed504c0c9f6807d99264a741656865
-C2b b86b5363df5e25ae36e4992096840c839a2c57376be6042cfbd02bf793eb8a5a
-C3a c717c2adf8dfda40ad8ae256879773c6a37dec57aee1946ca8550d44a2100632
+C1g 13b73a1348b698a9fde04ad7405c8f2fb6114b658d0ddb7f5b53c23328f42494
+C1h 63df4e9bc974c5d610fab0acd945a3bc3af220ca678eb890d685e1f30575dc36
+C1i 7141102d27c99f941b6b2c84671d9a85d95a9c4ca07897d7e442d94e5ac624f5
+C1j 1402882e9a0a069871aee9d74e2c1b3330210e245a41c8883480ae4d60b34580
+C1k 8959e6bf4ca8782f709de7e3fca3ce342358a79f4ad478675ba99032de1f92d2
+C1l 86d70363f59786edb6cf358be8f2ef4d5e260b1aedd4881dd9d1d187f8d2d927
+C2a 569f4722bc41cd1812236334ee87c9236923e7b36907cd9295e8818cba36e705
+C2b 5a6b3d65cd5ab9e30a994fe276256a7739c41db6466432e6f2de7f9fb06b02c5
+C3a fb3ad81dd70d300d97a67253fe75a79f6cc6dee325e2ca0567d2a33643229dc5
 C4a 18acddd5b4127a66764a3d824be57c43677f0a6f1da15bfbe8169fdfccfe25e6
 C4b d6a13d00cbb0605127c18ceaf45f3e6c9bc58d7326428e418b92151ba2ad40ba
 C4c 395d3aa238afc5517163b3712a184e977615e42ecd07f7fc8ca129958c910a1b
+C4d 30d7876df06577ce526b26b17ca3485c822f81439cba47e7dd775e652a8c88b6
 C4e a2bc16621931b75430fdcafe5193255ca33733e5b7417b48477412715853bb2a
+C4g 77428ac318c06c8849ec0bcfcd8b75ade2a7598639517896c22252f999a9be01
+C4h acb51143cb40f5542b1a791824ee2289ac1b2c1de65079b427a35402482d0ab6
 ```
 
-| شناسه | parameter schema | allowed schemas/tables | max rows/batch | timeout | output hashing | data minimization | expected result | failure behavior |
+| شناسه | parameter schema | allowed tables/schemas | max rows/batch | timeout | output hashing | data minimization | expected result | failure behavior |
 |---|---|---|---|---|---|---|---|---|
-| C1a | `:'schema'` ∈ Owner allowlist (یک schema در هر اجرا) | فقط schemas ثبت‌شده | ≤1,000,000 rows؛ abort بالاتر | 30s | sha256(normalized ordered text) در runner | فقط ACL text؛ بدون row data | Drill≡Prod یا diff == pre-approved allowlist | error/timeout ⇒ FAIL(FAIL-DRIFT) اگر مجوز valid بود؛ وگرنه DEFER؛ session terminated |
+| C1a | `:'schema'` ∈ Owner allowlist (یک schema در هر اجرا) | فقط schemas ثبت‌شده | ≤1,000,000 rows؛ abort بالاتر | 30s | sha256(normalized ordered text) در runner | فقط ACL text | Drill≡Prod یا diff == pre-approved allowlist | error/timeout ⇒ FAIL(FAIL-DRIFT) اگر مجوز valid بود؛ وگرنه DEFER؛ session terminated |
 | C1b | idem | idem | idem | 30s | idem | idem | idem | idem |
 | C1c | idem | idem | idem | 30s | idem | idem | idem | idem |
 | C1d | idem | idem | idem | 30s | idem | idem | idem | idem |
 | C1e | idem | idem | idem | 30s | idem | idem | idem | idem |
 | C1f | idem | idem | idem | 30s | idem | idem | idem | idem |
-| C2a | `:pk` ∈ PK allowlist؛ `:'table'` ∈ table allowlist | فقط tables ثبت‌شده | ۱ ردیف | 30s | sha256 | فقط bounds+count | chunk size ≤10,000 یا repartition | error ⇒ FAIL/DEFER |
-| C2b | `:'table'`, `:pk`, `:'lo'`, `:'hi'` | idem | chunk ≤10,000؛ کل ≤1,000,000؛ حداکثر 2,000 batch | 60s هر chunk | md5 db-side؛ sha256 در runner | فقط count+md5؛ بدون row data | دو فهرست hash یکسان ⇒ ۰ diff | mismatch ⇒ FAIL (data drift)؛ license غایب ⇒ DEFER؛ overflow/timeout ⇒ DEFER |
-| C3a | `:'table'`, `:pk`, `:'b0'`, `:'b1'` از Owner-registered bucket profile (file هش‌شده) | idem | ۱ ردیف | 30s | sha256 | aggregate فقط | برابر Prod | profile غایب ⇒ DEFER (هرگز PASS)؛ mismatch ⇒ FAIL |
-| C4a | بدون پارامتر | — | ≤64 ردیف | 30s | sha256 | فقط name/setting | برابر (هر diff ثبت/تحلیل) | diff ⇒ FAIL |
+| C1g | idem | idem | ≤100,000 | 30s | idem | فقط row-security flags | idem | idem |
+| C1h | idem | idem | ≤100,000 | 30s | idem | فقط policy text/roles | idem | idem |
+| C1i | idem | idem | ≤100,000 | 30s | idem | فقط trigger defs | idem | idem |
+| C1j | idem | idem | ≤100,000 | 30s | idem | فقط constraint defs | idem | idem |
+| C1k | idem | idem | ≤100,000 | 30s | idem | فقط index defs | idem | idem |
+| C1l | idem | idem | ≤50,000 | 30s | idem | فقط view/matview defs | idem | idem |
+| C2a | `⟦COL:pk⟧`,`⟦TBL:table⟧` از allowlist (identifier quoting توسط runner) | فقط tables ثبت‌شده | ۱ ردیف | 30s | sha256 | فقط bounds+count | chunk size ≤10,000 یا repartition | error ⇒ FAIL/DEFER |
+| C2b | `:'lo'`,`:'hi'` literal + identifiers از allowlist | idem | chunk ≤10,000؛ کل ≤1,000,000؛ ≤2,000 batch | 60s هر chunk | **sha256 دقیقاً روی stream طبیعی‌شدهٔ ردیف‌ها (LF) در runner** | فقط row text طبیعی‌شده؛ بدون ورودی فرم خام لاگ | فهرست hashها برابر ⇒ ۰ diff | mismatch ⇒ FAIL (data drift)؛ license غایب ⇒ DEFER؛ server major ناسازگار ⇒ DEFER؛ overflow/timeout ⇒ DEFER |
+| C3a | `:'b0'`,`:'b1'` literal + identifiers از allowlist؛ bucket profile هش‌شدهٔ Owner | idem | ۱ ردیف | 30s | sha256 | aggregate فقط | برابر Prod | profile غایب ⇒ DEFER (هرگز PASS)؛ mismatch ⇒ FAIL |
+| C4a | بدون پارامتر | — | ≤64 ردیف | 30s | sha256 | فقط name/setting | server major برابر؛ diff ⇒ ثبت/تحلیل | diff ⇒ FAIL |
 | C4b | بدون پارامتر | — | ≤500 ردیف | 30s | sha256 | فقط name/version | برابر | diff ⇒ FAIL |
 | C4c | بدون پارامتر | — | ≤500 ردیف | 30s | sha256 | فقط specs | برابر | diff ⇒ FAIL |
+| C4d | بدون پارامتر | — | ≤50,000 ردیف | 30s | sha256 | prosecdef/proconfig/owner/pub_exec | برابر | diff ⇒ FAIL |
 | C4e | بدون پارامتر | — | ۱ ردیف | 30s | sha256 | فقط identity/encoding | برابر | diff ⇒ FAIL |
+| C4g | بدون پارامتر | — | ≤100,000 ردیف | 30s | sha256 | فقط membership graph | برابر | diff ⇒ FAIL |
+| C4h | `:'schema'` ∈ allowlist | idem | ≤100,000 ردیف | 30s | sha256 | فقط partition bounds | برابر | diff ⇒ FAIL |
 
-**قواعد گروه B (binding):** scope فقط طبق مجوز Owner (endpoint + schema list + table list + bucket profile + expiry/UTC window)؛ **Production comparisons به طور پیش‌فرض BLOCKED‌اند**؛ مجوز رد ⇒ G6/G7/P8 **DEFER** — هیچ PASS اختراعی؛ **هیچ write query هرگز**؛ هر error/timeout/mismatch/overflow ⇒ session بسته می‌شود؛ **هیچ retry خودکار**؛ evidence = normalized output + sha256؛ گزارش H1 bucket profile (C3a) بدون Owner-registered profile ساخته نمی‌شود؛ `server_version` Drill/Prod باید هم‌راستا ثبت شود (G2/P-PROV evidence) تا C2 معتبر باشد.
+**قواعد گروه B (binding):** scope فقط طبق مجوز Owner (endpoint + schema list + table list + bucket profile + expiry/UTC window + server major)؛ **Production comparisons به طور پیش‌فرض BLOCKED‌اند**؛ مجوز رد ⇒ G6/G7/P8 **DEFER** — هیچ PASS اختراعی؛ **هیچ write query هرگز**؛ هر error/timeout/mismatch/overflow ⇒ session بسته می‌شود؛ **هیچ retry خودکار**؛ evidence = normalized output + sha256 + resolved statement hash؛ **C2 معتبر فقط وقتی server major هر دو طرف برابر ۱۶ یا ۱۷ است** (در غیر این صورت DEFER)؛ مقایسهٔ قطعه‌ای بر اساس **SHA-256 روی row_to_json(t)::text naturalized (LF) در runner** انجام می‌شود (نه MD5، نه string_agg(::text))؛ bucket profile (C3a) بدون فایل ثبت‌شدهٔ Owner ساخته نمی‌شود؛ **RLS/policy/trigger/constraint/index/view/SECDEF/membership/partition coverage (C1g–C1l, C4d, C4g, C4h) برای اثبات ادعاهای Gate 6 و Gate 7 الزامی است**؛ `server_version` Drill/Prod باید با C4a هم‌راستا ثبت شود تا مقایسه معتبر باشد.
 
 **مجوزهای Prod در این بسته ثبت نشده‌اند.** بدون آن: هیچ session Prod باز نمی‌شود.
 
@@ -196,35 +238,66 @@ P0 Pins + Ancestor/Staging (offline) ──► G1 Environment (NO connections at
 - **توصیهٔ فنی (بدون اعمال):** `PGPASSFILE` 0600 + `SSL_ROOTCERT`، هماهنگ با اجرا-کنتراکت فعلی؛ تصمیم نهایی با Owner (D11). هر دو وضعیت پیامد فنی‌شان: `PGPASSWORD` در env به‌راحتی readonly leak می‌شود (ps/proc/log)؛ `PGPASSFILE` فایل 0600 با lifecycle صریح قبل/بعد از T پاک‌سازی می‌شود.
 - هر `PG*` خارج از allowlist unset می‌شود (env-strip)؛ `PGPASSFILE` به‌طور صریح Owner-generated و 0600 بررسی می‌شود (Gate 1).
 
-### ۰-ز) Evidence Manifest + Authenticated Sign-off Schema (الزام‌آور برای هر Gate)
+### ۰-ز) Dependency Order for Evidence Manifests + Authenticated Sign-off Schema (الزام‌آور برای هر Gate — R5: بدون چرخه؛ ترتیب تولید صریح)
 
-**هیچ امضای متنی ساده، هیچ verdict متنی ChatGPT، و هیچ فایلی به‌تنهایی Gate را قبول نمی‌کند. هر Gate فقط وقتی PASS است که EVIDENCE_MANIFEST + سه attestation canonical payload امضا‌شده (Operator → Reviewer → Owner) + SIGNOFF_CHAIN_MANIFEST موجود و verify شده باشند.**
+**هیچ امضای متنی ساده، هیچ verdict متنی ChatGPT، و هیچ فایلی به‌تنهایی Gate را قبول نمی‌کند. Gate فقط وقتی PASS است که زنجیرهٔ تولید زیر کامل و verify شده باشد.**
 
-#### (الف) Evidence Manifest (canonical) — بدون تغییر در این دور
-برای هر پوشهٔ evidence `YK_T_EVIDENCE_<gate>_<UTC-ts>/` یک مانیفست canonical ساخته می‌شود:
-- فرمت: هر خط = `<sha256>  <filetype>  <bytes>  <relative-path>`؛ filetype ∈ `regular|symlink|hardlink` (symlink/hardlink فقط با allowlist ثبت‌شدهٔ Owner)؛ ordering **byte-wise sorted بر اساس relative-path**؛ relative-path با `/`؛ بدون `.`/`..`.
-- پوشش: **همهٔ** فایل‌های evidence به‌صورت بازگشتی (شامل gate_report، inputs.sha256، logs، fixtures، snapshots، negctrl/). manifest خودش در manifest نیست؛ sha256 آن مستقل ثبت و امضا می‌شود.
-- **verification:** بازساخت manifest از disk (sorted؛ re-hash؛ re-stat) و مقایسه؛ هر mismatch/فایل لیست‌نشده/دوگانه/گم‌شده/جایگزین‌شده ⇒ **Gate FAIL**.
-- نام: `EVIDENCE_MANIFEST.txt`؛ sha256 آن در هر سه attestation ثبت می‌شود.
+#### (الف) مدل سه manifest مستقل + تجمیع P9 (binding؛ بدون چرخهٔ وابستگی)
+نام‌ها و استثناها دقیقاً به همین شکل ثبت‌اند؛ هرگونه مرجع‌دهی خارج از این مدل ⇒ Gate FAIL.
+
+**M0 — Raw Evidence Leaves (هر فایل زیر پوشهٔ evidence به‌جز استثناها).** پوشه: `YK_T_EVIDENCE_<gate>_<UTC-ts>/`. پوشش M0: **همهٔ** فایل‌های regular زیر پوشه (بازگشتی) **به‌جز دقیقاً این استثناها**: `EVIDENCE_MANIFEST.txt`، `SIGNOFF_CHAIN_MANIFEST.txt`، `AGGREGATE_MANIFEST.txt`، `signoff_operator.txt`، `signoff_operator.sig`، `signoff_reviewer.txt`، `signoff_reviewer.sig`، `signoff_owner.txt`، `signoff_owner.sig`، `gate_report.txt`، `gate_report.append.txt`، و `trust_bootstrap.txt` (پیکربندی pre-P0؛ نه evidence همین Gate). **M1 verification دقیقاً با همین قانون استثنا اجرا می‌شود**؛ نبود/اضافهٔ فایل نسبت به این قانون ⇒ Gate FAIL. symlink/hardlink فقط با allowlist ثبت‌شدهٔ Owner و با ثبت هش مقصد مجازند؛ filetype ∈ `regular|symlink|hardlink`.
+
+**M1 — EVIDENCE_MANIFEST.txt (پوشش M0 فقط).** فرمت هر خط: `<sha256>  <filetype>  <bytes>  <relative-path>`؛ ordering **byte-wise sorted بر اساس relative-path**؛ relative-path با `/`؛ بدون `.`/`..`؛ manifest خودش در manifest نیست. **دامنهٔ پوشش دقیقاً همان استثناهای §M0 است و هیچ‌چیز دیگر.** استثناها دقیقاً همان فهرست M0‌اند (شامل `gate_report.append.txt`). sha256 نسخهٔ نهایی M1 = `M1_SHA` (ثبت در gate_report اولیه و در هر سه attestation).
+- verification: بازساخت M1 از disk (sorted؛ re-hash؛ re-stat) و مقایسه؛ هر mismatch/فایل لیست‌نشده/دوگانه/گم‌شده/جایگزین‌شده ⇒ **Gate FAIL**.
+
+**gate_report.txt (تک‌طرفه؛ فقط به M1 ارجاع دارد).** محتوا: Gate ID، UTC، تصمیم (PASS/FAIL/DEFER)، خلاصهٔ checks، `M1_SHA=<hex>`، `bundle=<sha256 مجموعه raw inputs>`؛ **هیچ هش attestation/M2/AGGREGATE داخل آن ثبت نمی‌شود**؛ خود gate_report در M0/M1 نیست (استثنای پوششی بالا) و فقط پس از ساخته‌شدن M1 تولید می‌شود.
+
+**M2 — SIGNOFF_CHAIN_MANIFEST.txt (پوشش دقیقاً ۶ فایل).** محتوا: gate id + UTC + **دقیقاً شش entry** `<sha256>  <filetype>  <bytes>  <relative-path>` برای `signoff_operator.txt`, `signoff_operator.sig`, `signoff_reviewer.txt`, `signoff_reviewer.sig`, `signoff_owner.txt`, `signoff_owner.sig`؛ ordering byte-wise؛ **M2 هیچ فایل دیگری را پوشش نمی‌دهد**؛ **M2 داخل M1 نیست** (M1 پیش از تولید این ۶ فایل ساخته شده)؛ sha256 نسخهٔ نهایی M2 = `M2_SHA` (فقط در gate_report_append و P9 ثبت می‌شود — در خود gate_report اولیه ثبت نمی‌شود تا M1→report→M2 چرخه نسازد؛ append باید پس از تولید M2 با یک فرمت صریح و بدون ویرایش بایت‌های قبلی انجام شود).
+
+**AGGREGATE_MANIFEST.txt (فقط P9).** برای هر Gate: entryهای `M1_SHA` و `M2_SHA` به‌ترتیب G1..G7,P-PROV؛ ordering byte-wise؛ **exclude self**؛ هیچ attestation در آن نیست؛ sha256 آن در P9 attestationهای زنجیره‌ای (Operator→Reviewer→Owner) ثبت می‌شود؛ fail ⇒ P9 FAIL.
+
+**ترتیب تولید صریح و اجباری (binding) — زیبا خروج از آن چرخه می‌سازد و خودکار Gate FAIL:**
+```
+(1) raw evidence files ──► (2) M1 (EVIDENCE_MANIFEST over M0) ──► (3) gate_report.txt (embeds M1_SHA only)
+        │                                                            │
+        └────────────────► (4) operator attestation (binds M1_SHA) ──┘
+                                        ▼
+                          (5) operator signature (detached, on payload)
+                                        ▼
+                          (6) reviewer attestation (binds M1_SHA + operator attestation sha256 + operator signature sha256 + manifest_verification complete)
+                                        ▼
+                          (7) reviewer signature (detached, on payload)
+                                        ▼
+                          (8) owner attestation (binds M1_SHA + reviewer attestation sha256 + reviewer signature sha256 + authorization_scope + authorization_expiry [mandatory])
+                                        ▼
+                          (9) owner signature (detached, on payload)
+                                        ▼
+                          (10) M2 (SIGNOFF_CHAIN_MANIFEST over exactly the six files)
+                                        ▼
+                          (11) gate_report.append.txt (computed after M2; append-only; records M2_SHA)
+                                        ▼
+                          (P9 only) AGGREGATE_MANIFEST.txt over all gates' M1_SHA/M2_SHA
+```
+**یال‌های ممنوع (binding؛ هرکدام ⇒ Gate FAIL):** M1→M2/attestations/gate_report/AGGREGATE؛ gate_report→(attestations/M2/AGGREGATE)؛ attestation→M2/AGGREGATE (prev فقط اشاره به attestation قبلی **در همین Gate** یا attestation قبلی **همان role در Gate قبلی** مجاز است — ترتیب زمانی همیشه رو به جلو، هرگز به عقب)؛ M2→M1/attestation content فراتر از هش ۶ فایل؛ attestation‌ها mutual-reference سبک چرخه‌ای (فقط زنجیرهٔ خطی operator→reviewer→owner مجاز است).
 
 #### (ب) سه canonical attestation payload (binding)
-هر attestation یک فایل متنی canonical تک‌خطی است؛ امضا (detached) روی **بایت‌های همان خط** انجام می‌شود — **هرگز روی فایل تصمیم امضانشده؛ هرگز روی manifest به‌تنهایی**.
+هر attestation یک فایل متنی canonical تک‌خطی است؛ امضا (detached) روی **بایت‌های همان خط** انجام می‌شود — **هرگز روی فایل تصمیم امضانشده؛ هرگز روی M1 به‌تنهایی**.
 
-**فرمت canonical خط (single line؛ LF-terminated؛ UTF-8؛ حق background whitespace ممنوع؛ فیلدها با `|` جدا؛ مقادیر فیلد هرگز شامل `|` یا newline نمی‌شوند):**
+**فرمت canonical خط (single line؛ LF-terminated؛ UTF-8؛ هیچ whitespace اضافی؛ فیلدها با `|`؛ مقادیر هرگز شامل `|` یا newline نمی‌شوند):**
 ```
-YK-ATTEST|v1|gate=<GATE_ID>|role=operator|identity=<identity>|fingerprint=<signer-fp>|manifest_sha256=<hex>|decision=PASS|utc=<RFC3339>|scope=<gate-scope>|prev=<hex|initial>
+YK-ATTEST|v1|gate=<GATE_ID>|role=operator|identity=<identity>|fingerprint=<signer-fp>|manifest_sha256=<M1_SHA>|decision=PASS|utc=<RFC3339>|scope=<gate-scope>|prev=<hex|initial>
 ```
 
-**۱) Operator Execution Attestation** (`signoff_operator.txt` + `signoff_operator.sig`): `role=operator` · identity/fingerprint Operator · Gate ID · manifest sha256 · decision (PASS/FAIL/DEFER) · UTC RFC3339 · **scope** (شناسهٔ scope Gate، مثلاً `gate:G7:restore`) · **previous state** (`prev=<sha256 attestation قبلی این operator برای همین Gate>` یا `prev=initial`).
+**۱) Operator Execution Attestation** (`signoff_operator.txt` + `signoff_operator.sig`): `role=operator` · identity/fingerprint Operator · Gate ID · **M1_SHA** · decision (PASS/FAIL/DEFER) · UTC RFC3339 · **scope** (شناسهٔ scope Gate، مثلاً `gate:G7:restore`) · **previous state** (`prev=<sha256 attestation قبلی این operator برای همین Gate>` یا `prev=initial`).
 
-**۲) Independent Reviewer Verification** (`signoff_reviewer.txt` + `signoff_reviewer.sig`): همهٔ فیلدهای پایه با `role=reviewer` + `manifest_sha256` + **`operator_attestation_sha256=<sha256 فایل signoff_operator.txt>`** + **`operator_signature_sha256=<sha256 فایل signoff_operator.sig>`** + **`manifest_verification=complete:rehashed-N-entries:reproduced-k-artifacts`** (N و k ارقام واقعی) + decision + scope + prev.
+**۲) Independent Reviewer Verification** (`signoff_reviewer.txt` + `signoff_reviewer.sig`): همهٔ فیلدهای پایه با `role=reviewer` + `manifest_sha256=<M1_SHA>` + **`operator_attestation_sha256=<sha256 signoff_operator.txt>`** + **`operator_signature_sha256=<sha256 signoff_operator.sig>`** + **`manifest_verification=complete:rehashed-N-entries:reproduced-k-artifacts`** (N و k ارقام واقعی) + decision + scope + prev.
 
 **۳) Owner Authorization** (`signoff_owner.txt` + `signoff_owner.sig`): همهٔ فیلدهای پایه با `role=owner` + **`reviewer_attestation_sha256=<sha256 signoff_reviewer.txt>`** + **`reviewer_signature_sha256=<sha256 signoff_reviewer.sig>`** + **`authorization_scope=<متن صریح scope تأیید>`** + **`authorization_expiry=<RFC3339 | until-revoked (scope-limited)>`** (الزامی — بدون آن Owner attestation معتبر نیست) + decision + scope + prev.
 
 **زنجیرهٔ امضا (binding):** Reviewer attestation باید به Operator attestation و signature hash bind شود؛ Owner attestation باید به Reviewer attestation و signature hash bind شود — **هر تغییری در هر entry/bytes/attestation قبلی ⇒ همهٔ attestationهای بعدی باطل‌اند و از صفر ساخته می‌شوند**.
 
-#### (ج) SIGNOFF_CHAIN_MANIFEST — پوشش کامل زنجیرهٔ امضا
-برای هر Gate یک فایل canonical `SIGNOFF_CHAIN_MANIFEST.txt` ساخته می‌شود؛ محتوا: gate id + UTC + **شش entry** به ترتیب `<sha256>  <filetype>  <bytes>  <relative-path>` برای `signoff_operator.txt`, `signoff_operator.sig`, `signoff_reviewer.txt`, `signoff_reviewer.sig`, `signoff_owner.txt`, `signoff_owner.sig`؛ ordering byte-wise؛ **این manifest خودش در EVIDENCE_MANIFEST امضا نمی‌شود** اما sha256 آن در gate_report و در هر سه attestation `prev`-chain ثبت می‌شود و در P9 تجمیع می‌شود. **امضای یک manifest به‌تنهایی قادر به authenticate کردن یک decision امضانشدهٔ جداگانه نیست — زنجیره کامل لازم است.**
+#### (ج) M2 — SIGNOFF_CHAIN_MANIFEST (پوشش دقیقاً ۶ فایل؛ تعریف دامنه و استثنا)
+برای هر Gate یک فایل canonical `SIGNOFF_CHAIN_MANIFEST.txt` ساخته می‌شود؛ محتوا: gate id + UTC + **دقیقاً شش entry** به ترتیب `<sha256>  <filetype>  <bytes>  <relative-path>` برای `signoff_operator.txt`, `signoff_operator.sig`, `signoff_reviewer.txt`, `signoff_reviewer.sig`, `signoff_owner.txt`, `signoff_owner.sig`؛ ordering byte-wise؛ **M2 هیچ فایل دیگری را پوشش نمی‌دهد** (نه M1، نه gate_report، نه AGGREGATE)؛ **M2 داخل M1 نیست**؛ sha256 نسخهٔ نهایی M2 (`M2_SHA`) فقط در `gate_report.append.txt` و در P9 AGGREGATE ثبت می‌شود؛ **امضای یک manifest به‌تنهایی قادر به authenticate کردن decision تصمیم‌نشده نیست — زنجیرهٔ کامل لازم است.**
 
 #### (د) Trust Bootstrap (غیر مدور — پیش از P0؛ binding)
 **fingerprintها نباید صرفاً در همان P0 evidence که امضا می‌شود ثبت شوند** — وابستگی مدور ممنوع است.
@@ -237,15 +310,16 @@ YK-ATTEST|v1|gate=<GATE_ID>|role=operator|identity=<identity>|fingerprint=<signe
 7. **تأیید مجوز Owner برای T fingerprint هیچ کلیدی را عوض/تجدید نمی‌کند**؛ suspension/revocation فقط با متن Owner + ثبت در trust_bootstrap + اطلاع out-of-band.
 
 #### (هـ) Authentication — امضا باید قابل راستی‌آزمایی باشد (هیچ کلید private توسط Agent ساخته نمی‌شود)
-- **روش امضای تأییدشده:** امضای detached (`gpg --detach-sign` یا معادل تأییدشدهٔ Owner) روی **فایل attestation canonical** (نه فقط manifest)؛ کلید عمومی هر امضاکننده **از قبل از P0 در trust_bootstrap ثبت و out-of-band تأیید** شده باشد؛
-- گام‌های verification (به همین ترتیب، همه الزامی): (۱) fingerprint هر امضای بررسی‌شده با فهرست trust_bootstrap تطبیق دارد و هنوز valid/unexpired/unrevoked است؟ (۲) signature روی attestation payload معتبر است؟ (۳) attestation به EVIDENCE_MANIFEST فعلی و Gate ID bind است؟ (۴) chain: Operator attestation/sig hash در Reviewer attestation هست و تطبیق دارد؟ (۵) chain: Reviewer attestation/sig hash در Owner attestation هست و تطبیق دارد؟ (۶) ordering: Operator → Reviewer → Owner — **بدون override، بدون role substitution، بدون self-approval**؛ (۷) manifest re-verified از disk؟ (۸) SIGNOFF_CHAIN_MANIFEST برای همان شش فایل تطبیق دارد؟
+- **روش امضای تأییدشده:** امضای detached (`gpg --detach-sign` یا معادل تأییدشدهٔ Owner) روی **فایل attestation canonical** (نه فقط M1)؛ کلید عمومی هر امضاکننده **از قبل از P0 در trust_bootstrap ثبت و out-of-band تأیید** شده باشد؛
+- گام‌های verification (به همین ترتیب، همه الزامی): (۱) fingerprint هر امضای بررسی‌شده با فهرست trust_bootstrap تطبیق دارد و هنوز valid/unexpired/unrevoked است؟ (۲) signature روی attestation payload معتبر است؟ (۳) attestation به M1 فعلی و Gate ID bind است؟ (۴) chain: Operator attestation/sig hash در Reviewer attestation هست و تطبیق دارد؟ (۵) chain: Reviewer attestation/sig hash در Owner attestation هست و تطبیق دارد؟ (۶) ordering: Operator → Reviewer → Owner — **بدون override، بدون role substitution، بدون self-approval**؛ (۷) **M1 re-verified از disk؟** (۸) **M2 برای همان شش فایل تطبیق دارد؟** (۹) **gate_report.append.txt (در صورت وجود) با M2_SHA واقعی تطبیق دارد؟**؛
 - **اگر هیچ روش امضای تأییدشده‌ای در دسترس نباشد ⇒ Gate نمی‌تواند PASS شود** — حتی اگر همهٔ کارها درست باشد؛ نتیجه همیشه DEFER تا روش ثبت شود؛
 - **امضای متنی Owner و verdict متنی ChatGPT جایگزین امضای authenticated نیستند** — صرفاً شواهد اطلاعاتی؛
 - **کلید خصوصی هرگز توسط این Agent ساخته/درخواست/مشاهده نمی‌شود؛ فقط درخواست public key + fingerprint از کانال تأییدشده مجاز است؛ private key هرگز در chat درخواست نمی‌شود**؛
-- **approval برای attestation/manifest hash قدیمی هرگز reusable نیست**: هر تغییر در هر entry (حتی یک بایت) ⇒ manifest جدید ⇒ هر سه attestation + هر سه SIGNOFF_CHAIN_MANIFEST دوباره از صفر.
+- **approval برای attestation/manifest hash قدیمی هرگز reusable نیست**: هر تغییر در هر entry (حتی یک بایت) ⇒ M1 جدید ⇒ هر سه attestation + M2 دوبار از صفر.
 
 #### (و) ترتیب سخت‌گیرانه
-Operator record → Reviewer verification → Owner authorization. **هیچ ترتیب دیگری FAIL است.** Owner حق override این ترتیب را ندارد. **Reviewer باید کل manifest + همهٔ لایه‌های chain را بررسی کند** (نه فقط gate_report).
+Operator record → Reviewer verification → Owner authorization. **هیچ ترتیب دیگری FAIL است.** Owner حق override این ترتیب را ندارد. **Reviewer باید کل M1 + همهٔ لایه‌های chain را بررسی کند** (نه فقط gate_report).
+
 
 ### ۰-ح) Rollback semantics — صریح و محدود
 

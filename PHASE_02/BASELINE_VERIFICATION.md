@@ -109,3 +109,14 @@ Regoin/Frozen Region/Gate logic هیچ تغییری نپذیرفت. ERRATA-R21 (
 Baseline پذیرفته‌شده سالم، کامل و بدون تغییر تأیید شد ( Candidate ۶۶۰۷d۷۸۸…، Frozen Region ۴۶۳۲۶e۸e…، tarball ۴۴۸e5d۰۷…، sums rc=0/420، ۴۲۶↔۴۲۶، REPRODUCE rc=0/714 green). ERRATA-R14/R15/R16 همچنان OPEN و به verdict مستقل موکول‌اند. **وضعیت نهایی این سند: صرفاً ثبت راستی‌آزمایی برای بازبینی مستقل — هیچ تصمیم اجرایی در آن گرفته نشده است.**
 
 نگارش: ۲۰۲۶-۱۲-۲۳ (Remediation R3) · بررسی: مستقل (ChatGPT؛ رد R2 — در انتظار re-verdict R3) · تصمیم نهایی: Owner.
+
+---
+
+## R5 (Remediation R5 — ۲۰۲۶-۱۲-۲۴) — یادداشت هماهنگی
+
+این سند در R5 با تغییرات spec §۰-ج/§۰-ز هماهنگ شد (**documentation-only؛ هیچ اجرای SQL/DB/Gate وجود ندارد**):
+- گروه A اکنون **RQ + V1..V9d** (فقط PostgreSQL 16 و 17؛ membership بازگشتی بدون سقف عمق با INHERIT/SET/admin_option؛ V4a/V4b/V4c از کاتالوگ‌های معتبر با grantee=0 برای PUBLIC؛ V4b دیگر به View ناموجود وابسته نیست؛ V5 پوشش r/p/v/m/f هم برای current_user و هم PUBLIC).
+- گروه B اکنون **C1a..C1l + C2a..C4h** (۴۲ query؛ C1g/C1h/C1i/C1j/C1k/C1l برای RLS/policy/trigger/constraint/index/view-def؛ C4d prosecdef/proconfig/owner/pub_exec؛ C4g membership graph با admin/inherit/set؛ C4h partition bounds؛ C2b مقایسهٔ قطعه‌ای **SHA-256 روی row_to_json(t)::text نرمال‌شده سمت runner**؛ هیچ MD5/string_agg(::text)).
+- مدل evidence اکنون **acyclic** است: **M0 → M1 → gate_report → operator → reviewer → owner → M2 → gate_report.append → (P9: AGGREGATE_MANIFEST)**؛ دامنه و استثنای هر manifest صریح است (T_INDEPENDENT_GATE_SPEC §۰-ز)؛ هیچ PASS بدون اجرای واقعی صادر نمی‌شود.
+- N1–N145: ۱۴۶ ردیف، طبقه‌بندی ۱۳۳/۵/۸ بدون تغییر؛ هیچ ردیفی حذف/تغییر نشد.
+- H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN بدون تغییر؛ OARها همچنان PENDING_OWNER.

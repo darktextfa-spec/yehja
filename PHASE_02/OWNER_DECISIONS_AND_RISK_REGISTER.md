@@ -196,7 +196,7 @@
 ## و-۲) PRODUCTION ACCESS MODEL (تک‌منبع هم‌سان با T_INDEPENDENT_GATE_SPEC.md §۰-ج؛ R3)
 - Production هرگز هدف mutation / مقصد restore / پروویژنینگ نیست.
 - **هیچ probe نوشتنی روی Prod — حتی تست permission-denied** — ارسال نمی‌شود؛ تست رد نوشتی صرفاً روی Drill دورریختنی (P-PROV fixture) اجرا می‌شود.
-- **شناسایی نقش فقط از catalog queries صریح انجام می‌شود** (spec §۰-ج، گروه A: V1..V9؛ هر query با متن fixشده و SHA-256؛ هیچ `SHOW rol*` مبهم). پوشش الزامی: session_user و current_user؛ role attributes؛ **membership بازگشتی با وضعیت INHERIT/SET**؛ privilegeهای PUBLIC؛ **effective** INSERT/UPDATE/DELETE/TRUNCATE (has_table_privilege)؛ schema CREATE/USAGE؛ database CREATE/TEMP؛ sequence USAGE/UPDATE؛ EXECUTE توابع + SECURITY DEFINER؛ ownership اشیا. **direct-grant-only کافی نیست؛ هر عدم قطعیت ⇒ BLOCKED؛ role اثبات read-only نشد ⇒ هیچ Gate نمی‌تواند PASS شود.**
+- **شناسایی نقش فقط از catalog queries صریح انجام می‌شود** (spec §۰-ج، گروه A: RQ + V1..V9d (فقط PostgreSQL 16/17)؛ هر query با متن fixشده و SHA-256؛ هیچ `SHOW rol*` مبهم). پوشش الزامی: session_user و current_user؛ role attributes؛ **membership بازگشتی بدون سقف عمق با INHERIT/SET و admin_option (cycle-breaking روی path)**؛ privilegeهای PUBLIC؛ **effective** INSERT/UPDATE/DELETE/TRUNCATE (has_table_privilege)؛ schema CREATE/USAGE؛ database CREATE/TEMP؛ sequence USAGE/UPDATE؛ EXECUTE توابع + SECURITY DEFINER؛ ownership اشیا. **direct-grant-only کافی نیست؛ هر عدم قطعیت ⇒ BLOCKED؛ role اثبات read-only نشد ⇒ هیچ Gate نمی‌تواند PASS شود.**
 - **transport identity verification پیش از هر DB session** (G2؛ openssl s_client یا local system_identifier): تطبیق SAN list / cert chain / endpoint fingerprint با پیش‌ثبت‌شدهٔ trust_bootstrap؛ تطبیق endpoint پیش‌ثبت‌شده؛ **RQ (Read-only Session Check) هویت endpoint را اثبات نمی‌کند** و فقط در اولین session پس از P-PROV و هر session بعدی اجرا می‌شود؛ در Prod فقط با مجوز §۰-ج/۲.
 - در صورت ثبت مجوز Owner §۰-ج/۲: فقط queryهای گروه A و/یا گروه B (متن fixشده؛ هرکدام با parameter schema و scope) مجازند؛ هر query دیگر ⇒ FAIL + STOP؛ خروجی‌ها با UTC + hash در evidence ثبت؛ **out-of-allowlist ⇒ fail closed**. **مجوز مقایسه‌ها جداست از مجوز role-verification؛ هرکدام expiry الزامی دارد (OAR-15/OAR-24).**
 - **role ناقابل اثبات (fail verification) ⇒ Production comparison = BLOCKED**؛ T نمی‌تواند Green باشد؛ هیچ Gate PASSی بدون comparisonهای اجباری ثبت‌شده و سبز ممکن نیست.
@@ -215,3 +215,14 @@
 5. این سند هیچ‌کدام را اعمال نکرده؛ فقط فنی توصیه کرده است.
 
 نگارش: ۲۰۲۶-۱۲-۲۳ (Remediation R3) · بازبینی: مستقل (ChatGPT؛ رد R2 — در انتظار re-verdict R3) · تصمیم نهایی عملیاتی: Owner.
+
+---
+
+## R5 (Remediation R5 — ۲۰۲۶-۱۲-۲۴) — یادداشت هماهنگی
+
+این سند در R5 با تغییرات spec §۰-ج/§۰-ز هماهنگ شد (**documentation-only؛ هیچ اجرای SQL/DB/Gate وجود ندارد**):
+- گروه A اکنون **RQ + V1..V9d** (فقط PostgreSQL 16 و 17؛ membership بازگشتی بدون سقف عمق با INHERIT/SET/admin_option؛ V4a/V4b/V4c از کاتالوگ‌های معتبر با grantee=0 برای PUBLIC؛ V4b دیگر به View ناموجود وابسته نیست؛ V5 پوشش r/p/v/m/f هم برای current_user و هم PUBLIC).
+- گروه B اکنون **C1a..C1l + C2a..C4h** (۴۲ query؛ C1g/C1h/C1i/C1j/C1k/C1l برای RLS/policy/trigger/constraint/index/view-def؛ C4d prosecdef/proconfig/owner/pub_exec؛ C4g membership graph با admin/inherit/set؛ C4h partition bounds؛ C2b مقایسهٔ قطعه‌ای **SHA-256 روی row_to_json(t)::text نرمال‌شده سمت runner**؛ هیچ MD5/string_agg(::text)).
+- مدل evidence اکنون **acyclic** است: **M0 → M1 → gate_report → operator → reviewer → owner → M2 → gate_report.append → (P9: AGGREGATE_MANIFEST)**؛ دامنه و استثنای هر manifest صریح است (T_INDEPENDENT_GATE_SPEC §۰-ز)؛ هیچ PASS بدون اجرای واقعی صادر نمی‌شود.
+- N1–N145: ۱۴۶ ردیف، طبقه‌بندی ۱۳۳/۵/۸ بدون تغییر؛ هیچ ردیفی حذف/تغییر نشد.
+- H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN بدون تغییر؛ OARها همچنان PENDING_OWNER.
