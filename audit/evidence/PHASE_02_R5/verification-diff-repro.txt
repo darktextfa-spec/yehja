@@ -1,0 +1,28 @@
+# verification-diff-repro.txt — PHASE_02_R5 (2026-12-24)
+# Reproduces the R5 payload commit 65c7b83 on a pristine export of the R4 tip f8e742e
+# (git archive f8e742e | tar -x), applied with patch -p1; every file is then byte-compared
+# against the payload commit. The PR contains this log (additive commit); reproduction
+# target is the payload commit, not this log.
+
+patching output (patch -p1 < PHASE_02_R5_PR.patch):
+  7 PHASE_02 files patched; 6 audit/evidence/PHASE_02_R5 files created — all applied cleanly.
+
+byte-compare vs payload commit 65c7b83:
+OK   BASELINE_VERIFICATION.md
+OK   CONTROLLED_T_EXECUTION_PLAN.md
+OK   N1_N145_READINESS_MATRIX.md
+OK   OWNER_DECISIONS_AND_RISK_REGISTER.md
+OK   PHASE_02_READINESS_REPORT.md
+OK   SHA256SUMS-PHASE_02.txt
+OK   T_INDEPENDENT_GATE_SPEC.md
+OK   PR_CHECKLIST.md
+OK   R5_CHANGES.md
+OK   UNRESOLVED_FINDINGS.md
+OK   verify_dependency_order.py
+OK   verify_query_hashes.py
+OK   verify_query_syntax.py
+
+patch-exit=0
+patch bytes: 148160
+diff sha256:
+e59786978f87747a395b6821a647b8395b6f8c480e34844eefc415bb5235fc58  /home/user/PHASE_02_R5_PR.patch

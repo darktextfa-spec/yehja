@@ -14,7 +14,7 @@ Documentation-only remediation; no functional/Gate/Backup/Restore logic was exec
 | `audit/evidence/PHASE_02_R5/verify_query_hashes.py` | New: recompute + match for the 42-query set (42/42 MATCH). |
 | `audit/evidence/PHASE_02_R5/verify_query_syntax.py` | New: libpg_query (pglast 8.9) parse of all 42 queries with runner-style normalization (string-literal-aware scanner); 42/42 PASS. |
 | `audit/evidence/PHASE_02_R5/verify_dependency_order.py` | New: DAG/topological-order proof of §۰-ز (12 nodes, 21 edges; exit 0). |
-| `audit/evidence/PHASE_02_R5/verification-*.log`, `forbidden-construct-scan.log`, `frozen-artifacts.log` | Raw captured outputs of the above + MD5/string_agg scan + manifest rebuild check + frozen-pin re-verification (7/7 OK). |
+| `audit/evidence/PHASE_02_R5/verification-*.txt`, `forbidden-construct-scan.txt`, `frozen-artifacts.txt` | Raw captured outputs of the above + MD5/string_agg scan + manifest rebuild check + frozen-pin re-verification (7/7 OK). |
 | `audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md` | R4 register carried (items 1–15) + R5-F1..R5-F12 disposition table; nothing deleted. |
 | `audit/evidence/PHASE_02_R5/PR_CHECKLIST.md` | R5 checklist (see PR body). |
 | `audit/INDEPENDENT_REVIEW_PACKET.md` | Updated at packet commit (records this PR, branch, base/head SHAs, executed tests). |

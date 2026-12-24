@@ -1,0 +1,12 @@
+# verification-manifest-check.txt — PHASE_02_R5 (2026-12-24)
+# SHA256SUMS-PHASE_02.txt rebuilt AFTER the last PHASE_02 content change (R5, 2026-12-24).
+# Entry order: byte-wise sorted by filename (deterministic). Covers exactly the six canonical docs.
+# Method: cd PHASE_02 && sha256sum -c SHA256SUMS-PHASE_02.txt
+
+BASELINE_VERIFICATION.md: OK
+CONTROLLED_T_EXECUTION_PLAN.md: OK
+N1_N145_READINESS_MATRIX.md: OK
+OWNER_DECISIONS_AND_RISK_REGISTER.md: OK
+PHASE_02_READINESS_REPORT.md: OK
+T_INDEPENDENT_GATE_SPEC.md: OK
+exit=0

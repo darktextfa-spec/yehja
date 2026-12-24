@@ -1,0 +1,53 @@
+# verification-query-syntax.txt — PHASE_02_R5 (2026-12-24)
+# REAL parse of every §۰-ج query with libpg_query (pglast v8.9, PostgreSQL 17 grammar). NO database connected.
+# psql constructs normalized runner-style: :'var' -> quoted literal (single-pass scanner, string-literal aware),
+# ⟦TBL:table⟧/⟦COL:pk⟧ -> allowlisted identifiers (_tbl/_pk, regex ^[a-z_][a-z0-9_]{0,62}$).
+# Note: first run caught an over-naive regex in the CHECKER (not in the query): C1j contains the
+# literal '<domain:' whose :' sequence was wrongly rewritten; scanner fixed; re-run 42/42 PASS.
+# Method: python3 audit/evidence/PHASE_02_R5/verify_query_syntax.py
+
+PASS RQ   parsed 1 stmt
+PASS V1   parsed 1 stmt
+PASS V2   parsed 1 stmt
+PASS V3   parsed 1 stmt
+PASS V5   parsed 1 stmt
+PASS V7   parsed 1 stmt
+PASS V8   parsed 1 stmt
+PASS C1a  parsed 1 stmt
+PASS C1b  parsed 1 stmt
+PASS C1c  parsed 1 stmt
+PASS C1d  parsed 1 stmt
+PASS C1e  parsed 1 stmt
+PASS C1f  parsed 1 stmt
+PASS C1g  parsed 1 stmt
+PASS C1h  parsed 1 stmt
+PASS C1i  parsed 1 stmt
+PASS C1j  parsed 1 stmt
+PASS C1k  parsed 1 stmt
+PASS C1l  parsed 1 stmt
+PASS C2a  parsed 1 stmt
+PASS C2b  parsed 1 stmt
+PASS C3a  parsed 1 stmt
+PASS C4a  parsed 1 stmt
+PASS C4b  parsed 1 stmt
+PASS C4c  parsed 1 stmt
+PASS C4d  parsed 1 stmt
+PASS C4e  parsed 1 stmt
+PASS C4g  parsed 1 stmt
+PASS C4h  parsed 1 stmt
+PASS V4a  parsed 1 stmt
+PASS V4b  parsed 1 stmt
+PASS V4c  parsed 1 stmt
+PASS V4d  parsed 1 stmt
+PASS V4e  parsed 1 stmt
+PASS V4f  parsed 1 stmt
+PASS V4g  parsed 1 stmt
+PASS V6a  parsed 1 stmt
+PASS V6b  parsed 1 stmt
+PASS V9a  parsed 1 stmt
+PASS V9b  parsed 1 stmt
+PASS V9c  parsed 1 stmt
+PASS V9d  parsed 1 stmt
+
+queries parsed: 42 | failures: 0 | pglast v8.9 (libpg_query grammar)
+exit=0

@@ -1,0 +1,12 @@
+# frozen-artifacts.txt — PHASE_02_R5 (2026-12-24)
+# Re-verified frozen preservation copies after R5 documentation changes (R5 touched no frozen artifact).
+# Method: sha256sum -c audit/evidence/PHASE_02_R5/../PHASE_02_R4/frozen/FROZEN_PINS.sha256 (cwd = frozen/)
+
+PHASE_01_PLAN_v5.21-errata-CANDIDATE.md: OK
+PHASE_01_PLAN_v5.21.md: OK
+SHA256SUMS: OK
+README.md: OK
+REPRODUCE.log: OK
+region_v5.21-errata_backup.sh: OK
+HOST-ENVIRONMENT.md: OK
+exit=0
