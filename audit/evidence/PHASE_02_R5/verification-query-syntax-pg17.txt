@@ -1,7 +1,7 @@
-# verification-query-syntax-pg17.txt — PHASE_02_R7 (2026-12-25)
+# verification-query-syntax-pg17.txt — PHASE_02_R8 (2026-12-25)
 # REAL parse of every §۰-ج query with an INDEPENDENT PostgreSQL 17 grammar parser.
-# Environment: /tmp/venv-pg17 — pglast 7.25 (libpg_query PostgreSQL 17.7). NO database connected.
-# Method: same runner-style normalization as verification-query-hashes.txt (string-literal-aware).
+# Environment: /tmp/venv-pg17 — pglast 7.25 (libpg_query PostgreSQL 17.7 grammar). NO database connected.
+# R8: re-run after CRITICAL-01 query-text change ('PUBLIC' -> 'public'). Real output below.
 
 parser: pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
 PASS RQ   parsed 1 stmt

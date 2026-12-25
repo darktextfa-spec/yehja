@@ -1,7 +1,7 @@
-# verification-query-syntax-pg16.txt — PHASE_02_R7 (2026-12-25)
+# verification-query-syntax-pg16.txt — PHASE_02_R8 (2026-12-25)
 # REAL parse of every §۰-ج query with an INDEPENDENT PostgreSQL 16 grammar parser.
-# Environment: /tmp/venv-pg16 — pglast 6.17 (libpg_query PostgreSQL 16.1). NO database connected.
-# Method: same runner-style normalization as verification-query-hashes.txt (string-literal-aware).
+# Environment: /tmp/venv-pg16 — pglast 6.17 (libpg_query PostgreSQL 16.1 grammar). NO database connected.
+# R8: re-run after CRITICAL-01 query-text change ('PUBLIC' -> 'public'). Real output below.
 
 parser: pglast v6.17 (libpg_query PostgreSQL 16.1 grammar)
 PASS RQ   parsed 1 stmt

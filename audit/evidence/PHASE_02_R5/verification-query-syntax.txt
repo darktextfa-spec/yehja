@@ -1,11 +1,11 @@
-# verification-query-syntax.txt — PHASE_02_R5/R6/R7 (corrected 2026-12-25)
+# verification-query-syntax.txt — PHASE_02_R5/R6/R7/R8 (refreshed 2026-12-25)
 # CORRECTION: the R5/R6-era claim "pglast v8.9 (libpg_query PostgreSQL 17 grammar)" was WRONG.
 # System pglast 8.9 bundles libpg_query PostgreSQL 18.6 grammar (verified: pglast.get_postgresql_version() == (18, 6)).
 # R7 supersedes it with two independent, pinned parser results — see:
-#   verification-query-syntax-pg16.txt  (pglast 6.17 — libpg_query PostgreSQL 16.1)  49/49 PASS, exit=0
-#   verification-query-syntax-pg17.txt  (pglast 7.25 — libpg_query PostgreSQL 17.7)  49/49 PASS, exit=0
+#   verification-query-syntax-pg16.txt  (pglast 6.17 — libpg_query PostgreSQL 16.1)  49/49 PASS, exit=0 (re-run R8)
+#   verification-query-syntax-pg17.txt  (pglast 7.25 — libpg_query PostgreSQL 17.7)  49/49 PASS, exit=0 (re-run R8)
 # Supplementary-only run on this host with system pglast 8.9 (grammar PG18.6 — NOT a supported
-# scope version; kept for transparency; NOT evidence for PG16/PG17 validity):
+# scope version; kept for transparency; NOT evidence for PG16/PG17 validity). R8 re-run after CRITICAL-01 fix:
 parser: pglast v8.9 (libpg_query PostgreSQL 18.6 grammar)
 PASS RQ   parsed 1 stmt
 PASS V1   parsed 1 stmt
