@@ -2,7 +2,7 @@
 
 **Scope:** documentation-only remediation of the independent audit verdicts (R4 NEEDS REMEDIATION 2026-12-24 → R5/R6 second round → R7 third round 2026-12-25). No operational action is taken or authorized. H1 = BLOCKED · T = BLOCKED · Production = FORBIDDEN.
 
-- [x] Delivery is on the existing PR #1 branch `remediation/r4-phase02-evidence` (R5 superseded-branch commits cherry-picked as f8523f4/ddf3475; R6 = 46b8b7f/901e164/a11cee3). **Commits f8e742e→0c59033 pushed to origin 2026-12-25 (UTC) on explicit Owner instruction** (8 commits; PR #1 updated). **R7 commits (01e8ada + this sync commit) are NOT pushed — push = Owner only.** Token used once, not stored; rotation = Owner action. `main` untouched; no force-push.
+- [x] Delivery is on the existing PR #1 branch `remediation/r4-phase02-evidence` (R5 superseded-branch commits cherry-picked as f8523f4/ddf3475; R6 = 46b8b7f/901e164/a11cee3). **Commits f8e742e→0c59033 pushed to origin 2026-12-25 (UTC) on explicit Owner instruction** (8 commits; PR #1 updated). **R7 commits pushed 2026-12-25 (UTC) on explicit Owner instruction ("پوش کن"), after the committed pre-push verification pack (`verification-pre-push-report.txt`).** Token used as one-shot credential, not stored; rotation = Owner action (overdue). `main` untouched; no force-push.
 - [x] No deletion or rewrite of R4 commits/fixes; R5 changes are additive/corrective only.
 - [x] **R5-F1:** acyclic manifest/attestation model in §۰-ز (M0/M1/gate_report/operator→reviewer→owner/M2/gate_report.append/AGGREGATE); scopes and exceptions enumerated; forbidden edges enumerated.
 - [x] **R5-F2:** V4a/V4b/V4c rebuilt from authoritative catalogs incl. PUBLIC ACLs (grantee=0, aclexplode); V4b view dependency removed; effective privileges covered (V5–V9).

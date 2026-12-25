@@ -11,7 +11,7 @@
 **Date (UTC):** 2026-12-24 → 2026-12-25 · **Type:** documentation-remediation delivery · **Cycles:** R5 → R6 → R7
 **Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN · MERGE = NOT AUTHORIZED.** Nothing in this PR authorizes operational action.
 **Self-acceptance:** None. Final technical acceptance = independent auditor. Final operational authorization = Owner.
-**Push status:** commits `f8e742e…0c59033245f6c849d49d89960f7544235d849c75` PUSHED 2026-12-25T10:09Z (Owner instruction). **R7 commits (`01e8ada3fd3560ebd6717db68e945ed95f706251`, `ef8064e068bded287857db033a48d205497c9c4f`) are NOT pushed — push = Owner only.** All PATs in play (2026-12-24 pair + 2026-12-25 push token) were exposed in chat; rotation = Owner action. MERGE remains NOT AUTHORIZED.
+**Push status:** commits `f8e742e…` through the pre-push evidence commit **PUSHED 2026-12-25 (UTC) by explicit Owner instruction ("پوش کن")** after the committed pre-push verification pack (`verification-pre-push-report.txt`; current tip = `git rev-parse HEAD`). All PATs in play (2026-12-24 pair + 2026-12-25 push token) were exposed in chat; **rotation is overdue — Owner action.** MERGE remains NOT AUTHORIZED.
 
 ---
 

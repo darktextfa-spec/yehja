@@ -78,4 +78,4 @@ Status legend: **R7-ADR** = addressed in R7 documentation/evidence, **awaiting i
 ## F. Explicit non-claims
 
 16. No gate, drill, restore, comparison, ACL snapshot, or attestation was executed. `READY_FOR_OWNER_T_AUTHORIZATION` is **not** claimed. H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN.
-17. Reviewer-required re-verification of this PR #1 branch (R5+R6+R7) is pending; PR #1 remains open and unmerged; commits f8e742e→0c59033 were pushed 2026-12-25T10:09Z by Owner instruction; **R7 commits (01e8ada + this sync) are NOT pushed**; `remediation/r5-phase02-evidence` is redundant and must never be merged. Merge requires independent verdict + Owner ruling.
+17. Reviewer-required re-verification of this PR #1 branch (R5+R6+R7) is pending; PR #1 remains open and unmerged; commits f8e742e→0c59033 were pushed 2026-12-25T10:09Z by Owner instruction; **R7 commits pushed 2026-12-25 (UTC) by explicit Owner instruction ("پوش کن") after the committed pre-push verification pack** (`verification-pre-push-report.txt`); `remediation/r5-phase02-evidence` is redundant and must never be merged. Merge requires independent verdict + Owner ruling.
