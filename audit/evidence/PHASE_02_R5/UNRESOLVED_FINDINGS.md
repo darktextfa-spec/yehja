@@ -63,7 +63,19 @@ Status legend identical to R5: **R6-ADR** = addressed in R6 documentation/eviden
 | R6-F7 | Frozen REPRODUCE.log; pre-R3 baseline identity | **R6-ADR** — REPRODUCE.log tracked (46b8b7f); fresh clone **7/7 OK**; `pre-r3-baseline.txt` records the immutable derived identity (composite `8412203e…`); R4 `.log` evidence renamed to tracked `.txt` (historical banner; nothing fabricated). |
 | R6-F8 | Six-doc consistency; counts | **R6-ADR** — all six docs carry R6 notes; **49** everywhere; manifest rebuilt after last content change (6/6 OK); N1–N145 unchanged (146; 133/5/8). |
 
+## E″. R7 — third-round independent-audit remediation (2026-12-25) — dispositions
+
+Status legend: **R7-ADR** = addressed in R7 documentation/evidence, **awaiting independent re-verification** (not closed). See `R7_CHANGES.md`.
+
+| # | Item | R7 disposition |
+|---|---|---|
+| R7-F1 | PUBLIC pseudo-role spelling across has_*_privilege (V4d, V5, V5m, V5q, V6a, V6b, V7, V8) | **R7-ADR** — 19 quoted role literals reviewed; exactly 'PUBLIC' everywhere; `aclexplode` grantee=0 integer-only; binding static check `verify_public_spelling.py` (negative self-test exit=1); `verification-public-spelling.txt` committed. |
+| R7-F2 | V9e ownership inheritance (INHERIT-only / SET-only / combined) | **R7-ADR** — V9e rewritten: `via_inherit`/`via_set` per path, collapsed `reach_class ∈ {INHERIT_ONLY, SET_ONLY, COMBINED}`; six domains (relation/schema/database/function/type/extension); NEG-OWN-7/8/9 added; any row (any class) ⇒ BLOCKED absent Owner registration; incomplete/timeout/error ⇒ BLOCKED. |
+| R7-F3 | V4f/V4g default public ACLs (built-in CONNECT/TEMP, function EXECUTE; acldefault() vs pg_default_acl; NULL ACL semantics) | **R7-ADR** — V4f rewritten (`acl_source` stored/builtin; `acldefault('d', datdba)`); V4d rewritten (`builtin_default` EXECUTE when `proacl IS NULL`); NULL-ACL rule rewritten: built-in acldefault() governs — NULL ≠ absence; pg_default_acl is CREATE-time only; XR-DEF-1..8 + XR-OWN-1..3 expected-result cases (specification; not executed). |
+| R7-F4 | Validate full query set on PG16 and PG17; V5m NOT_APPLICABLE on PG16; independent parser results; no runtime claims | **R7-ADR** — pglast 6.17 (PG16.1): 49/49 PASS; pglast 7.25 (PG17.7): 49/49 PASS; logs `verification-query-syntax-pg16.txt`/`-pg17.txt`; R5/R6-era pglast-v8.9=PG17 misclaim corrected (v8.9 = PG18.6, supplementary only). **No runtime validation performed or claimed.** Matrix + PG16 `V5m=NOT_APPLICABLE: server_major=16` marker reaffirmed in spec. |
+| R7-F5 | Rebuild hashes; hardened verifier; exact-tip repro from original audited R4 HEAD; fresh-clone frozen verify; sweep stale counts/HEAD refs; six docs synced | **R7-ADR** — 49/49 MATCH (hardened verifier); repro `verification-diff-repro.txt` (f8e742e→01e8ada; patch `26a95bdd…` 323,126 bytes; **35/35 changed files byte-identical**); fresh-clone frozen 7/7 at final tip; six docs re-synced (R7 notes); `SHA256SUMS-PHASE_02.txt` rebuilt after last PHASE_02 change (6/6 OK); stale counts/HEAD references swept in R7b. |
+
 ## F. Explicit non-claims
 
 16. No gate, drill, restore, comparison, ACL snapshot, or attestation was executed. `READY_FOR_OWNER_T_AUTHORIZATION` is **not** claimed. H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN.
-17. Reviewer-required re-verification of this PR #1 branch (R5+R6) is pending; PR #1 remains open and unmerged; `remediation/r5-phase02-evidence` is redundant and must never be merged. Merge requires independent verdict + Owner ruling.
+17. Reviewer-required re-verification of this PR #1 branch (R5+R6+R7) is pending; PR #1 remains open and unmerged; commits f8e742e→0c59033 were pushed 2026-12-25T10:09Z by Owner instruction; **R7 commits (01e8ada + this sync) are NOT pushed**; `remediation/r5-phase02-evidence` is redundant and must never be merged. Merge requires independent verdict + Owner ruling.

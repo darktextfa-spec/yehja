@@ -1,8 +1,8 @@
-# PR_CHECKLIST — PHASE_02_R5/R6 (2026-12-24)
+# PR_CHECKLIST — PHASE_02_R5/R6/R7 (2026-12-24 → 2026-12-25)
 
-**Scope:** documentation-only remediation of the independent audit's NEEDS REMEDIATION verdict against R4 (2026-12-24). No operational action is taken or authorized. H1 = BLOCKED · T = BLOCKED · Production = FORBIDDEN.
+**Scope:** documentation-only remediation of the independent audit verdicts (R4 NEEDS REMEDIATION 2026-12-24 → R5/R6 second round → R7 third round 2026-12-25). No operational action is taken or authorized. H1 = BLOCKED · T = BLOCKED · Production = FORBIDDEN.
 
-- [x] Delivery is on the existing PR #1 branch `remediation/r4-phase02-evidence` (R5 superseded-branch commits cherry-picked as f8523f4/ddf3475; R6 = 46b8b7f/901e164/a11cee3). **HEAD pushed to origin 2026-12-25 (UTC) on explicit Owner instruction** (8 commits; PR #1 updated). Token used once, not stored; rotation = Owner action. `main` untouched; no force-push.
+- [x] Delivery is on the existing PR #1 branch `remediation/r4-phase02-evidence` (R5 superseded-branch commits cherry-picked as f8523f4/ddf3475; R6 = 46b8b7f/901e164/a11cee3). **Commits f8e742e→0c59033 pushed to origin 2026-12-25 (UTC) on explicit Owner instruction** (8 commits; PR #1 updated). **R7 commits (01e8ada + this sync commit) are NOT pushed — push = Owner only.** Token used once, not stored; rotation = Owner action. `main` untouched; no force-push.
 - [x] No deletion or rewrite of R4 commits/fixes; R5 changes are additive/corrective only.
 - [x] **R5-F1:** acyclic manifest/attestation model in §۰-ز (M0/M1/gate_report/operator→reviewer→owner/M2/gate_report.append/AGGREGATE); scopes and exceptions enumerated; forbidden edges enumerated.
 - [x] **R5-F2:** V4a/V4b/V4c rebuilt from authoritative catalogs incl. PUBLIC ACLs (grantee=0, aclexplode); V4b view dependency removed; effective privileges covered (V5–V9).
@@ -18,6 +18,11 @@
 - [x] **R5-F12:** unresolved findings kept and extended (`UNRESOLVED_FINDINGS.md` — R4 items carried + R5-F1..F12 added); Independent Review Packet updated.
 - [x] No secrets/tokens in the diff (tracked-file scans clean); PATs exposed in chat on 2026-12-24 remain subject to rotation by Owner.
 - [x] ERRATA-R14/R15/R16 OPEN · ERRATA-R21 RETAINED · D1–D13 UNDECIDED · OAR-01..OAR-24 PENDING_OWNER · H1/T BLOCKED · PRODUCTION FORBIDDEN — unchanged.
+- [x] **R7-F1:** all has_*_privilege PUBLIC call sites reviewed (19 quoted literals, exactly 'PUBLIC'; grantee=0 integer-only); binding static check `verify_public_spelling.py` (negative self-test exit=1); scope V4a–V4h, V5, V5q, V5m, V6a, V6b, V7, V8.
+- [x] **R7-F2:** V9e rewritten — INHERIT + SET reachability; `reach_class` in {INHERIT_ONLY, SET_ONLY, COMBINED}; six object domains; NEG-OWN-7/8/9 added; incomplete ⇒ BLOCKED.
+- [x] **R7-F3:** V4f rewritten (stored_acl vs builtin_default CONNECT/TEMP); V4d rewritten (builtin_default EXECUTE for `proacl IS NULL`); NULL-ACL ⇒ built-in acldefault() governs; pg_default_acl CREATE-time only; XR-DEF-1..8 + XR-OWN-1..3 (specification; not executed).
+- [x] **R7-F4:** 49/49 parse on BOTH pinned parsers (pglast 6.17 → PG16.1; pglast 7.25 → PG17.7); no runtime PG16/PG17 validation performed or claimed; R5/R6-era pglast-v8.9=PG17 misclaim corrected (v8.9=PG18.6, supplementary only).
+- [x] **R7-F5:** hashes recomputed (49/49, hardened verifier); fresh-clone frozen 7/7 on final tip; final-tip repro from f8e742e (35/35 byte-identical at 01e8ada; patch 26a95bdd…); stale HEAD/count refs swept; six docs synced; manifest rebuilt AFTER last content change (6/6 OK).
 - [ ] Independent verdict on this PR (pending — not self-approved).
 
 **Evidence directory:** `audit/evidence/PHASE_02_R5/` (this PR). Prior R4 evidence preserved at `audit/evidence/PHASE_02_R4/`.

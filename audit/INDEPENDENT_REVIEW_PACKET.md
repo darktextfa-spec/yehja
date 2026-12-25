@@ -5,12 +5,12 @@
 **Base branch:** `main` · **Base commit SHA:** `3bd97e17395e06d895510473529a39b747294364`
 **Audited HEAD (R4 delivery tip):** `f8e742e726a5dc753c2f8052eca79315072e4cde`
 **Evidence-sync commit (R4/R6 evidence + docs):** `dc81b7f5861c7703c7bfef04f284e2f0ec78e430` — `f8e742e…dc81b7f` = **29 files, +1705/−90**This packet landed as the immediately following tip commit and contains no PHASE_02 content. **PUSHED TO ORIGIN on 2026-12-25 (UTC) by explicit Owner instruction** — PR #1 updated accordingly. Exact tip: `git rev-parse HEAD`.
-**Commit chain `f8e742e…a11cee35…dc81b7f`:** `f8523f4e…` (R5 payload, cherry-picked from superseded `65c7b83`/`a62d808` onto this branch) → `ddf34750…` (R5 raw evidence as tracked `.txt`) → `46b8b7f6…` (frozen REPRODUCE.log tracked — gitignore had hidden it) → `901e164d…` (R6: second-round audit items 1–6 applied to spec + all six docs) → `a11cee35…` (R6: string_agg removed from V10a/b/c query texts; hashes recomputed; manifest rebuilt) → `dc81b7f5…` (R4 evidence tracked as .txt; findings/checklist/changelog synced to R6 reality)
+**Commit chain `f8e742e…0c59033→01e8ada→R7b`:** `f8523f4e…` (R5 payload, cherry-picked) → `ddf34750…` (R5 raw evidence) → `46b8b7f6…` (frozen REPRODUCE.log tracked) → `901e164d…` (R6 items 1–6) → `a11cee35…` (R6 string_agg removal) → `dc81b7f5…` (R4 evidence .txt + R6-reality sync) → `55e2afcd…`→`cb24ae9c…`→`0b48346b…` (packet refresh) → `0c59033` (**PUSHED** 2026-12-25T10:09Z by Owner) → `01e8ada3…` (R7: third-round items 1–5) → **R7b** (this packet + repro log)
 **Changed vs audited f8e742e:** 30 files, +1785/−162 at tip (`git diff --stat f8e742e..HEAD`)
 **Date (UTC):** 2026-12-24 · **Type:** documentation-remediation delivery · **Cycles:** R5 → R6 (second-round independent-audit remediation)
 **Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN · MERGE = NOT AUTHORIZED.** Nothing in this PR authorizes operational action.
 **Self-acceptance:** None. Final technical acceptance = independent auditor. Final operational authorization = Owner.
-**Push status: EXECUTED 2026-12-25 (UTC) on explicit Owner instruction** (`git push origin remediation/r4-phase02-evidence`; 8 commits incl. this status commit). Token used once, not stored in repo/config. **Rotation of this token is required — Owner action.** MERGE remains NOT AUTHORIZED.
+**Push status: R6-era commits PUSHED 2026-12-25T10:09Z on explicit Owner instruction** (`git push origin remediation/r4-phase02-evidence` → 0c59033). **R7 commits are NOT pushed — push = Owner only.** All three PATs in play (2026-12-24 pair + 2026-12-25 push token) were exposed in chat and rotate = Owner action. MERGE remains NOT AUTHORIZED.
 
 ---
 
@@ -33,21 +33,29 @@
 | OARs | PENDING_OWNER (OAR-01/15/18/20/21/22/23 required before any gate; OAR-24 only for Prod comparisons) |
 | Manifest integrity of delivered docs | 6/6 verified byte-wise (rebuilt AFTER last content change) |
 
-## ۳) Changed files (f8e742e → a11cee3)
+## ۳) Changed files (f8e742e → 01e8ada; +R7b sync commit)
 
-- `PHASE_02/BASELINE_VERIFICATION.md` — +R5/R6 coordination notes; sha256 `6c1a696a…`
-- `PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md` — ranges + R5/R6 notes; sha256 `daa8c717…`
-- `PHASE_02/N1_N145_READINESS_MATRIX.md` — ranges + R5/R6 notes; **rows unchanged (146; 133/5/8)**; sha256 `90eca71c…`
-- `PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md` — role-identification line + notes; sha256 `42c1dbb4…`
-- `PHASE_02/PHASE_02_READINESS_REPORT.md` — ranges + notes; sha256 `88e6d846…`
-- `PHASE_02/T_INDEPENDENT_GATE_SPEC.md` — the substance of R5+R6 (see §۴); sha256 `80b0bfaa…`
-- `PHASE_02/SHA256SUMS-PHASE_02.txt` — rebuilt after the last PHASE_02 content change (commit a11cee3); sha256 `375dab59…`; 6 unique entries, byte-wise sorted; `sha256sum -c` → 6/6 OK
+- `PHASE_02/BASELINE_VERIFICATION.md` — +R5/R6/R7 coordination notes; sha256 `62ca1e26…`
+- `PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md` — ranges + R5/R6/R7 notes; sha256 `a2a1fc0b…`
+- `PHASE_02/N1_N145_READINESS_MATRIX.md` — ranges + R5/R6/R7 notes; **rows unchanged (146; 133/5/8)**; sha256 `fa50af80…`
+- `PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md` — role-identification line + notes; sha256 `52ee3d90…`
+- `PHASE_02/PHASE_02_READINESS_REPORT.md` — ranges + notes; sha256 `8b198457…`
+- `PHASE_02/T_INDEPENDENT_GATE_SPEC.md` — the substance of R5+R6+R7 (see §۴, §۴-bis); sha256 `8331f3ac…`
+- `PHASE_02/SHA256SUMS-PHASE_02.txt` — rebuilt **after the last PHASE_02 content change** (R7a, commit 01e8ada); sha256 `9fa1239d…`; 6 unique entries, byte-wise sorted; `sha256sum -c` → 6/6 OK
 - `audit/evidence/PHASE_02_R4/frozen/REPRODUCE.log` — **tracked in this PR** (was gitignored by `*.log` — R4 defect found by the independent audit); pin `5ab29d23…` OK
 - `audit/evidence/PHASE_02_R4/verification-*.txt` + `frozen-artifacts.txt` (renamed from gitignored `.log`; historical provenance banner added) — verbatim R4-era evidence, kept for traceability
-- `audit/evidence/PHASE_02_R5/*` — hardened verifier (`verify_query_hashes.py` detects MISSING/DUPLICATE/UNEXPECTED IDs), `pre-r3-baseline.txt`, raw captured outputs, this PR's checklist/findings/changelog
-- `audit/evidence/PHASE_02_R5/verification-diff-repro.txt` — f8e742e→a11cee3 diff `5f532e01…` applies cleanly (`patch -p1`); **21/21 changed files byte-identical to the committed a11cee3 tree** (the R6 content baseline). The later dc81b7f commit only renames/adds audit evidence and syncs prose; regenerate with the same method for the final tip if an auditor wants a tip-level repro.
+- `audit/evidence/PHASE_02_R5/*` — hardened verifier (`verify_query_hashes.py` detects MISSING/DUPLICATE/UNEXPECTED IDs), `pre-r3-baseline.txt`, raw captured outputs, R7 logs (pg16/pg17 parse, public-spelling, R7_CHANGES.md), this PR's checklist/findings/changelog
+- `audit/evidence/PHASE_02_R5/verification-diff-repro.txt` — f8e742e→01e8ada diff `26a95bdd…` (323,126 bytes) applies cleanly (`patch -p1`); **35/35 changed files byte-identical to the committed 01e8ada tree** (the R7 content baseline); the following R7b commit adds only this log + packet/checklist/findings sync.
 
-## ۴) What R5/R6 changed in the spec (summary; see commit messages + R6_CHANGES section for detail)
+## ۴-bis) What R7 changed (third-round audit, 2026-12-25; spec + docs + evidence only)
+
+- **PUBLIC pseudo-role (R7-F1):** every `has_*_privilege` call site reviewed — 19 quoted role literals, **exactly `'PUBLIC'` everywhere**; `aclexplode` grantee-form uses integer `0` only. New binding static regression check `verify_public_spelling.py` (rejects case variants/bare `public`/string-literal grantee); negative self-test exit=1 confirmed. Scope: V4a–V4h, V5, V5q, V5m, V6a, V6b, V7, V8.
+- **Ownership inheritance (R7-F2):** **V9e rewritten** — INHERIT-reachable ownership now detected with same structure as SET (all-edges-INHERIT path), collapsed to `reach_class ∈ {INHERIT_ONLY, SET_ONLY, COMBINED}` across relations/schemas/databases/functions/types/extensions; any row (any class) ⇒ BLOCKED absent Owner registration; incomplete/timeout/error ⇒ BLOCKED. **NEG-OWN-7/8/9** added; NEG-OWN-2 rewritten for the INHERIT case (must return `INHERIT_ONLY`); NEG-OWN-1/3/5 updated.
+- **Default PUBLIC ACLs (R7-F3):** **V4f rewritten** (`acl_source ∈ {stored_acl, builtin_default}`; `datacl IS NULL` ⇒ CONNECT + TEMP built-ins reported); **V4d rewritten** (`proacl IS NULL` ⇒ `builtin_default` EXECUTE row); NULL-ACL rule now binding-text: built-in `acldefault()` governs, **NULL ≠ absence of PUBLIC privilege**; `pg_default_acl` = CREATE-time only (V4g), never retroactive; **expected-result cases XR-DEF-1..8 + XR-OWN-1..3** added (specification; not executed).
+- **Version compatibility (R7-F4):** all 49 queries parse-verified by **two independent parsers**: `pglast 6.17` (libpg_query **PostgreSQL 16.1**) and `pglast 7.25` (**PostgreSQL 17.7**) — both 49/49, `exit=0` (`verification-query-syntax-pg16.txt` / `-pg17.txt`). R5/R6-era "pglast v8.9 = PG17 grammar" misclaim **corrected** (v8.9 = PG18.6; supplementary-only log). **No runtime PG16/PG17 validation performed or claimed.** Matrix reaffirmed: PG16 ⇒ `V5m=NOT_APPLICABLE: server_major=16` marker mandatory.
+- **Evidence (R7-F5):** hashes recomputed (49/49, verifier hardened); six docs re-synced (R7 notes); manifest rebuilt after the last PHASE_02 change (6/6 OK); **final-tip repro from the original R4 HEAD `f8e742e`** (`verification-diff-repro.txt`; patch `26a95bdd…`, 323,126 bytes; **35/35 changed files byte-identical to the committed R7a tree**); fresh-clone frozen re-verification on the final tip (7/7); stale HEAD/count references swept.
+
+
 
 - **V3** — recursive membership, no depth ceiling, path cycle-breaking; per-edge `inherit_option`/`set_option`/`admin_option` tracked; `via_inherit` / `set_path_only` / `via_admin_option`; incomplete ⇒ BLOCKED. **R6:** acceptance criteria/coverage prose now match the unbounded design (no stale truncation language).
 - **V4a–V4g → +V4h (R6)** — catalog-based (`pg_class`/`pg_namespace`/`pg_attribute`/`pg_proc`/`pg_type`/`pg_database`/`pg_default_acl`) with `aclexplode(... grantee = 0)` for PUBLIC — V4a relacl relations, V4b sequences (`relkind='S'`), V4c direct DML, V4d functions EXECUTE+SECDEF, V4e/V4f schema/database PUBLIC ACL, V4g default-ACL PUBLIC, **V4h column PUBLIC ACL (`attacl`)**. NULL-ACL/default-ACL behavior binding; ambiguity ⇒ BLOCKED. Forbidden non-catalog views (`role_table_grants` et al.) appear nowhere in query texts.
@@ -71,13 +79,13 @@
 | 5 | forbidden-construct scan | no md5/string_agg/role_*_grants in query lines (`forbidden-construct-scan.txt`) |
 | 6 | frozen pins — worktree **and fresh `git clone` of this branch** | **7/7 OK** (`frozen-artifacts.txt`) |
 | 7 | pre-R3 baseline identity (reverse-apply committed R3 diff) | composite `8412203e478cac00d3ef6dd29bce5d6b1925ba800bf656b9304be0c2271bdca4`; 6/6 byte-identical (`pre-r3-baseline.txt`) |
-| 8 | diff reproduction f8e742e→a11cee3 (`patch -p1` on pristine `git archive f8e742e`) | clean; **21/21 files byte-identical to HEAD** (`verification-diff-repro.txt`) |
+| 8 | diff reproduction f8e742e→01e8ada (`patch -p1` on pristine `git archive f8e742e`) | clean; **35/35 files byte-identical to 01e8ada** (`verification-diff-repro.txt`) |
 
 **No database was connected. No SQL was executed. No gate/drill/restore/comparison was run. No fabricated outputs exist.**
 
 ## ۶) Unresolved findings
 
-See `audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md` — R4 items carried (renumbered R4-1..R4-15), R5-F1..F12 and R6-F1..F8 dispositions added. **Nothing is closed** except the evidence-handling defects that are verifiable from this repository itself (REPRODUCE.log tracked; 7/7 reproducible). Closure of every finding requires the independent verdict **and** an Owner ruling. ERRATA-R14/R15/R16 remain OPEN; D1–D13 UNDECIDED; OARs PENDING_OWNER.
+See `audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md` — R4 items carried (renumbered R4-1..R4-15), R5-F1..F12, R6-F1..F8 and **R7-F1..F5** dispositions added (see `R7_CHANGES.md`). **Nothing is closed** except the evidence-handling defects that are verifiable from this repository itself (REPRODUCE.log tracked; 7/7 reproducible). Closure of every finding requires the independent verdict **and** an Owner ruling. ERRATA-R14/R15/R16 remain OPEN; D1–D13 UNDECIDED; OARs PENDING_OWNER.
 
 ## ۷) Security implications
 
@@ -100,9 +108,11 @@ See `audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md` — R4 items carried (re
 
 ## ۹) History (kept for audit traceability)
 
+- **R7** — third-round verdict remediation (2026-12-25): PUBLIC spelling regression check; V9e INHERIT/SET reach classes (`INHERIT_ONLY`/`SET_ONLY`/`COMBINED`); V4d/V4f built-in default ACL reporting (`acl_source`); NULL-ACL binding rewritten; XR-DEF/XR-OWN expected-result cases; dual-parser validation (PG16.1/PG17.7 grammars) with the pglast-v8.9=PG17 misclaim corrected; no runtime PG16/PG17 access claimed.
+
 - **R4** — delivered ddfa1de→a0e7abb→f8e742e; audited 2026-12-24 → verdict **NEEDS REMEDIATION** (items R5-F1..F12); raw `.log` evidence gitignored (silently dropped REPRODUCE.log → R4's "7/7" claim was not clone-reproducible); pre-R3 baseline identity undocumented.
 - **R5** — remediation initially committed on superseded branch `remediation/r5-phase02-evidence` (65c7b83/a62d808); **cherry-picked** onto this branch as f8523f4/ddf3475 per audit instruction ("delivery must be on the existing PR branch"). Branch `remediation/r5-phase02-evidence` is redundant and must not be merged.
-- **R6** (this state) — second-round items 1–6 applied (901e164, a11cee3); REPRODUCE.log tracked (46b8b7f); R4 `.log` evidence renamed to tracked `.txt` with historical banners; pre-R3 baseline identity recorded; verifier hardened; packet/findings/checklist/changelog updated.
+- **R6** — second-round items 1–6 applied (901e164, a11cee3); REPRODUCE.log tracked (46b8b7f); R4 `.log` evidence renamed to tracked `.txt` with historical banners; pre-R3 baseline identity recorded; verifier hardened; packet/findings/checklist/changelog updated.
 
 ## ۱۰) Next recommended action
 
