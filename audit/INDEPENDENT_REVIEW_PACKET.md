@@ -1,20 +1,23 @@
-# INDEPENDENT_REVIEW_PACKET — PHASE_02 Remediation R4
+# INDEPENDENT_REVIEW_PACKET — PHASE_02 Remediation R5/R6
 
 **Repository:** `darktextfa-spec/yehja`
 **Branch:** `remediation/r4-phase02-evidence` (dedicated per-cycle branch; never `main`) · **Pull Request:** #1 — https://github.com/darktextfa-spec/yehja/pull/1 (open; do not merge)
 **Base branch:** `main` · **Base commit SHA:** `3bd97e17395e06d895510473529a39b747294364`
-**Payload commit SHA:** `ddfa1defe7032fc98b37359e57117eefee96d930` (19 files added; nothing modified)
-**History:** `ddfa1de…` (payload, 19 files) → `a0e7abb…` (packet finalization) → branch tip (this commit, records PR #1 URL; packet-only delta). Exact tip SHA: `git rev-parse HEAD` / delivery note / PR conversation.
-**Date (UTC):** 2026-12-23 · **Type:** documentation-remediation delivery · **Cycle:** R4
-**Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN.** Nothing in this PR authorizes operational action.
+**Audited HEAD (R4 delivery tip):** `f8e742e726a5dc753c2f8052eca79315072e4cde`
+**Evidence-sync commit (R4/R6 evidence + docs):** `dc81b7f5861c7703c7bfef04f284e2f0ec78e430` — `f8e742e…dc81b7f` = **29 files, +1705/−90**. This packet landed as the immediately following tip commit and contains no PHASE_02 content; **branch tip is 7 commits ahead of origin, NOT pushed** (push = Owner only). Exact tip: `git rev-parse HEAD`.
+**Commit chain `f8e742e…a11cee35…dc81b7f`:** `f8523f4e…` (R5 payload, cherry-picked from superseded `65c7b83`/`a62d808` onto this branch) → `ddf34750…` (R5 raw evidence as tracked `.txt`) → `46b8b7f6…` (frozen REPRODUCE.log tracked — gitignore had hidden it) → `901e164d…` (R6: second-round audit items 1–6 applied to spec + all six docs) → `a11cee35…` (R6: string_agg removed from V10a/b/c query texts; hashes recomputed; manifest rebuilt) → `dc81b7f5…` (R4 evidence tracked as .txt; findings/checklist/changelog synced to R6 reality)
+**Changed vs audited f8e742e:** 30 files, +1785/−162 at tip (`git diff --stat f8e742e..HEAD`)
+**Date (UTC):** 2026-12-24 · **Type:** documentation-remediation delivery · **Cycles:** R5 → R6 (second-round independent-audit remediation)
+**Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN · MERGE = NOT AUTHORIZED.** Nothing in this PR authorizes operational action.
 **Self-acceptance:** None. Final technical acceptance = independent auditor. Final operational authorization = Owner.
+**Push command (Owner only; do NOT request credentials in chat):** `git push origin remediation/r4-phase02-evidence` (from this branch; branch is 7 commits ahead of origin)
 
 ---
 
 ## ۱) Roadmap position
 
-- Phase 01 (plan `v5.21`, Candidate (13), Frozen Regions) — **complete and frozen**. No accepted artifact was touched.
-- Phase 02 (Controlled T readiness & gate preparation) — **documentation only, awaiting independent review**. This PR is the R3 documentation remediation delivered under the GitHub workflow. T/H1 remain BLOCKED; Production is FORBIDDEN.
+- Phase 01 (plan `v5.21`, Candidate (13), Frozen Regions) — **complete and frozen**. No accepted artifact was touched; Phase 01 is out of scope for this remediation.
+- Phase 02 (Controlled T readiness & gate preparation) — **documentation only, awaiting independent re-review**. H1/T remain BLOCKED; Production is FORBIDDEN.
 
 ## ۲) Current gate statuses (unchanged by this PR)
 
@@ -27,79 +30,84 @@
 | ERRATA-R14 / R15 / R16 | OPEN |
 | ERRATA-R21 | DECIDED — RETAINED |
 | D1–D13 | UNDECIDED (agent selects none) |
-| Manifest integrity of delivered docs | 6/6 verified byte-wise |
+| OARs | PENDING_OWNER (OAR-01/15/18/20/21/22/23 required before any gate; OAR-24 only for Prod comparisons) |
+| Manifest integrity of delivered docs | 6/6 verified byte-wise (rebuilt AFTER last content change) |
 
-## ۳) Changed files (all additions; no existing file modified or deleted)
+## ۳) Changed files (f8e742e → a11cee3)
 
-- `PHASE_02/BASELINE_VERIFICATION.md` — sha256 `2faee8602133c257b9ffe672b4051d3639382a7f88aef65f624353d99e45490d`
-- `PHASE_02/N1_N145_READINESS_MATRIX.md` — sha256 `48b34f340b3b5ea5fc7fb42edaadee42e55906deedf7924ec03d0d54e7587281`
-- `PHASE_02/T_INDEPENDENT_GATE_SPEC.md` — sha256 `d6325756801e144ae34118d62cbc9db08f9e2bbdc5a19db0aba59c7a87b51283`
-- `PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md` — sha256 `14ca354a3cf669b099690fbc09a00f4a3785b7010d7bc377e25e4b775d79d9ae`
-- `PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md` — sha256 `c476fc224e779a0b1710165d812893d1baf880411cec82d9dd9bd29769131b6e`
-- `PHASE_02/PHASE_02_READINESS_REPORT.md` — sha256 `3a0cb96e69d142b686a375f09b100ac85e71a9f81c7e759754f075daab56ec22`
-- `PHASE_02/SHA256SUMS-PHASE_02.txt` — manifest, sha256 `0e7ce6517e6c906f61018ffc270cd58b3b27dd5c51653ee460f3111a19d605ac` (6 unique entries, byte-wise sorted, `sha256sum -c` = 6/6 OK)
-- `audit/INDEPENDENT_REVIEW_PACKET.md` — this file
-- `audit/evidence/PHASE_02_R4/PHASE_02_REMEDIATION_R3.diff` — unified diff pre-R3 → final, sha256 `b95da4fbffbd97b0c09cba908304a2c6fc771e97c606a9b228ab2124c83df514`; applies to the pre-R3 baseline and reproduces the six docs byte-for-byte (`verification-diff-repro.log`)
-- `audit/evidence/PHASE_02_R4/verify_query_hashes.py` — audit helper (32 queries, corrected `[a-f]` class)
-- `audit/evidence/PHASE_02_R4/verification-manifest-check.log` — 6/6 OK
-- `audit/evidence/PHASE_02_R4/verification-query-hashes.log` — **32/32 MATCH** (earlier 29/29 undercount disclosed)
-- `audit/evidence/PHASE_02_R4/verification-diff-repro.log` — clean apply; 6/6 byte-compare OK
-- `audit/evidence/PHASE_02_R4/frozen-artifacts.log` — all Phase 01 pins byte-identical
-- `audit/evidence/PHASE_02_R4/UNRESOLVED_FINDINGS.md` — unresolved items (this PR closes none)
-- `audit/evidence/PHASE_02_R4/PR_CHECKLIST.md` — integrity / correctness / scope / security / evidence completeness
-- `audit/evidence/PHASE_02_R4/frozen/FROZEN_PINS.sha256` — frozen artifacts committed for preservation:
-  `PHASE_01_PLAN_v5.21-errata-CANDIDATE.md` (`6607d788…`), `PHASE_01_PLAN_v5.21.md` (`f9687496…`),
-  errata `SHA256SUMS` (`8b47d038…`), errata `README.md` (`1cfe0cc0…`), `REPRODUCE.log` (`5ab29d23…`),
-  `region_v5.21-errata_backup.sh` (`46326e8e…` — `x_full_1.sh` is byte-identical and intentionally not duplicated),
-  `HOST-ENVIRONMENT.md` (`16046671…`). Verify with: `cd audit/evidence/PHASE_02_R4/frozen && sha256sum -c FROZEN_PINS.sha256` (7/7 OK — verified).
+- `PHASE_02/BASELINE_VERIFICATION.md` — +R5/R6 coordination notes; sha256 `6c1a696a…`
+- `PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md` — ranges + R5/R6 notes; sha256 `daa8c717…`
+- `PHASE_02/N1_N145_READINESS_MATRIX.md` — ranges + R5/R6 notes; **rows unchanged (146; 133/5/8)**; sha256 `90eca71c…`
+- `PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md` — role-identification line + notes; sha256 `42c1dbb4…`
+- `PHASE_02/PHASE_02_READINESS_REPORT.md` — ranges + notes; sha256 `88e6d846…`
+- `PHASE_02/T_INDEPENDENT_GATE_SPEC.md` — the substance of R5+R6 (see §۴); sha256 `80b0bfaa…`
+- `PHASE_02/SHA256SUMS-PHASE_02.txt` — rebuilt after the last PHASE_02 content change (commit a11cee3); sha256 `375dab59…`; 6 unique entries, byte-wise sorted; `sha256sum -c` → 6/6 OK
+- `audit/evidence/PHASE_02_R4/frozen/REPRODUCE.log` — **tracked in this PR** (was gitignored by `*.log` — R4 defect found by the independent audit); pin `5ab29d23…` OK
+- `audit/evidence/PHASE_02_R4/verification-*.txt` + `frozen-artifacts.txt` (renamed from gitignored `.log`; historical provenance banner added) — verbatim R4-era evidence, kept for traceability
+- `audit/evidence/PHASE_02_R5/*` — hardened verifier (`verify_query_hashes.py` detects MISSING/DUPLICATE/UNEXPECTED IDs), `pre-r3-baseline.txt`, raw captured outputs, this PR's checklist/findings/changelog
+- `audit/evidence/PHASE_02_R5/verification-diff-repro.txt` — f8e742e→a11cee3 diff `5f532e01…` applies cleanly (`patch -p1`); **21/21 changed files byte-identical to the committed a11cee3 tree** (the R6 content baseline). The later dc81b7f commit only renames/adds audit evidence and syncs prose; regenerate with the same method for the final tip if an auditor wants a tip-level repro.
 
-## ۴) Diffs and SQL/query text where applicable
+## ۴) What R5/R6 changed in the spec (summary; see commit messages + R6_CHANGES section for detail)
 
-- The document delta (pre-R3 → final) is the single unified diff `audit/evidence/PHASE_02_R4/PHASE_02_REMEDIATION_R3.diff`.
-- The per-query fixed SQL (Group A `RQ`, `V1..V9d`; Group B `C1a..C4e`) and recorded SHA-256 values are embedded in `PHASE_02/T_INDEPENDENT_GATE_SPEC.md` §۰-ج; `verify_query_hashes.py` recomputes and matches **32/32**.
-- No SQL was executed anywhere. No connection was opened to any database or network service.
+- **V3** — recursive membership, no depth ceiling, path cycle-breaking; per-edge `inherit_option`/`set_option`/`admin_option` tracked; `via_inherit` / `set_path_only` / `via_admin_option`; incomplete ⇒ BLOCKED. **R6:** acceptance criteria/coverage prose now match the unbounded design (no stale truncation language).
+- **V4a–V4g → +V4h (R6)** — catalog-based (`pg_class`/`pg_namespace`/`pg_attribute`/`pg_proc`/`pg_type`/`pg_database`/`pg_default_acl`) with `aclexplode(... grantee = 0)` for PUBLIC — V4a relacl relations, V4b sequences (`relkind='S'`), V4c direct DML, V4d functions EXECUTE+SECDEF, V4e/V4f schema/database PUBLIC ACL, V4g default-ACL PUBLIC, **V4h column PUBLIC ACL (`attacl`)**. NULL-ACL/default-ACL behavior binding; ambiguity ⇒ BLOCKED. Forbidden non-catalog views (`role_table_grants` et al.) appear nowhere in query texts.
+- **V5 → +V5m/V5q (R6)** — effective DML on `r/p/v/m/f` for `current_user` and `PUBLIC`; **V5m** adds `MAINTAIN` (PG17 only; PG16 ⇒ explicit `NOT_APPLICABLE` marker; unknown version ⇒ BLOCKED); **V5q** effective column-level INSERT/UPDATE for current_user and PUBLIC (any row ⇒ BLOCKED). **V6a/V6b** effective DDL; **V7** sequences USAGE/SELECT/UPDATE; **V8** functions EXECUTE/SECDEF/proconfig.
+- **V9a–V9d** — ownership now evaluated for **both `session_user` and `current_user`** (`as_role` tag). **V9e (R6)** — ownership of relation/schema/database/function/type/extension by every **SET-reachable** role; any row ⇒ not-read-only-under-switching ⇒ BLOCKED absent Owner registration. **NEG-OWN-1..6** negative-test specification added (Drill fixtures only; not executed).
+- **V10a/V10b/V10c (R6)** — effective privileges for every SET-reachable role: relations (INSERT/UPDATE/DELETE/TRUNCATE), sequences (USAGE/SELECT/UPDATE), functions (EXECUTE; `any_secdef_exec`). No blocking under switching without Owner registration.
+- **C2a/C2b/C3a** — identifiers split into `⟦SCH:schema⟧` + `⟦TBL:table⟧` (allowlisted `^[a-z_][a-z0-9_]{0,62}$`) and `⟦COL:pk⟧`; identifier quoting (double-quote; `""` doubling); values remain psql literals (`:'lo'`); **MD5 and `string_agg(::text)` gone** (R6 removed the last string_agg from V10 texts); deterministic SHA-256 chunk comparison of LF-normalized `row_to_json(t)::text`; same server major (16/17) else DEFER.
+- **Binding version matrix (R6)**: PostgreSQL 16.x/17.x only; outside/unknown ⇒ Group A invalid ⇒ BLOCKED; Drill↔Prod server majors must match.
+- **Coverage rules (R6)**: output caps ≤50,000 rows for V5q/V9e/V10* (abort ⇒ BLOCKED); `via_admin_option` unreviewed ⇒ BLOCKED; every unsupported/ambiguous case ⇒ BLOCKED, never PASS.
+- **§۰-ز manifest order (R5)**: acyclic M0 → M1 → gate_report → operator→reviewer→owner attestations → M2 → append; P9 AGGREGATE only after both gates; forbidden edges enumerated; `verify_dependency_order.py` exit=0.
+- **Group A = 27 queries (RQ + V1..V10c); Group B = 22 queries (C1a..C1l, C2a/b, C3a, C4a..C4h); 49 total.** Every query hash verified: **49/49 MATCH** (hardened `verify_query_hashes.py`).
 
-## ۵) Hash manifest
+## ۵) Types of verification actually performed (all offline)
 
-`PHASE_02/SHA256SUMS-PHASE_02.txt` (six entries; byte-wise sorted; self-excluded; `0e7ce651…`). Frozen pins: `audit/evidence/PHASE_02_R4/frozen/FROZEN_PINS.sha256`. Diff: `b95da4fb…`.
+| # | Method | Result |
+|---|---|---|
+| 1 | `sha256sum -c PHASE_02/SHA256SUMS-PHASE_02.txt` | 6× OK, exit=0 (`verification-manifest-check.txt`) |
+| 2 | `verify_query_hashes.py` on the spec | `code blocks 49 = recorded 49 = expected 49; MATCH 49/49; integrity OK`, exit=0 (`verification-query-hashes.txt`) |
+| 3 | `verify_query_syntax.py` (pglast/libpg_query v8.9, PG17 grammar) | 49/49 parsed, 0 failures (`verification-query-syntax.txt`) |
+| 4 | `verify_dependency_order.py` (§۰-ز DAG) | 12 nodes/21 edges acyclic; exit=0 (`verification-dependency-order.txt`) |
+| 5 | forbidden-construct scan | no md5/string_agg/role_*_grants in query lines (`forbidden-construct-scan.txt`) |
+| 6 | frozen pins — worktree **and fresh `git clone` of this branch** | **7/7 OK** (`frozen-artifacts.txt`) |
+| 7 | pre-R3 baseline identity (reverse-apply committed R3 diff) | composite `8412203e478cac00d3ef6dd29bce5d6b1925ba800bf656b9304be0c2271bdca4`; 6/6 byte-identical (`pre-r3-baseline.txt`) |
+| 8 | diff reproduction f8e742e→a11cee3 (`patch -p1` on pristine `git archive f8e742e`) | clean; **21/21 files byte-identical to HEAD** (`verification-diff-repro.txt`) |
 
-## ۶) Test commands and real outputs
+**No database was connected. No SQL was executed. No gate/drill/restore/comparison was run. No fabricated outputs exist.**
 
-| Command | Output (real) |
-|---|---|
-| `cd PHASE_02 && sha256sum -c SHA256SUMS-PHASE_02.txt` | 6× `OK`, `exit=0` (`verification-manifest-check.log`) |
-| `python3 audit/evidence/PHASE_02_R4/verify_query_hashes.py PHASE_02/T_INDEPENDENT_GATE_SPEC.md` | `MATCH 32/32`, `exit=0` (`verification-query-hashes.log`) |
-| `patch -p1 < audit/evidence/PHASE_02_R4/PHASE_02_REMEDIATION_R3.diff` on pre-R3 snapshot | clean; 6/6 files `cmp`-equal to live PHASE_02/ (`verification-diff-repro.log`) |
-| `cd audit/evidence/PHASE_02_R4/frozen && sha256sum -c FROZEN_PINS.sha256` | 7× `OK` (see frozen-artifacts.log values) |
+## ۶) Unresolved findings
 
-**No operational tests were run. No test framework was executed against any live system. No fabricated outputs exist.**
+See `audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md` — R4 items carried (renumbered R4-1..R4-15), R5-F1..F12 and R6-F1..F8 dispositions added. **Nothing is closed** except the evidence-handling defects that are verifiable from this repository itself (REPRODUCE.log tracked; 7/7 reproducible). Closure of every finding requires the independent verdict **and** an Owner ruling. ERRATA-R14/R15/R16 remain OPEN; D1–D13 UNDECIDED; OARs PENDING_OWNER.
 
-## ۷) Unresolved findings (this PR closes none of them)
+## ۷) Security implications
 
-See `audit/evidence/PHASE_02_R4/UNRESOLVED_FINDINGS.md`. Critical: ERRATA-R14/R15/R16 OPEN · D1–D13 UNDECIDED · OAR-01/18/20/21/22/23 required before any gate; OAR-02..17/19 future prerequisites; OAR-24 only if Prod comparisons wanted (Group B stays BLOCKED) · independent auditor verdict does not exist · trust_bootstrap unregistered · Reviewer (human/external) undesignated · no owner authorization for any gate/H1/T/Prod.
-
-## ۸) Security implications
-
-- Zero secrets/keys/tokens/credentials committed (staged-path inventory reviewed; no `.env`, `*.pem`, `*.key`, dumps, `psql` histories; only policy text mentions `PGPASSWORD` as unsupported).
+- Zero secrets/keys/tokens/credentials in this PR (tracked-path inventory reviewed; only policy prose mentions `PGPASSWORD` as unsupported; no `.env`, dumps, psql histories).
+- The two PATs exposed in chat on 2026-12-24 remain unrotated; **rotation is an Owner action — never requested through this channel again.**
 - Documentation-only: no runtime, dependency, permission, or infrastructure change; no deployment surface introduced.
-- Connected apps (google_drive/supabase) not used; no Production/Supabase calls.
-- Sign-off mechanism requires real fingerprints + out-of-band verification before P0; ChatGPT cannot sign.
+- Connected apps (Google Drive / Supabase) were **not** used; no Production/Supabase calls.
 
-## ۹) Owner authorization requirements (per change)
+## ۸) Owner authorization requirements (per change)
 
 | Action | Authorization needed |
 |---|---|
-| Merge this PR | Owner decision (after independent auditor verdict). Agent never merges. |
-| Any T/H1/Production step | Explicit Owner authorization per gate (OAR-01/18/20/21… list) |
-| Prod read-only verification | Owner license for Group A (OAR-15) and/or Group B (OAR-24) |
-| Frozen artifact modification | Explicit Owner authorization + re-audit; none is granted here |
+| **Push** of this branch to origin (5 commits ahead) | Owner (explicit command; agent cannot/does not push) |
+| **Merge** of PR #1 | Owner decision — only after independent auditor verdict; agent never merges |
+| Any T/H1/Production step | Explicit Owner authorization per gate (OAR-01/15/18/20/21… list); OAR-21 reviewer designation mandatory |
+| Prod read-only verification | Owner license for Group A (OAR-15) and/or Group B (OAR-24; scope must name the new query set + SHA-256 comparison rule) |
+| Frozen artifact modification | Explicit Owner authorization + re-audit; none granted or implied |
 | Secret rotation / credential events | Owner authorization + immediate revocation channel |
 | Default-branch pushes / protection changes | Prohibited to this agent; Owner only |
 
+## ۹) History (kept for audit traceability)
+
+- **R4** — delivered ddfa1de→a0e7abb→f8e742e; audited 2026-12-24 → verdict **NEEDS REMEDIATION** (items R5-F1..F12); raw `.log` evidence gitignored (silently dropped REPRODUCE.log → R4's "7/7" claim was not clone-reproducible); pre-R3 baseline identity undocumented.
+- **R5** — remediation initially committed on superseded branch `remediation/r5-phase02-evidence` (65c7b83/a62d808); **cherry-picked** onto this branch as f8523f4/ddf3475 per audit instruction ("delivery must be on the existing PR branch"). Branch `remediation/r5-phase02-evidence` is redundant and must not be merged.
+- **R6** (this state) — second-round items 1–6 applied (901e164, a11cee3); REPRODUCE.log tracked (46b8b7f); R4 `.log` evidence renamed to tracked `.txt` with historical banners; pre-R3 baseline identity recorded; verifier hardened; packet/findings/checklist/changelog updated.
+
 ## ۱۰) Next recommended action
 
-1. ✅ Owner-provided write PAT pushed `remediation/r4-phase02-evidence`; PR #1 opened targeting `main` (do-not-merge by authoring agent).
-2. Independent auditor reviews the actual PR diff + `audit/evidence/PHASE_02_R4/**` (not the summary).
-3. After verdict, Owner rules on merge; only thereafter may gate-specific OAR steps begin.
+1. **Owner**: rotate the two exposed PATs; rule on whether anyone pushes this branch (command in §header); it stays unpushed until then.
+2. **Independent auditor**: review the actual PR #1 diff + `audit/evidence/PHASE_02_R5/**` (not this summary) and issue a re-verdict.
+3. Only after a non-blocking verdict may the Owner rule on merge; gate-specific OAR steps begin only thereafter.
 
-**Until then: H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN.**
+**Until then: H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN · MERGE = NOT AUTHORIZED.**
