@@ -1,11 +1,12 @@
-# forbidden-construct-scan.txt — PHASE_02_R6 (2026-12-24, commit a11cee3)
-# Query lines must contain no md5/string_agg/role_*_grants; prose prohibitions are expected.
+# forbidden-construct-scan.txt — PHASE_02_R7 (2026-12-25)
+# Query lines must contain no md5/string_agg/role_*_grants and no non-'PUBLIC' PUBLIC pseudo-role.
 
---- occurrences inside query lines (must be empty):
-NONE — query texts clean
---- ⟦SCH⟧/⟦TBL⟧/⟦COL⟧ markers (must be exactly C2a/C2b/C3a):
-135:C2a | SELECT min(⟦COL:pk⟧) AS lo, max(⟦COL:pk⟧) AS hi, count(*) FROM ⟦SCH:schema⟧.⟦TBL:table⟧;
-136:C2b | SELECT row_to_json(t)::text FROM (SELECT * FROM ⟦SCH:schema⟧.⟦TBL:table⟧ WHERE ⟦COL:pk⟧ BETWEEN :'lo' AND :'hi' ORDER BY ⟦COL:pk⟧) t;
-137:C3a | SELECT count(*) FILTER (WHERE ⟦COL:pk⟧ < :'b0') AS bucket_0, count(*) FILTER (WHERE ⟦COL:pk⟧ >= :'b0' AND ⟦COL:pk⟧ < :'b1') AS bucket_1, count(*) AS total FROM ⟦SCH:schema⟧.⟦TBL:table⟧;
---- Group A lines with markers (must be empty):
-NONE in Group A
+--- md5/string_agg/role_*_grants inside query lines (must be NONE):
+NONE
+--- case-variant or bare public pseudo-role in query lines (must be NONE):
+NONE
+--- static regression check output:
+has_*_privilege quoted role literals checked: 19
+query lines checked: 49
+PUBLIC spelling regression check: OK (all spellings exactly 'PUBLIC'; grantee = 0 integer form)
+exit=0

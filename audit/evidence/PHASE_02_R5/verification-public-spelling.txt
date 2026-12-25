@@ -1,0 +1,10 @@
+# verification-public-spelling.txt — PHASE_02_R7 (2026-12-25)
+# Static regression check (binding) enforcing exact PostgreSQL-supported PUBLIC pseudo-role
+# spelling ('PUBLIC') in every has_*_privilege call in the spec; rejects case variations,
+# bare-word'public' pseudo-role arguments, and string-literal grantee comparisons.
+# Negative case self-test: spec with "has_table_privilege('public', ...)" -> FAIL exit=1 (verified).
+
+has_*_privilege quoted role literals checked: 19
+query lines checked: 49
+PUBLIC spelling regression check: OK (all spellings exactly 'PUBLIC'; grantee = 0 integer form)
+exit=0

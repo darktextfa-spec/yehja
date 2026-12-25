@@ -1,5 +1,5 @@
-# verification-manifest-check.txt — PHASE_02_R6 (2026-12-24, final bytes, commit a11cee3)
-# byte-wise filename order; covers exactly the six canonical docs; rebuilt AFTER last content change.
+# verification-manifest-check.txt — PHASE_02_R7 (2026-12-25, final bytes)
+# SHA256SUMS rebuilt AFTER the last PHASE_02 content change; byte-wise filename order; covers exactly the six docs.
 
 BASELINE_VERIFICATION.md: OK
 CONTROLLED_T_EXECUTION_PLAN.md: OK

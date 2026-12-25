@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-# verify_query_syntax.py — PHASE_02_R5 evidence helper (documentation-only audit aid)
+# verify_query_syntax.py — PHASE_02_R5/R7 evidence helper (documentation-only audit aid)
 # REAL syntax validation of every §۰-ج query using libpg_query (pglast) — no database is connected.
+# Run under BOTH pinned parser environments to record per-version grammar results:
+#   /tmp/venv-pg16  -> pglast 6.17  (libpg_query PostgreSQL 16.1)  -> verification-query-syntax-pg16.txt
+#   /tmp/venv-pg17  -> pglast 7.25  (libpg_query PostgreSQL 17.7)  -> verification-query-syntax-pg17.txt
+# The grammar label is auto-detected via pglast.get_postgresql_version(); nothing is asserted about
+# any server version beyond what libpg_query reports. NO database is connected at any point.
 # psql-only constructs are normalized exactly the way the spec's runner contract specifies:
 #   :'name'      (psql quoted literal)      -> 'name'
 #   ⟦SCH:schema⟧ (identifier placeholder)   -> _sch   (matches allowlist regex ^[a-z_][a-z0-9_]{0,62}$)
 #   ⟦TBL:table⟧  (identifier placeholder)   -> _tbl   (matches allowlist regex ^[a-z_][a-z0-9_]{0,62}$)
 #   ⟦COL:pk⟧     (identifier placeholder)   -> _pk    (matches allowlist regex)
-# Any query that fails to parse with PostgreSQL 17 grammar is a hard failure (exit 1).
+# Any query that fails to parse is a hard failure (exit 1).
 import re
 import sys
 
@@ -15,6 +20,9 @@ try:
 except ImportError:
     print("FATAL: pglast (libpg_query) not importable — refusing to claim syntax validation")
     sys.exit(2)
+
+PG_VER = pglast.get_postgresql_version()
+print(f"parser: pglast {pglast.__version__} (libpg_query PostgreSQL {PG_VER[0]}.{PG_VER[1]} grammar)")
 
 path = sys.argv[1] if len(sys.argv) > 1 else "PHASE_02/T_INDEPENDENT_GATE_SPEC.md"
 text = open(path, encoding="utf-8").read()
@@ -92,5 +100,5 @@ for k in sorted(code_q, key=lambda s: (len(s), s)):
     print(f"{'PASS' if ok else 'FAIL'} {k:4} {detail}")
     failures += not ok
 print()
-print(f"queries parsed: {len(code_q)} | failures: {failures} | pglast {pglast.__version__} (libpg_query grammar)")
+print(f"queries parsed: {len(code_q)} | failures: {failures} | pglast {pglast.__version__} (libpg_query PostgreSQL {PG_VER[0]}.{PG_VER[1]} grammar)")
 sys.exit(0 if failures == 0 else 1)

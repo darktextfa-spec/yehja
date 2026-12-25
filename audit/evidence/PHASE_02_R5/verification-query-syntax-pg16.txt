@@ -1,0 +1,58 @@
+# verification-query-syntax-pg16.txt — PHASE_02_R7 (2026-12-25)
+# REAL parse of every §۰-ج query with an INDEPENDENT PostgreSQL 16 grammar parser.
+# Environment: /tmp/venv-pg16 — pglast 6.17 (libpg_query PostgreSQL 16.1). NO database connected.
+# Method: same runner-style normalization as verification-query-hashes.txt (string-literal-aware).
+
+parser: pglast v6.17 (libpg_query PostgreSQL 16.1 grammar)
+PASS RQ   parsed 1 stmt
+PASS V1   parsed 1 stmt
+PASS V2   parsed 1 stmt
+PASS V3   parsed 1 stmt
+PASS V5   parsed 1 stmt
+PASS V7   parsed 1 stmt
+PASS V8   parsed 1 stmt
+PASS C1a  parsed 1 stmt
+PASS C1b  parsed 1 stmt
+PASS C1c  parsed 1 stmt
+PASS C1d  parsed 1 stmt
+PASS C1e  parsed 1 stmt
+PASS C1f  parsed 1 stmt
+PASS C1g  parsed 1 stmt
+PASS C1h  parsed 1 stmt
+PASS C1i  parsed 1 stmt
+PASS C1j  parsed 1 stmt
+PASS C1k  parsed 1 stmt
+PASS C1l  parsed 1 stmt
+PASS C2a  parsed 1 stmt
+PASS C2b  parsed 1 stmt
+PASS C3a  parsed 1 stmt
+PASS C4a  parsed 1 stmt
+PASS C4b  parsed 1 stmt
+PASS C4c  parsed 1 stmt
+PASS C4d  parsed 1 stmt
+PASS C4e  parsed 1 stmt
+PASS C4g  parsed 1 stmt
+PASS C4h  parsed 1 stmt
+PASS V4a  parsed 1 stmt
+PASS V4b  parsed 1 stmt
+PASS V4c  parsed 1 stmt
+PASS V4d  parsed 1 stmt
+PASS V4e  parsed 1 stmt
+PASS V4f  parsed 1 stmt
+PASS V4g  parsed 1 stmt
+PASS V4h  parsed 1 stmt
+PASS V5m  parsed 1 stmt
+PASS V5q  parsed 1 stmt
+PASS V6a  parsed 1 stmt
+PASS V6b  parsed 1 stmt
+PASS V9a  parsed 1 stmt
+PASS V9b  parsed 1 stmt
+PASS V9c  parsed 1 stmt
+PASS V9d  parsed 1 stmt
+PASS V9e  parsed 1 stmt
+PASS V10a parsed 1 stmt
+PASS V10b parsed 1 stmt
+PASS V10c parsed 1 stmt
+
+queries parsed: 49 | failures: 0 | pglast v6.17 (libpg_query PostgreSQL 16.1 grammar)
+exit=0
