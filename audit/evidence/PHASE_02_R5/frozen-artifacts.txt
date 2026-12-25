@@ -13,6 +13,10 @@ region_v5.21-errata_backup.sh: OK
 HOST-ENVIRONMENT.md: OK
 fresh-clone exit=0
 
+R8 addendum (2026-12-25, fresh clone /tmp/r8-clone at dae275045c3f3287b5d8dbcefce58e0c873cf6fa):
+sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK (all pins above); git log -3 = dae2750/e7f38b8/483bc0c;
+PHASE_01 diff f8e742e..dae2750 empty; Phase 01 accepted artifacts untouched.
+
 IMPORTANT DISCLOSURE (R6, 2026-12-24):
 The R4 delivery committed six of the seven preservation copies but NOT REPRODUCE.log:
 the repository .gitignore (*.log) caused the R4 `git add` to silently skip it, so the
