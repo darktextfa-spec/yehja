@@ -1,14 +1,11 @@
-# verification-manifest-check.txt — PHASE_02_R8 (2026-12-25, final bytes)
-# SHA256SUMS rebuilt AFTER the last PHASE_02 content change (T_INDEPENDENT_GATE_SPEC.md:
-# CRITICAL-01 'PUBLIC' -> 'public' fix; R8 note prepended; XR-DEF-3 inline example fixed;
-# V4d/V5/V5m/V5q/V6a/V6b/V7/V8/C4d hash lines recomputed). Byte-wise filename order; six docs.
-
+# verification-manifest-check.txt — PHASE_02_R9 (2026-12-25)
+# Rebuilt AFTER the last PHASE_02 change (R9 spec edit: V3/V9e repair). sha256sum -c output:
+# spec sha256: b78f06d21070fcb288f455fa19a1044007e559847b114843a0e5a22eb2be12de
+# manifest sha256: 94881b6e861f0f9e0ccf2c0f06f21123029082949b943e0321f19bf92780cc24
 BASELINE_VERIFICATION.md: OK
 CONTROLLED_T_EXECUTION_PLAN.md: OK
 N1_N145_READINESS_MATRIX.md: OK
 OWNER_DECISIONS_AND_RISK_REGISTER.md: OK
 PHASE_02_READINESS_REPORT.md: OK
 T_INDEPENDENT_GATE_SPEC.md: OK
-exit=0
-
-manifest sha256: 656a5c10c5f128fa0c853850aa9c5d12d1f989385e360842cfa17f8ce4a5854f
+6/6 OK, exit=0

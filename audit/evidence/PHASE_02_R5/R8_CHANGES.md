@@ -1,3 +1,5 @@
+> **R9 (2026-12-25): finding R8-F2 is now REPAIRED at query level** — see `R9_CHANGES.md`. The repair (V9e `reachable ... WHERE m.via_inherit OR m.via_set`; V3 new `usable` CTE) was applied, re-verified on fresh isolated local clusters (PG16.16/PG17.12), and NEG-OWN-9 now passes mechanically in both engines. This file's R8 content is kept for history; the runtime evidence files `verification-runtime-pg16.txt` / `-pg17.txt` have been **regenerated** (superseding the R8-era contents).
+
 # R8_CHANGES — fourth-round correction (CRITICAL-01/CRITICAL-02 from independent-audit REJECT of R7) (2026-12-25)
 
 Independent audit at HEAD `e7f38b86b6e068ddf5c0fe211444d1196318ffd4` **REJECTED** R7 (CRITICAL-01: wrong PUBLIC pseudo-role spelling; CRITICAL-02: no runtime proof). This document records the R8 correction. The branch remains `remediation/r4-phase02-evidence`; **no merge; H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED.** N1–N145 unchanged (146 rows; 133/5/8). D1–D13 UNDECIDED.

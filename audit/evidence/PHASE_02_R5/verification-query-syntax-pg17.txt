@@ -1,7 +1,7 @@
-# verification-query-syntax-pg17.txt — PHASE_02_R8 (2026-12-25)
+# verification-query-syntax-pg17.txt — PHASE_02_R9 (2026-12-25)
 # REAL parse of every §۰-ج query with an INDEPENDENT PostgreSQL 17 grammar parser.
 # Environment: /tmp/venv-pg17 — pglast 7.25 (libpg_query PostgreSQL 17.7 grammar). NO database connected.
-# R8: re-run after CRITICAL-01 query-text change ('PUBLIC' -> 'public'). Real output below.
+# R9: re-run after the V3/V9e query-text change (R8-F2 repair). Real output below.
 
 parser: pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
 PASS RQ   parsed 1 stmt
@@ -55,4 +55,3 @@ PASS V10b parsed 1 stmt
 PASS V10c parsed 1 stmt
 
 queries parsed: 49 | failures: 0 | pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
-exit=0

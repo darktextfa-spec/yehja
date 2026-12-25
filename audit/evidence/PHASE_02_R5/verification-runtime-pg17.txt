@@ -1,9 +1,9 @@
-# verification-runtime-pg17.txt — PHASE_02_R8 (2026-12-25)
-# CRITICAL-02 REAL runtime evidence. Isolated LOCAL throwaway cluster (initdb in /tmp),
+# verification-runtime-pg17.txt — PHASE_02_R9 (2026-12-25)
+# CRITICAL-02 + R8-F2/R9 REAL runtime evidence. Isolated LOCAL throwaway cluster (initdb in /tmp),
 # unix socket only (listen_addresses=''), NO TCP, NO Production/Supabase/Staging, NO network.
-# Cluster: /tmp/pglive/pg17 | socket /tmp/pglive | port 55444 | superuser 'postgres'
-# Fixture: audit/evidence/PHASE_02_R5/r8-fixture.sql (committed; reproducible in a local throwaway cluster)
-# Driver:  /tmp run-runtime.sh (commands echoed verbatim below; exit codes captured)
+# Cluster: fresh re-created initdb under /tmp/pglive/pg17data | socket /tmp/pglive | port 55444 | superuser 'postgres'
+# Fixtures: r8-fixture.sql (R8 regression, unchanged) + r9-fixture.sql (R9: ten mandatory membership scenarios)
+# Driver:  /tmp/run-runtime-r9.sh (commands echoed verbatim below; exit codes captured)
 
 $ PSQL -c SELECT version();
                                                version                                                
@@ -23,13 +23,25 @@ NOTICE:  database "r8test_stored" does not exist, skipping
 DROP DATABASE
 [exit=0]
 
+$ PSQL -c DROP DATABASE IF EXISTS r9a_db;
+NOTICE:  database "r9a_db" does not exist, skipping
+DROP DATABASE
+[exit=0]
+
 $ PSQL -c DROP SCHEMA IF EXISTS r8fix CASCADE;
 NOTICE:  schema "r8fix" does not exist, skipping
 DROP SCHEMA
 [exit=0]
 
+$ PSQL -c DROP SCHEMA IF EXISTS r9fix CASCADE;
+NOTICE:  schema "r9fix" does not exist, skipping
+DROP SCHEMA
+[exit=0]
+
 $ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r8_owner'"  # -> ""
 $ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r8_def'"  # -> ""
+$ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r9_a'"  # -> ""
+$ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r9_c2'"  # -> ""
 $ PSQL -c DROP ROLE IF EXISTS r8_owner, r8_inh, r8_set, r8_comb, r8_none, r8_mid, r8_deep;
 NOTICE:  role "r8_owner" does not exist, skipping
 NOTICE:  role "r8_inh" does not exist, skipping
@@ -43,6 +55,25 @@ DROP ROLE
 
 $ PSQL -c DROP ROLE IF EXISTS r8_def;
 NOTICE:  role "r8_def" does not exist, skipping
+DROP ROLE
+[exit=0]
+
+$ PSQL -c DROP ROLE IF EXISTS r9_a, r9_inh, r9_set, r9_both, r9_none, r9_s1, r9_s2, r9_i1, r9_i2, r9_alt, r9_b, r9_adm, r9_nopath, r9_c1, r9_c2;
+NOTICE:  role "r9_a" does not exist, skipping
+NOTICE:  role "r9_inh" does not exist, skipping
+NOTICE:  role "r9_set" does not exist, skipping
+NOTICE:  role "r9_both" does not exist, skipping
+NOTICE:  role "r9_none" does not exist, skipping
+NOTICE:  role "r9_s1" does not exist, skipping
+NOTICE:  role "r9_s2" does not exist, skipping
+NOTICE:  role "r9_i1" does not exist, skipping
+NOTICE:  role "r9_i2" does not exist, skipping
+NOTICE:  role "r9_alt" does not exist, skipping
+NOTICE:  role "r9_b" does not exist, skipping
+NOTICE:  role "r9_adm" does not exist, skipping
+NOTICE:  role "r9_nopath" does not exist, skipping
+NOTICE:  role "r9_c1" does not exist, skipping
+NOTICE:  role "r9_c2" does not exist, skipping
 DROP ROLE
 [exit=0]
 
@@ -86,6 +117,55 @@ CREATE TABLE
 RESET
 === r8-fixture: databases (created by the driver via psql -c, autocommit) ===
 === r8-fixture: done ===
+[exit=0]
+
+$ PSQL -f /home/user/r4-clone/audit/evidence/PHASE_02_R5/r9-fixture.sql
+=== r9-fixture: roles ===
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+=== r9-fixture: grants ===
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+=== r9-fixture: objects owned by r9_a ===
+CREATE SCHEMA
+CREATE TABLE
+ALTER TABLE
+CREATE FUNCTION
+ALTER FUNCTION
+CREATE TYPE
+ALTER TYPE
+=== r9-fixture: object owned by r9_c2 (cycle) ===
+CREATE TABLE
+ALTER TABLE
+=== r9-fixture: done ===
+[exit=0]
+
+$ PSQL -c CREATE DATABASE r9a_db OWNER r9_a;
+CREATE DATABASE
 [exit=0]
 
 $ PSQL -c CREATE DATABASE r8test;
@@ -193,7 +273,8 @@ $ psql ... -c "<V4d as written in spec>"
 ---------+----------+----------+------------------+-----------------
  r8fix   | f_r8     |        0 | f                | builtin_default
  r8fix   | f_stored |        0 | f                | stored_acl
-(2 rows)
+ r9fix   | f_r9     |        0 | f                | builtin_default
+(3 rows)
 
 [exit=0]
 
@@ -207,9 +288,11 @@ $ psql ... -c "<V4f as written in spec>"
  r8test        | TEMPORARY      | builtin_default
  r8test_stored | CONNECT        | stored_acl
  r8test_stored | TEMPORARY      | stored_acl
+ r9a_db        | CONNECT        | builtin_default
+ r9a_db        | TEMPORARY      | builtin_default
  template0     | CONNECT        | stored_acl
  template1     | CONNECT        | stored_acl
-(8 rows)
+(10 rows)
 
 [exit=0]
 
@@ -441,22 +524,9 @@ SET
 
 --- SET ROLE r8_none; V9e (current_user base) ---
 SET
-     base     | owner_role |  domain  |       obj        | reach_class 
---------------+------------+----------+------------------+-------------
- current_user | r8_owner   | function | r8fix.f_r8/0     | SET_ONLY
- current_user | r8_owner   | function | r8fix.f_revoke/0 | SET_ONLY
- current_user | r8_owner   | function | r8fix.f_stored/0 | SET_ONLY
- current_user | r8_owner   | relation | r8fix.s_r8       | SET_ONLY
- current_user | r8_owner   | relation | r8fix.t_def      | SET_ONLY
- current_user | r8_owner   | relation | r8fix.t_r8       | SET_ONLY
- current_user | r8_owner   | schema   | r8fix            | SET_ONLY
- current_user | r8_owner   | type     | r8fix._t_def     | SET_ONLY
- current_user | r8_owner   | type     | r8fix._t_r8      | SET_ONLY
- current_user | r8_owner   | type     | r8fix._ty_r8     | SET_ONLY
- current_user | r8_owner   | type     | r8fix.t_def      | SET_ONLY
- current_user | r8_owner   | type     | r8fix.t_r8       | SET_ONLY
- current_user | r8_owner   | type     | r8fix.ty_r8      | SET_ONLY
-(13 rows)
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
 
 [exit=0]
 
@@ -497,12 +567,391 @@ SET
 
 --- SET ROLE r8_none; V3 ---
 SET
-     base     | rolname  | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
---------------+----------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
- current_user | r8_owner | f        | f            | f             | f           | f              | f           | f             | f                |         1 |           1
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- R9 membership reachability — V3/V9e as written in spec (ten scenarios) ---
+$ PSQL -c SELECT ro.rolname AS member, rn.rolname AS role, m.inherit_option, m.set_option, m.admin_option FROM pg_auth_members m JOIN pg_roles ro ON ro.oid = m.member JOIN pg_roles rn ON rn.oid = m.roleid WHERE rn.rolname LIKE 'r9_%' OR ro.rolname LIKE 'r9_%' ORDER BY 1,2;
+ member  | role  | inherit_option | set_option | admin_option 
+---------+-------+----------------+------------+--------------
+ r9_adm  | r9_a  | f              | f          | t
+ r9_alt  | r9_a  | f              | t          | f
+ r9_alt  | r9_b  | t              | f          | f
+ r9_b    | r9_a  | t              | f          | f
+ r9_both | r9_a  | t              | t          | f
+ r9_c1   | r9_c2 | t              | t          | f
+ r9_i1   | r9_i2 | t              | f          | f
+ r9_i2   | r9_a  | t              | f          | f
+ r9_inh  | r9_a  | t              | f          | f
+ r9_none | r9_a  | f              | f          | f
+ r9_s1   | r9_s2 | f              | t          | f
+ r9_s2   | r9_a  | f              | t          | f
+ r9_set  | r9_a  | f              | t          | f
+(13 rows)
+
+[exit=0]
+
+--- object ownership (r9_a / r9_c2) ---
+$ PSQL -c SELECT r.rolname AS owner_role, 'relation' AS domain, n.nspname || '.' || c.relname AS obj FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE r.rolname LIKE 'r9_%' AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,3;
+ owner_role |  domain  |     obj     
+------------+----------+-------------
+ r9_a       | relation | r9fix.t_r9
+ r9_c2      | relation | r9fix.t_cyc
+(2 rows)
+
+[exit=0]
+
+--- V9e (as written) per r9 role — expected reach_class in column 5 ---
+--- SET ROLE r9_inh; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class  
+--------------+------------+----------+--------------+--------------
+ current_user | r9_a       | database | r9a_db       | INHERIT_ONLY
+ current_user | r9_a       | function | r9fix.f_r9/0 | INHERIT_ONLY
+ current_user | r9_a       | relation | r9fix.t_r9   | INHERIT_ONLY
+ current_user | r9_a       | schema   | r9fix        | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix._t_r9  | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix._ty_r9 | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix.t_r9   | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix.ty_r9  | INHERIT_ONLY
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_set; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_a       | database | r9a_db       | SET_ONLY
+ current_user | r9_a       | function | r9fix.f_r9/0 | SET_ONLY
+ current_user | r9_a       | relation | r9fix.t_r9   | SET_ONLY
+ current_user | r9_a       | schema   | r9fix        | SET_ONLY
+ current_user | r9_a       | type     | r9fix._t_r9  | SET_ONLY
+ current_user | r9_a       | type     | r9fix._ty_r9 | SET_ONLY
+ current_user | r9_a       | type     | r9fix.t_r9   | SET_ONLY
+ current_user | r9_a       | type     | r9fix.ty_r9  | SET_ONLY
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_both; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_a       | database | r9a_db       | COMBINED
+ current_user | r9_a       | function | r9fix.f_r9/0 | COMBINED
+ current_user | r9_a       | relation | r9fix.t_r9   | COMBINED
+ current_user | r9_a       | schema   | r9fix        | COMBINED
+ current_user | r9_a       | type     | r9fix._t_r9  | COMBINED
+ current_user | r9_a       | type     | r9fix._ty_r9 | COMBINED
+ current_user | r9_a       | type     | r9fix.t_r9   | COMBINED
+ current_user | r9_a       | type     | r9fix.ty_r9  | COMBINED
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_none; V9e (expect: see R9_CHANGES.md) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_s1; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_a       | database | r9a_db       | SET_ONLY
+ current_user | r9_a       | function | r9fix.f_r9/0 | SET_ONLY
+ current_user | r9_a       | relation | r9fix.t_r9   | SET_ONLY
+ current_user | r9_a       | schema   | r9fix        | SET_ONLY
+ current_user | r9_a       | type     | r9fix._t_r9  | SET_ONLY
+ current_user | r9_a       | type     | r9fix._ty_r9 | SET_ONLY
+ current_user | r9_a       | type     | r9fix.t_r9   | SET_ONLY
+ current_user | r9_a       | type     | r9fix.ty_r9  | SET_ONLY
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_i1; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class  
+--------------+------------+----------+--------------+--------------
+ current_user | r9_a       | database | r9a_db       | INHERIT_ONLY
+ current_user | r9_a       | function | r9fix.f_r9/0 | INHERIT_ONLY
+ current_user | r9_a       | relation | r9fix.t_r9   | INHERIT_ONLY
+ current_user | r9_a       | schema   | r9fix        | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix._t_r9  | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix._ty_r9 | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix.t_r9   | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix.ty_r9  | INHERIT_ONLY
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_alt; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_a       | database | r9a_db       | COMBINED
+ current_user | r9_a       | function | r9fix.f_r9/0 | COMBINED
+ current_user | r9_a       | relation | r9fix.t_r9   | COMBINED
+ current_user | r9_a       | schema   | r9fix        | COMBINED
+ current_user | r9_a       | type     | r9fix._t_r9  | COMBINED
+ current_user | r9_a       | type     | r9fix._ty_r9 | COMBINED
+ current_user | r9_a       | type     | r9fix.t_r9   | COMBINED
+ current_user | r9_a       | type     | r9fix.ty_r9  | COMBINED
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_adm; V9e (expect: see R9_CHANGES.md) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_nopath; V9e (expect: see R9_CHANGES.md) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_c1; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_c2      | relation | r9fix.t_cyc  | COMBINED
+ current_user | r9_c2      | type     | r9fix._t_cyc | COMBINED
+ current_user | r9_c2      | type     | r9fix.t_cyc  | COMBINED
+(3 rows)
+
+[exit=0]
+
+--- SET ROLE r9_c2; V9e (expect: see R9_CHANGES.md) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- superuser context; V9e — expect 0 rows ---
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- V3 (as written) per r9 role ---
+--- SET ROLE r9_inh; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | t           | f             | f                |         1 |           1
 (1 row)
 
 [exit=0]
+
+--- SET ROLE r9_set; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | f           | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_both; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | t           | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_none; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_s1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | f           | t             | f                |         2 |           1
+ current_user | r9_s2   | f        | f            | f             | f           | f              | f           | t             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r9_i1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | t           | f             | f                |         2 |           1
+ current_user | r9_i2   | f        | f            | f             | f           | f              | t           | f             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r9_alt; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | t           | t             | f                |         1 |           2
+ current_user | r9_b    | f        | f            | f             | f           | f              | t           | f             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r9_adm; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | f           | f             | t                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_nopath; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_c1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+ current_user | r9_c2   | f        | f            | f             | f           | f              | t           | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_c2; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_option | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- R9-ASSERT NEG-OWN-9 (mechanical): V9e zero rows for r9_none ---
+SET
+ v9e_rows_r9_none 
+------------------
+                0
+(1 row)
+
+[exit=0]
+
+--- R9-ASSERT NEG-OWN-9 (mechanical): V3 zero rows for r9_none ---
+SET
+ v3_rows_r9_none 
+-----------------
+               0
+(1 row)
+
+[exit=0]
+
+--- R9-ASSERT comb/inh/set reachability (mechanical) ---
+--- SET ROLE r9_inh; V9e rows grouped by reach_class ---
+SET
+ reach_class  | count 
+--------------+-------
+ INHERIT_ONLY |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_set; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ SET_ONLY    |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_both; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ COMBINED    |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_alt; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ COMBINED    |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_s1; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ SET_ONLY    |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_i1; V9e rows grouped by reach_class ---
+SET
+ reach_class  | count 
+--------------+-------
+ INHERIT_ONLY |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_adm; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_nopath; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_c1; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ COMBINED    |     3
+(1 row)
+
+[exit=0]
+
+--- R9 scenario 10: PostgreSQL FORBIDS a membership cycle (expected ERROR, captured as evidence) ---
+ERROR:  role "r9_c1" is a member of role "r9_c2"
+[exit=1]  (expected [exit=1]: server rejects the cyclic grant; infinite recursion cannot occur)
 
 --- CRITICAL-01 runtime defect demonstration: 'PUBLIC' (old, broken spelling) — all must ERROR ---
 $ psql ... -c "SELECT has_function_privilege('PUBLIC', 'r8fix.f_r8()'::regprocedure, 'EXECUTE');"
