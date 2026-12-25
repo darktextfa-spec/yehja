@@ -4,13 +4,13 @@
 **Branch:** `remediation/r4-phase02-evidence` (dedicated per-cycle branch; never `main`) · **Pull Request:** #1 — https://github.com/darktextfa-spec/yehja/pull/1 (open; do not merge)
 **Base branch:** `main` · **Base commit SHA:** `3bd97e17395e06d895510473529a39b747294364`
 **Audited HEAD (R4 delivery tip):** `f8e742e726a5dc753c2f8052eca79315072e4cde`
-**Evidence-sync commit (R4/R6 evidence + docs):** `dc81b7f5861c7703c7bfef04f284e2f0ec78e430` — `f8e742e…dc81b7f` = **29 files, +1705/−90**. This packet landed as the immediately following tip commit and contains no PHASE_02 content; **branch tip is 7 commits ahead of origin, NOT pushed** (push = Owner only). Exact tip: `git rev-parse HEAD`.
+**Evidence-sync commit (R4/R6 evidence + docs):** `dc81b7f5861c7703c7bfef04f284e2f0ec78e430` — `f8e742e…dc81b7f` = **29 files, +1705/−90**This packet landed as the immediately following tip commit and contains no PHASE_02 content. **PUSHED TO ORIGIN on 2026-12-25 (UTC) by explicit Owner instruction** — PR #1 updated accordingly. Exact tip: `git rev-parse HEAD`.
 **Commit chain `f8e742e…a11cee35…dc81b7f`:** `f8523f4e…` (R5 payload, cherry-picked from superseded `65c7b83`/`a62d808` onto this branch) → `ddf34750…` (R5 raw evidence as tracked `.txt`) → `46b8b7f6…` (frozen REPRODUCE.log tracked — gitignore had hidden it) → `901e164d…` (R6: second-round audit items 1–6 applied to spec + all six docs) → `a11cee35…` (R6: string_agg removed from V10a/b/c query texts; hashes recomputed; manifest rebuilt) → `dc81b7f5…` (R4 evidence tracked as .txt; findings/checklist/changelog synced to R6 reality)
 **Changed vs audited f8e742e:** 30 files, +1785/−162 at tip (`git diff --stat f8e742e..HEAD`)
 **Date (UTC):** 2026-12-24 · **Type:** documentation-remediation delivery · **Cycles:** R5 → R6 (second-round independent-audit remediation)
 **Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN · MERGE = NOT AUTHORIZED.** Nothing in this PR authorizes operational action.
 **Self-acceptance:** None. Final technical acceptance = independent auditor. Final operational authorization = Owner.
-**Push command (Owner only; do NOT request credentials in chat):** `git push origin remediation/r4-phase02-evidence` (from this branch; branch is 7 commits ahead of origin)
+**Push status: EXECUTED 2026-12-25 (UTC) on explicit Owner instruction** (`git push origin remediation/r4-phase02-evidence`; 8 commits incl. this status commit). Token used once, not stored in repo/config. **Rotation of this token is required — Owner action.** MERGE remains NOT AUTHORIZED.
 
 ---
 
@@ -106,7 +106,7 @@ See `audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md` — R4 items carried (re
 
 ## ۱۰) Next recommended action
 
-1. **Owner**: rotate the two exposed PATs; rule on whether anyone pushes this branch (command in §header); it stays unpushed until then.
+1. **Owner**: rotate the exposed PATs (2026-12-24 pair + 2026-12-25 push token). Branch is pushed; PR #1 awaits independent re-verdict.
 2. **Independent auditor**: review the actual PR #1 diff + `audit/evidence/PHASE_02_R5/**` (not this summary) and issue a re-verdict.
 3. Only after a non-blocking verdict may the Owner rule on merge; gate-specific OAR steps begin only thereafter.
 

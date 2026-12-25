@@ -2,7 +2,7 @@
 
 **Scope:** documentation-only remediation of the independent audit's NEEDS REMEDIATION verdict against R4 (2026-12-24). No operational action is taken or authorized. H1 = BLOCKED · T = BLOCKED · Production = FORBIDDEN.
 
-- [x] Delivery is on the existing PR #1 branch `remediation/r4-phase02-evidence` (R5 superseded-branch commits cherry-picked as f8523f4/ddf3475; R6 = 46b8b7f/901e164/a11cee3). **HEAD `a11cee353939e3bf30e7d20b6bd2540b6e27dc6e` — 5 ahead of origin; NOT pushed; push = Owner only.** `main` untouched; no force-push.
+- [x] Delivery is on the existing PR #1 branch `remediation/r4-phase02-evidence` (R5 superseded-branch commits cherry-picked as f8523f4/ddf3475; R6 = 46b8b7f/901e164/a11cee3). **HEAD pushed to origin 2026-12-25 (UTC) on explicit Owner instruction** (8 commits; PR #1 updated). Token used once, not stored; rotation = Owner action. `main` untouched; no force-push.
 - [x] No deletion or rewrite of R4 commits/fixes; R5 changes are additive/corrective only.
 - [x] **R5-F1:** acyclic manifest/attestation model in §۰-ز (M0/M1/gate_report/operator→reviewer→owner/M2/gate_report.append/AGGREGATE); scopes and exceptions enumerated; forbidden edges enumerated.
 - [x] **R5-F2:** V4a/V4b/V4c rebuilt from authoritative catalogs incl. PUBLIC ACLs (grantee=0, aclexplode); V4b view dependency removed; effective privileges covered (V5–V9).
