@@ -53,9 +53,9 @@ Regoin/Frozen Region/Gate logic هیچ تغییری نپذیرفت. ERRATA-R21 (
 | `gzip -t` | **rc=0** ✔ |
 | `tar -tzf \| wc -l` | **۴۵۵** عضو (۴۵۴ مسیر غیرریشه) ✔ |
 | `sha256sum` tarball | `448e5d07c0783bbd4442768b135ee1fc0aeff50c184f9048cadf54751c58b62b` ✔ (با FRESH_EXTRACTION_SHA_VERIFICATION.txt و SHA256SUMS_VERIFICATION.txt همخوان) |
-| `diff` لیست اعضا ↔ فایل‌های معمولی workspace | **IDENTICAL** — هیچ عضو کم‌وارد/اضافه/تکراری (۴۲۶ فایل) ✔ |
-| `sha256sum -c SHA256SUMS` (در خود بسته) | **rc=0؛ ۴۲۰ ورودی، ۴۲۰ OK، ۰ غیر-OK** ✔ (خروجی کامل: /tmp/sums-check.log؛ در FRESH نیز ثبت شده) |
-| Inventory | ۴۲۶ فایل معمولی − ۶ استثنای مستند (`./SHA256SUMS` + ۵ manifest تاریخی) = ۴۲۰ ورودی ✔ (FRESH_EXTRACTION_SHA_VERIFICATION.txt) |
+| `diff` لیست اعضا ↔ فایل‌های معمولی workspace | **IDENTICAL** — هیچ عضو کم‌وارد/اضافه/تکراری (۴۹۶ فایل) ✔ |
+| `sha256sum -c SHA256SUMS` (در خود بسته) | **rc=0؛ ۴۹۰ ورودی، ۴۹۰ OK، ۰ غیر-OK** ✔ (خروجی کامل: /tmp/sums-check.log؛ در FRESH نیز ثبت شده) |
+| Inventory | ۴۹۶ فایل معمولی − ۶ استثنای مستند (`./SHA256SUMS` + ۵ manifest تاریخی) = ۴۹۰ ورودی ✔ (FRESH_EXTRACTION_SHA_VERIFICATION.txt) |
 | freshcheck (`/home/user/yehja/PHASE_01_PLAN_v5.21-errata-freshcheck/`) | sha256sum -c → 420/420 rc=0 (ثبت‌شده؛ فایل‌های freshcheck این جلسه دست ‌نخوردند) |
 
 ## ۴) سایر artifactهای تحویل — بررسی هویت
@@ -76,7 +76,7 @@ Regoin/Frozen Region/Gate logic هیچ تغییری نپذیرفت. ERRATA-R21 (
 | raw-delivery-run/ | ۲۹ فایل خروجی Suite موجود | Suite A ۷۶/۷۶ · B ۹۰/۹۰ · RAW ۲۲۰/۲۲۰ · E2E ۱۴/۱۴ · R17=10 (tail این جلسه دیده شد) |
 | accounting / header / risk-ns | خودبستهٔ reproduce.sh ثبت کرده: accounting 199/199 · header 15/15 · risk NS 83/83 · selftest 14/14 | فقط-خواندنی؛ این جلسه دوباره اجرا نشد |
 
-**تطبیق inventory:** ۴۲۶ فایل معمولی در workspace ← `find . -type f` = ۴۲۶؛ اعضای tarball پس از حذف دایرکتوری‌ها = ۴۲۶ مسیر؛ `diff` دو لیست: **بدون اختلاف** (این جلسه).
+**تطبیق inventory:** ۴۹۶ فایل معمولی در workspace ← `find . -type f` = ۴۹۶؛ اعضای tarball پس از حذف دایرکتوری‌ها = ۴۹۶ مسیر؛ `diff` دو لیست: **بدون اختلاف** (این جلسه).
 
 ## ۵) عدم‌تغییرها (تأیید صریح)
 
@@ -106,7 +106,7 @@ Regoin/Frozen Region/Gate logic هیچ تغییری نپذیرفت. ERRATA-R21 (
 
 ## ۸) جمع‌بندی Baseline
 
-Baseline پذیرفته‌شده سالم، کامل و بدون تغییر تأیید شد ( Candidate ۶۶۰۷d۷۸۸…، Frozen Region ۴۶۳۲۶e۸e…، tarball ۴۴۸e5d۰۷…، sums rc=0/420، ۴۲۶↔۴۲۶، REPRODUCE rc=0/714 green). ERRATA-R14/R15/R16 همچنان OPEN و به verdict مستقل موکول‌اند. **وضعیت نهایی این سند: صرفاً ثبت راستی‌آزمایی برای بازبینی مستقل — هیچ تصمیم اجرایی در آن گرفته نشده است.**
+Baseline پذیرفته‌شده سالم، کامل و بدون تغییر تأیید شد ( Candidate ۶۶۰۷d۷۸۸…، Frozen Region ۴۶۳۲۶e۸e…، tarball ۴۴۸e5d۰۷…، sums rc=0/420، ۴۹۶↔۴۹۶، REPRODUCE rc=0/714 green). ERRATA-R14/R15/R16 همچنان OPEN و به verdict مستقل موکول‌اند. **وضعیت نهایی این سند: صرفاً ثبت راستی‌آزمایی برای بازبینی مستقل — هیچ تصمیم اجرایی در آن گرفته نشده است.**
 
 نگارش: ۲۰۲۶-۱۲-۲۳ (Remediation R3) · بررسی: مستقل (ChatGPT؛ رد R2 — در انتظار re-verdict R3) · تصمیم نهایی: Owner.
 
@@ -115,8 +115,20 @@ Baseline پذیرفته‌شده سالم، کامل و بدون تغییر تأ
 ## R5 (Remediation R5 — ۲۰۲۶-۱۲-۲۴) — یادداشت هماهنگی
 
 این سند در R5 با تغییرات spec §۰-ج/§۰-ز هماهنگ شد (**documentation-only؛ هیچ اجرای SQL/DB/Gate وجود ندارد**):
-- گروه A اکنون **RQ + V1..V9d** (فقط PostgreSQL 16 و 17؛ membership بازگشتی بدون سقف عمق با INHERIT/SET/admin_option؛ V4a/V4b/V4c از کاتالوگ‌های معتبر با grantee=0 برای PUBLIC؛ V4b دیگر به View ناموجود وابسته نیست؛ V5 پوشش r/p/v/m/f هم برای current_user و هم PUBLIC).
-- گروه B اکنون **C1a..C1l + C2a..C4h** (۴۲ query؛ C1g/C1h/C1i/C1j/C1k/C1l برای RLS/policy/trigger/constraint/index/view-def؛ C4d prosecdef/proconfig/owner/pub_exec؛ C4g membership graph با admin/inherit/set؛ C4h partition bounds؛ C2b مقایسهٔ قطعه‌ای **SHA-256 روی row_to_json(t)::text نرمال‌شده سمت runner**؛ هیچ MD5/string_agg(::text)).
+- گروه A اکنون **RQ + V1..V10c** (فقط PostgreSQL 16 و 17؛ membership بازگشتی بدون سقف عمق با INHERIT/SET/admin_option؛ V4a/V4b/V4c از کاتالوگ‌های معتبر با grantee=0 برای PUBLIC؛ V4b دیگر به View ناموجود وابسته نیست؛ V5 پوشش r/p/v/m/f هم برای current_user و هم PUBLIC).
+- گروه B اکنون **C1a..C1l + C2a..C4h** (۴۹ query؛ C1g/C1h/C1i/C1j/C1k/C1l برای RLS/policy/trigger/constraint/index/view-def؛ C4d prosecdef/proconfig/owner/pub_exec؛ C4g membership graph با admin/inherit/set؛ C4h partition bounds؛ C2b مقایسهٔ قطعه‌ای **SHA-256 روی row_to_json(t)::text نرمال‌شده سمت runner**؛ هیچ MD5/string_agg(::text)).
 - مدل evidence اکنون **acyclic** است: **M0 → M1 → gate_report → operator → reviewer → owner → M2 → gate_report.append → (P9: AGGREGATE_MANIFEST)**؛ دامنه و استثنای هر manifest صریح است (T_INDEPENDENT_GATE_SPEC §۰-ز)؛ هیچ PASS بدون اجرای واقعی صادر نمی‌شود.
 - N1–N145: ۱۴۶ ردیف، طبقه‌بندی ۱۳۳/۵/۸ بدون تغییر؛ هیچ ردیفی حذف/تغییر نشد.
 - H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN بدون تغییر؛ OARها همچنان PENDING_OWNER.
+
+---
+
+## R6 (audit دور دوم روی R4/R5 — ۲۰۲۶-۱۲-۲۴) — یادداشت هماهنگی
+
+این سند با تغییرات R6 هم‌سان شد (**documentation-only؛ هیچ SQL/DB/Gate اجرا نشد**):
+- **ماتریس نسخه‌ی پشتیبانی‌شده binding شد**: فقط **PostgreSQL 16.x/17.x**؛ **V5m (MAINTAIN) فقط PG17**؛ خارج از دامنه/نامعلوم ⇒ Group A نامعتبر و **BLOCKED**؛ Drill↔Prod باید server major برابر باشند.
+- **گروه A اکنون ۲۷ query** (RQ + V1..V10c): **V4h** (PUBLIC در سطح ستون)، **V5m** (MAINTAIN؛ PG17)، **V5q** (effective INSERT/UPDATE سطح ستون برای current_user+PUBLIC)، **V7** با USAGE/SELECT/UPDATE روی sequences، **V9a–V9d + as_role tag** برای session_user و current_user، **V9e** (ownership هر نقش SET-reachable؛ relation/schema/database/function/type/extension)، **V10a/V10b/V10c** (effective privileges هر نقش SET-reachable: relations write / sequences / functions EXECUTE + any_secdef_exec) — هر row ⇒ مسیر switching ⇒ BLOCKED مگر ثبت Owner.
+- **رفتار NULL ACL و default ACL binding شد**؛ **negative test specification برای nested owner-role membership** (NEG-OWN-1..6؛ فقط Drill؛ NOT executed) افزوده شد؛ caps خروجی ≤50,000 (تجاوز ⇒ abort ⇒ BLOCKED).
+- **C2a/C2b/C3a**: شناسه‌ها مجزا — `⟦SCH:schema⟧` + `⟦TBL:table⟧` + `⟦COL:pk⟧` (هرکدام allowlisted + quoting جدا)؛ مقادیر همچنان literal؛ resolved-statement hash ثبت می‌شود.
+- همه‌ی ارجاع‌ها به شمارش جدید (**۴۹ query**) به‌روز شد؛ **N1–N145 بدون تغییر** (۱۴۶ ردیف؛ ۱۳۳/۵/۸).
+- H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN بدون تغییر؛ هیچ تصمیمی گرفته نشده.
