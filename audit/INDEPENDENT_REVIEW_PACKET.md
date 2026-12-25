@@ -1,16 +1,17 @@
-# INDEPENDENT_REVIEW_PACKET — PHASE_02 Remediation R5/R6
+# INDEPENDENT_REVIEW_PACKET — PHASE_02 Remediation R5/R6/R7
 
 **Repository:** `darktextfa-spec/yehja`
 **Branch:** `remediation/r4-phase02-evidence` (dedicated per-cycle branch; never `main`) · **Pull Request:** #1 — https://github.com/darktextfa-spec/yehja/pull/1 (open; do not merge)
 **Base branch:** `main` · **Base commit SHA:** `3bd97e17395e06d895510473529a39b747294364`
 **Audited HEAD (R4 delivery tip):** `f8e742e726a5dc753c2f8052eca79315072e4cde`
-**Evidence-sync commit (R4/R6 evidence + docs):** `dc81b7f5861c7703c7bfef04f284e2f0ec78e430` — `f8e742e…dc81b7f` = **29 files, +1705/−90**This packet landed as the immediately following tip commit and contains no PHASE_02 content. **PUSHED TO ORIGIN on 2026-12-25 (UTC) by explicit Owner instruction** — PR #1 updated accordingly. Exact tip: `git rev-parse HEAD`.
-**Commit chain `f8e742e…0c59033→01e8ada→R7b`:** `f8523f4e…` (R5 payload, cherry-picked) → `ddf34750…` (R5 raw evidence) → `46b8b7f6…` (frozen REPRODUCE.log tracked) → `901e164d…` (R6 items 1–6) → `a11cee35…` (R6 string_agg removal) → `dc81b7f5…` (R4 evidence .txt + R6-reality sync) → `55e2afcd…`→`cb24ae9c…`→`0b48346b…` (packet refresh) → `0c59033` (**PUSHED** 2026-12-25T10:09Z by Owner) → `01e8ada3…` (R7: third-round items 1–5) → **R7b** (this packet + repro log)
-**Changed vs audited f8e742e:** 30 files, +1785/−162 at tip (`git diff --stat f8e742e..HEAD`)
-**Date (UTC):** 2026-12-24 · **Type:** documentation-remediation delivery · **Cycles:** R5 → R6 (second-round independent-audit remediation)
+**R7 remediation commit (R7a):** `01e8ada3fd3560ebd6717db68e945ed95f706251` — `git diff --stat f8e742e..01e8ada` = **35 files changed, 2089 insertions(+), 166 deletions(-)**
+**R7b evidence-sync commit:** `ef8064e068bded287857db033a48d205497c9c4f` — `git diff --stat 01e8ada..ef8064e` = **4 files changed, 85 insertions(+), 30 deletions(-)** (repro log + this packet + checklist/findings sync)
+**Changed vs audited f8e742e (final tip, measured):** `git diff --stat f8e742e..HEAD` = **36 files changed, 2259 insertions(+), 166 deletions(-)**
+**Commit chain (full SHAs):** `f8e742e726a5dc753c2f8052eca79315072e4cde` → `f8523f4eb8f5a628555bc98f45cb648a41474c36` (R5 payload) → `ddf347502e3c9cabc493a95eddb338b4377c965b` (R5 evidence) → `46b8b7f6b92d15392e4c0fa2abbb1cde9a107924` (frozen REPRODUCE.log tracked) → `901e164dc72d03c61dd2af38f16b20173c35d893` (R6 items 1–6) → `a11cee353939e3bf30e7d20b6bd2540b6e27dc6e` (R6 string_agg removal) → `dc81b7f5861c7703c7bfef04f284e2f0ec78e430` (R4 evidence .txt + R6 sync) → `55e2afcd5604d55061ee0ab04c4e661a64e404ae` → `cb24ae9c0c94f0a5f95b0066db3a591d959f0e34` → `0b48346be098b30ec96c811df3e42ad6460bd27b` (packet refresh) → `0c59033245f6c849d49d89960f7544235d849c75` (**PUSHED 2026-12-25T10:09Z by explicit Owner instruction**) → `01e8ada3fd3560ebd6717db68e945ed95f706251` (R7a) → `ef8064e068bded287857db033a48d205497c9c4f` (R7b)
+**Date (UTC):** 2026-12-24 → 2026-12-25 · **Type:** documentation-remediation delivery · **Cycles:** R5 → R6 → R7
 **Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN · MERGE = NOT AUTHORIZED.** Nothing in this PR authorizes operational action.
 **Self-acceptance:** None. Final technical acceptance = independent auditor. Final operational authorization = Owner.
-**Push status: R6-era commits PUSHED 2026-12-25T10:09Z on explicit Owner instruction** (`git push origin remediation/r4-phase02-evidence` → 0c59033). **R7 commits are NOT pushed — push = Owner only.** All three PATs in play (2026-12-24 pair + 2026-12-25 push token) were exposed in chat and rotate = Owner action. MERGE remains NOT AUTHORIZED.
+**Push status:** commits `f8e742e…0c59033245f6c849d49d89960f7544235d849c75` PUSHED 2026-12-25T10:09Z (Owner instruction). **R7 commits (`01e8ada3fd3560ebd6717db68e945ed95f706251`, `ef8064e068bded287857db033a48d205497c9c4f`) are NOT pushed — push = Owner only.** All PATs in play (2026-12-24 pair + 2026-12-25 push token) were exposed in chat; rotation = Owner action. MERGE remains NOT AUTHORIZED.
 
 ---
 
@@ -80,6 +81,7 @@
 | 6 | frozen pins — worktree **and fresh `git clone` of this branch** | **7/7 OK** (`frozen-artifacts.txt`) |
 | 7 | pre-R3 baseline identity (reverse-apply committed R3 diff) | composite `8412203e478cac00d3ef6dd29bce5d6b1925ba800bf656b9304be0c2271bdca4`; 6/6 byte-identical (`pre-r3-baseline.txt`) |
 | 8 | diff reproduction f8e742e→01e8ada (`patch -p1` on pristine `git archive f8e742e`) | clean; **35/35 files byte-identical to 01e8ada** (`verification-diff-repro.txt`) |
+| 9 | pre-push evidence report (this branch) | `audit/evidence/PHASE_02_R5/verification-pre-push-report.txt` — HEAD/R7a/R7b full SHAs, git status, log vs 0c59033, exact `git diff --stat f8e742e..HEAD`, real changed-file count (35, matches report), six-doc SHAs + manifest 6/6, PG16/PG17 parser-vs-runtime split, Phase 01/frozen-artifacts unchanged |
 
 **No database was connected. No SQL was executed. No gate/drill/restore/comparison was run. No fabricated outputs exist.**
 

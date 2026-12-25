@@ -1,0 +1,113 @@
+# verification-pre-push-report.txt — PHASE_02_R7 (2026-12-25 UTC)
+# State captured at pre-push tip ef8064e068bded287857db033a48d205497c9c4f (R7b) on Fri Dec 25 10:25:01 UTC 2026
+# R7c (the commit adding this file) additionally touches only: audit/INDEPENDENT_REVIEW_PACKET.md, audit/evidence/PHASE_02_R5/R7_CHANGES.md, this file.
+# No PHASE_02 content, no frozen artifacts, no Phase 01 material in R7c => manifest stays valid.
+
+=== 1) full SHA of R7 and R7b commits ===
+01e8ada3fd3560ebd6717db68e945ed95f706251
+ef8064e068bded287857db033a48d205497c9c4f
+
+=== 2) git status ===
+On branch remediation/r4-phase02-evidence
+Your branch is ahead of 'origin/remediation/r4-phase02-evidence' by 2 commits.
+  (use "git push" to publish your local commits)
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   audit/INDEPENDENT_REVIEW_PACKET.md
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	audit/evidence/PHASE_02_R5/verification-pre-push-report.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+
+=== 3) git log --oneline 0c59033245f6c849d49d89960f7544235d849c75..HEAD ===
+ef8064e audit(r7): final-tip repro from audited R4 HEAD; sync packet/checklist/findings to R7 reality
+01e8ada remediation(r7): third-round independent audit — PUBLIC spelling, INHERIT ownership, default ACLs, PG16/17 parsers
+
+=== 4) git diff --stat f8e742e726a5dc753c2f8052eca79315072e4cde..HEAD ===
+ PHASE_02/BASELINE_VERIFICATION.md                  |  45 +-
+ PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md            |  29 +-
+ PHASE_02/N1_N145_READINESS_MATRIX.md               |  37 +-
+ PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md      |  37 +-
+ PHASE_02/PHASE_02_READINESS_REPORT.md              |  50 +-
+ PHASE_02/SHA256SUMS-PHASE_02.txt                   |  12 +-
+ PHASE_02/T_INDEPENDENT_GATE_SPEC.md                | 289 +++++++---
+ audit/INDEPENDENT_REVIEW_PACKET.md                 | 162 +++---
+ audit/evidence/PHASE_02_R4/PR_CHECKLIST.md         |  10 +-
+ audit/evidence/PHASE_02_R4/UNRESOLVED_FINDINGS.md  |   2 +-
+ audit/evidence/PHASE_02_R4/frozen-artifacts.txt    |  23 +
+ audit/evidence/PHASE_02_R4/frozen/REPRODUCE.log    | 595 +++++++++++++++++++++
+ .../PHASE_02_R4/verification-diff-repro.txt        |  32 ++
+ .../PHASE_02_R4/verification-manifest-check.txt    |  21 +
+ .../PHASE_02_R4/verification-query-hashes.txt      |  54 ++
+ audit/evidence/PHASE_02_R5/PR_CHECKLIST.md         |  28 +
+ audit/evidence/PHASE_02_R5/R5_CHANGES.md           |  24 +
+ audit/evidence/PHASE_02_R5/R6_CHANGES.md           |  18 +
+ audit/evidence/PHASE_02_R5/R7_CHANGES.md           |  15 +
+ audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md  |  81 +++
+ .../PHASE_02_R5/forbidden-construct-scan.txt       |  12 +
+ audit/evidence/PHASE_02_R5/frozen-artifacts.txt    |  24 +
+ audit/evidence/PHASE_02_R5/pre-r3-baseline.txt     |  30 ++
+ .../PHASE_02_R5/verification-dependency-order.txt  |  15 +
+ .../PHASE_02_R5/verification-diff-repro.txt        |  84 +++
+ .../PHASE_02_R5/verification-manifest-check.txt    |  10 +
+ .../PHASE_02_R5/verification-public-spelling.txt   |  10 +
+ .../PHASE_02_R5/verification-query-hashes.txt      |  56 ++
+ .../PHASE_02_R5/verification-query-syntax-pg16.txt |  58 ++
+ .../PHASE_02_R5/verification-query-syntax-pg17.txt |  58 ++
+ .../PHASE_02_R5/verification-query-syntax.txt      |  61 +++
+ .../PHASE_02_R5/verify_dependency_order.py         |  90 ++++
+ .../evidence/PHASE_02_R5/verify_public_spelling.py |  52 ++
+ audit/evidence/PHASE_02_R5/verify_query_hashes.py  |  82 +++
+ audit/evidence/PHASE_02_R5/verify_query_syntax.py  | 104 ++++
+ 35 files changed, 2144 insertions(+), 166 deletions(-)
+
+=== 5) real changed-file count vs audited f8e742e ===
+files changed (diff --name-only | wc -l): 35
+porcelain lines (diff --name-status):    35
+
+=== 6) six PHASE_02 docs SHA-256 (final bytes) ===
+62ca1e268eaa186a7f0f5791dfa258abf71768719e45fe238cd33a4aa76a435e  BASELINE_VERIFICATION.md
+a2a1fc0b411217ae1631194d369a03f3f93d17d7c0898b05dddcb28b589b5c55  CONTROLLED_T_EXECUTION_PLAN.md
+fa50af80e37456e76fd99f9ea9fc7470c9a290634ca9e0b1a04226bd27fbc71d  N1_N145_READINESS_MATRIX.md
+52ee3d90e39572a9c23f758cff3f87e1e2faea55150af16bbdb93563653019c8  OWNER_DECISIONS_AND_RISK_REGISTER.md
+8b19845767d7be5bf1bee9d5c7a3631d525d3eaad854d53a1fd1c563b7b70df8  PHASE_02_READINESS_REPORT.md
+8331f3acc5806be9ef33e7aebdc66b854b70634c2b3b13959b4ccdf13b603f16  T_INDEPENDENT_GATE_SPEC.md
+--- manifest file sha256:
+9fa1239dcac0d6ab3ea06aba30f17dc241ce78c05c4ee7db9d6bf5f5f8f18dc6  PHASE_02/SHA256SUMS-PHASE_02.txt
+--- manifest verify:
+BASELINE_VERIFICATION.md: OK
+CONTROLLED_T_EXECUTION_PLAN.md: OK
+N1_N145_READINESS_MATRIX.md: OK
+OWNER_DECISIONS_AND_RISK_REGISTER.md: OK
+PHASE_02_READINESS_REPORT.md: OK
+T_INDEPENDENT_GATE_SPEC.md: OK
+
+=== 7) PG16 / PG17 status (parser vs runtime) ===
+PARSER validation: EXECUTED (independent pinned parsers)
+- PG16 grammar (pglast 6.17, libpg_query PostgreSQL 16.1):
+queries parsed: 49 | failures: 0 | pglast v6.17 (libpg_query PostgreSQL 16.1 grammar)
+exit=0
+- PG17 grammar (pglast 7.25, libpg_query PostgreSQL 17.7):
+queries parsed: 49 | failures: 0 | pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
+exit=0
+
+RUNTIME validation: NOT EXECUTED, NOT CLAIMED.
+Evidence: no PostgreSQL server binaries exist on this host (/usr/lib/postgresql/17/bin contains only client tools: psql/pg_dump/clusterdb/... — no postgres/initdb/pg_ctl);
+apt-cache policy postgresql-16 postgresql-17 -> no candidate; sudo requires a password (unavailable).
+No DB session, query, or runtime PASS for either version exists anywhere in this delivery. V5m=NOT_APPLICABLE marker is mandatory on PG16.
+
+=== 8) Phase 01 / accepted Candidate / frozen artifacts unchanged ===
+--- git log --oneline 3bd97e1..HEAD -- PHASE_01 (expect empty):
+--- git diff --stat 3bd97e1..HEAD -- PHASE_01 (expect empty):
+--- changed paths under frozen dir vs ORIGINAL AUDITED HEAD f8e742e:
+A	audit/evidence/PHASE_02_R4/frozen/REPRODUCE.log
+(A = added preservation copy REPRODUCE.log, byte-identical to pin 5ab29d235de5ff27424d37c8ac5705f45df4abae1b1d1123c272cc1dd2b9bc6c; zero modifications to any existing frozen file)
+--- frozen pins, fresh clone of branch:
+see verification-pre-push-report companion run (executed 2026-12-25): 7/7 OK, exit=0 (PHASE_01_PLAN_v5.21-errata-CANDIDATE.md, PHASE_01_PLAN_v5.21.md, SHA256SUMS, README.md, REPRODUCE.log, region_v5.21-errata_backup.sh, HOST-ENVIRONMENT.md)
+
+=== 9) git ahead/behind vs pushed origin ===
+0	2

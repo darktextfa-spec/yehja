@@ -2,7 +2,7 @@
 
 Second-round (R6) closed `a11cee3`; the Owner then pushed `remediation/r4-phase02-evidence` (f8e742e→0c59033, 2026-12-25T10:09Z, PR #1 updated). This directory now carries R7. Documentation-only + static/parser checks; **no database of any kind was connected; no runtime PG16/PG17 validation was performed or is claimed.** N1–N145 unchanged (146 rows; 133/5/8). H1/T BLOCKED; PRODUCTION FORBIDDEN; MERGE NOT AUTHORIZED.
 
-Commit chain added by R7 (local, unpushed): **`R7a` = content commit** — spec (V4d/V4f rewrites, V9e rewrite, XR/NEG-OWN fixtures, NULL-ACL rule, PG16/17 parser note), six docs synced, manifest rebuilt last, new scripts/logs. **`R7b` = evidence/packet commit** — final-tip diff reproduction + packet/checklist/findings sync. Exact tip: `git rev-parse HEAD`.
+Commit chain added by R7 (local, unpushed): **`R7a` = content commit** — spec (V4d/V4f rewrites, V9e rewrite, XR/NEG-OWN fixtures, NULL-ACL rule, PG16/17 parser note), six docs synced, manifest rebuilt last, new scripts/logs. **`R7b` = evidence/packet commit:** `ef8064e068bded287857db033a48d205497c9c4f` (final-tip diff reproduction + packet/checklist/findings sync). Exact tip: `git rev-parse HEAD`. Pre-push evidence: `verification-pre-push-report.txt` (state at ef8064e).
 
 | # | Audit item (third round) | R7 disposition |
 |---|---|---|
