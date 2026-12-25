@@ -6,10 +6,10 @@ Cycle: **R4** · Scope: **documentation-remediation delivery** · Date: 2026-12-
 ## 1) Integrity
 
 - [x] `PHASE_02/SHA256SUMS-PHASE_02.txt` was rebuilt from final bytes **after the last content edit**; sorted byte-wise; **6 unique entries**.
-- [x] `sha256sum -c SHA256SUMS-PHASE_02.txt` → **6/6 OK** (see `verification-manifest-check.log`).
-- [x] Unified diff `PHASE_02_REMEDIATION_R3.diff` applies cleanly to the pre-R3 baseline and reproduces the six docs byte-for-byte (`verification-diff-repro.log`).
-- [x] Query hashes: **32/32** recomputed vs recorded SHA-256 blocks (`verification-query-hashes.log`; corrected `[a-f]` class; earlier 29/29 undercount disclosed).
-- [x] Frozen artifacts re-hashed in place; all match pins (`frozen-artifacts.log`). No accepted artifact modified.
+- [x] `sha256sum -c SHA256SUMS-PHASE_02.txt` → **6/6 OK** (see `verification-manifest-check.txt`).
+- [x] Unified diff `PHASE_02_REMEDIATION_R3.diff` applies cleanly to the pre-R3 baseline and reproduces the six docs byte-for-byte (`verification-diff-repro.txt`).
+- [x] Query hashes: **32/32** recomputed vs recorded SHA-256 blocks (`verification-query-hashes.txt`; corrected `[a-f]` class; earlier 29/29 undercount disclosed).
+- [x] Frozen artifacts re-hashed in place; all match pins (`frozen-artifacts.txt`). No accepted artifact modified.
 - [x] No `.env*`, `*.pem`, `*.key`, `*.p12`, credentials, tokens, passwords, or secret env files in staged paths (see security §4).
 
 ## 2) Correctness
@@ -43,7 +43,7 @@ Cycle: **R4** · Scope: **documentation-remediation delivery** · Date: 2026-12-
 - [x] Unified diff (pre-R3 → final): `audit/evidence/PHASE_02_R4/PHASE_02_REMEDIATION_R3.diff` (sha256 `b95da4fb…`).
 - [x] Changed-file hashes: §3 of INDEPENDENT_REVIEW_PACKET.md + `PHASE_02/SHA256SUMS-PHASE_02.txt`.
 - [x] Query hashes + re-verifiable helper: `verify_query_hashes.py` (32/32; exit 0).
-- [x] Verification outputs: `verification-manifest-check.log` · `verification-query-hashes.log` · `verification-diff-repro.log` · `frozen-artifacts.log`.
+- [x] Verification outputs: `verification-manifest-check.txt` · `verification-query-hashes.txt` · `verification-diff-repro.txt` · `frozen-artifacts.txt`.
 - [x] Unresolved findings: `UNRESOLVED_FINDINGS.md`.
 - [x] PR checklist: this file.
 - [x] No operational test outputs exist — **none were run**; any such output would be fabricated, and there is none.

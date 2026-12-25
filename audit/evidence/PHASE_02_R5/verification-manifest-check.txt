@@ -1,7 +1,5 @@
-# verification-manifest-check.txt — PHASE_02_R5 (2026-12-24)
-# SHA256SUMS-PHASE_02.txt rebuilt AFTER the last PHASE_02 content change (R5, 2026-12-24).
-# Entry order: byte-wise sorted by filename (deterministic). Covers exactly the six canonical docs.
-# Method: cd PHASE_02 && sha256sum -c SHA256SUMS-PHASE_02.txt
+# verification-manifest-check.txt — PHASE_02_R6 (2026-12-24, final bytes, commit a11cee3)
+# byte-wise filename order; covers exactly the six canonical docs; rebuilt AFTER last content change.
 
 BASELINE_VERIFICATION.md: OK
 CONTROLLED_T_EXECUTION_PLAN.md: OK

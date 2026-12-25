@@ -3,6 +3,7 @@
 # REAL syntax validation of every §۰-ج query using libpg_query (pglast) — no database is connected.
 # psql-only constructs are normalized exactly the way the spec's runner contract specifies:
 #   :'name'      (psql quoted literal)      -> 'name'
+#   ⟦SCH:schema⟧ (identifier placeholder)   -> _sch   (matches allowlist regex ^[a-z_][a-z0-9_]{0,62}$)
 #   ⟦TBL:table⟧  (identifier placeholder)   -> _tbl   (matches allowlist regex ^[a-z_][a-z0-9_]{0,62}$)
 #   ⟦COL:pk⟧     (identifier placeholder)   -> _pk    (matches allowlist regex)
 # Any query that fails to parse with PostgreSQL 17 grammar is a hard failure (exit 1).
@@ -18,7 +19,7 @@ except ImportError:
 path = sys.argv[1] if len(sys.argv) > 1 else "PHASE_02/T_INDEPENDENT_GATE_SPEC.md"
 text = open(path, encoding="utf-8").read()
 
-ID = r"(?:RQ|V[0-9]+[a-z]?|C[0-9]+[a-z]?)"
+ID = r"(?:RQ|V[0-9]+[a-z0-9]?|C[0-9]+[a-z0-9]?)"
 code_q, in_code, buf = {}, False, []
 for ln in text.splitlines():
     if ln.strip() == "```":
@@ -68,6 +69,7 @@ def normalize(q: str) -> str:
             out.append("'x'"); i = j + 1; continue
         out.append(ch); i += 1
     q = "".join(out)
+    q = q.replace("⟦SCH:schema⟧", "_sch")   # identifier placeholder -> allowlisted identifier
     q = q.replace("⟦TBL:table⟧", "_tbl")   # identifier placeholder -> allowlisted identifier
     q = q.replace("⟦COL:pk⟧", "_pk")       # identifier placeholder -> allowlisted identifier
     return q

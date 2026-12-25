@@ -21,7 +21,7 @@ These items are **not closed** by this PR. Listing them is part of the evidence;
 9. **RQ ≠ identity** — Read-only Session Check proves only `transaction_read_only=on`; endpoint identity rests solely on G2 transport verification.
 10. **db_temp=t (V6b) is default on PostgreSQL** — must be Owner-acknowledged as residual before "role proven read-only" can be claimed for Prod; otherwise G6/G7/P8 comparisons remain DEFER.
 11. **Query-hash audit script class bug (disclosed):** earlier audit reported 29/29 due to `[a-d]`/`[a-e]` ID class; corrected to `[a-f]` → **32/32**. No document bytes were affected (spec hash list was already correct). All downstream claims updated accordingly.
-12. **Manifest scope:** `SHA256SUMS-PHASE_02.txt` covers exactly the six PHASE_02 docs; it does not attest to frozen artifacts beyond the pins in `frozen-artifacts.log` and cannot authenticate any Owner decision by itself.
+12. **Manifest scope:** `SHA256SUMS-PHASE_02.txt` covers exactly the six PHASE_02 docs; it does not attest to frozen artifacts beyond the pins in `frozen-artifacts.txt` and cannot authenticate any Owner decision by itself.
 13. **Phase 01 accepted artifacts remain frozen**; no claims about them are made or modified here.
 
 ## D. Delivery constraints (this PR)

@@ -1,0 +1,30 @@
+# pre-r3-baseline.txt — PHASE_02_R5/R6 (2026-12-24)
+# IMMUTABLE IDENTITY of the pre-R3 PHASE_02 baseline used to reproduce the remediation diff.
+# The pre-R3 documents were never committed to git, so this identity is DERIVED — not assumed —
+# from two committed, immutable artifacts:
+#   (a) git object ddfa1defe7032fc98b37359e57117eefee96d930 (R4 payload commit; contains the post-R3 six docs)
+#   (b) audit/evidence/PHASE_02_R4/PHASE_02_REMEDIATION_R3.diff
+#       sha256 = b95da4fbffbd97b0c09cba908304a2c6fc771e97c606a9b228ab2124c83df514
+# Method (all steps reproducible from this repository):
+#   1. extract post-R3 docs:  git show ddfa1de:PHASE_02/<doc>   (for the six docs)
+#   2. reverse-apply the R3 diff:  patch -R -p1 < audit/evidence/PHASE_02_R4/PHASE_02_REMEDIATION_R3.diff
+#   3. byte-compare reverse-patched docs vs the ephemeral 2026-12-23 snapshot /tmp/phase02-r3-pre/
+#      -> 6/6 byte-identical (see below)
+#   4. round-trip: apply the same diff forward to step-3 output
+#      -> 6/6 byte-identical to git object ddfa1de's PHASE_02/ (verified)
+# Per-file sha256 of the derived pre-R3 baseline (byte contents, not working-tree metadata):
+07eab0b284c93377133197da58f46b9e1c2b9524ca1d948ad83cb54969a5fc67  BASELINE_VERIFICATION.md
+77f9098a3cdbc497070ed5d0a792f15f73298af22baa22e64eac417520370122  CONTROLLED_T_EXECUTION_PLAN.md
+39bdd13eba71545f7960ac862c5ed450a00823386e4689d6ffbdb1db9eb12a4e  N1_N145_READINESS_MATRIX.md
+8695ae2b96a9813124b965d85c4b24f447eb7de76a876499f9b1f2680c605e42  OWNER_DECISIONS_AND_RISK_REGISTER.md
+2c277a3712241d52431bbaead8e4210bc39a309ae35a23f009ea9c5174f79c50  PHASE_02_READINESS_REPORT.md
+23f32a39067e9a319e2ce9e50ee4d3a1a9edf5fb99f7263a0cdcda0cee79499a  T_INDEPENDENT_GATE_SPEC.md
+Composite identity (sha256 of the six-line sorted manifest above):
+8412203e478cac00d3ef6dd29bce5d6b1925ba800bf656b9304be0c2271bdca4  pre-r3-baseline-manifest.txt
+Notes:
+- The ephemeral snapshot /tmp/phase02-r3-pre/ was NOT trusted as evidence; it matched the git-derived
+  baseline on 2026-12-24 (6/6 cmp clean). /tmp is not durable storage.
+- SHA256SUMS-PHASE_02.txt is intentionally excluded from this identity: the pre-R3 manifest was a
+  generated artifact of the (pre-R3) delivery flow, not part of the canonical document set.
+- The R3 diff itself is committed at audit/evidence/PHASE_02_R4/PHASE_02_REMEDIATION_R3.diff and
+  remains untouched (historical evidence; it contains the R4-era query texts, superseded in R5/R6).

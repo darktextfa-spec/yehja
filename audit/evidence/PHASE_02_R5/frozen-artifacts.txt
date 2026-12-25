@@ -1,7 +1,9 @@
-# frozen-artifacts.txt — PHASE_02_R5 (2026-12-24)
-# Re-verified frozen preservation copies after R5 documentation changes (R5 touched no frozen artifact).
-# Method: sha256sum -c audit/evidence/PHASE_02_R5/../PHASE_02_R4/frozen/FROZEN_PINS.sha256 (cwd = frozen/)
-
+# frozen-artifacts.txt — PHASE_02_R5/R6 (2026-12-24)
+# Phase 01 frozen preservation copies re-verified TWICE:
+#   (A) working tree, before the REPRODUCE.log tracking fix  -> sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK
+#   (B) FRESH CLONE of branch remediation/r4-phase02-evidence AFTER the tracking fix
+#       (git clone file:///home/user/r4-clone /tmp/yehja-verify-clone; checkout remediation/r4-phase02-evidence)
+# (B) is the authoritative result for the committed tree:
 PHASE_01_PLAN_v5.21-errata-CANDIDATE.md: OK
 PHASE_01_PLAN_v5.21.md: OK
 SHA256SUMS: OK
@@ -9,4 +11,14 @@ README.md: OK
 REPRODUCE.log: OK
 region_v5.21-errata_backup.sh: OK
 HOST-ENVIRONMENT.md: OK
-exit=0
+fresh-clone exit=0
+
+IMPORTANT DISCLOSURE (R6, 2026-12-24):
+The R4 delivery committed six of the seven preservation copies but NOT REPRODUCE.log:
+the repository .gitignore (*.log) caused the R4 `git add` to silently skip it, so the
+"7/7 OK" claim in the R4 packet/logs could not be reproduced from a clone — one pinned
+artifact was absent from the committed tree (found by the independent audit).
+FIX (commit 46b8b7f): audit/evidence/PHASE_02_R4/frozen/REPRODUCE.log is now tracked;
+content byte-identical to pin 5ab29d235de5ff27424d37c8ac5705f45df4abae1b1d1123c272cc1dd2b9bc6c;
+7/7 OK now holds on a fresh clone of the committed branch.
+Phase 01 accepted artifacts themselves were NOT modified in any way (preservation copies only).

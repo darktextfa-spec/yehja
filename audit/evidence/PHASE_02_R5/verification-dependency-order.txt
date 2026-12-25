@@ -1,6 +1,4 @@
-# verification-dependency-order.txt — PHASE_02_R5 (2026-12-24)
-# DAG check of the §۰-ز manifest/attestation generation order (12 nodes, 21 edges).
-# Method: python3 audit/evidence/PHASE_02_R5/verify_dependency_order.py (Kahn topological sort + §۰-ز invariants). NO database connected.
+# verification-dependency-order.txt — PHASE_02_R6 (2026-12-24)
 
 nodes: 12 | edges: 21
 topological order: raw_evidence -> M1 -> gate_report -> op_attest -> op_sig -> rev_attest -> rev_sig -> owner_attest -> owner_sig -> M2 -> gate_report_append -> AGGREGATE_MANIFEST(P9)

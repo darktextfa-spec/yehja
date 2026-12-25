@@ -1,0 +1,21 @@
+# HISTORICAL PROVENANCE (R4 cycle, 2026-12-23; carried over from the gitignored R4 .log file on 2026-12-24).
+# Content is verbatim historical evidence of the R4 delivery; counts (e.g. 32/32) describe the R4 query set,
+# superseded by R5/R6 (49 queries; see audit/evidence/PHASE_02_R5/verification-query-hashes.txt).
+# Not a current validity claim; kept for audit traceability only.
+
+# verification-manifest-check.log — PHASE_02_R4 (2026-12-23T22:35:02Z / local 2026-12-23)
+sha256sum -c SHA256SUMS-PHASE_02.txt
+OWNER_DECISIONS_AND_RISK_REGISTER.md: OK
+BASELINE_VERIFICATION.md: OK
+PHASE_02_READINESS_REPORT.md: OK
+N1_N145_READINESS_MATRIX.md: OK
+CONTROLLED_T_EXECUTION_PLAN.md: OK
+T_INDEPENDENT_GATE_SPEC.md: OK
+exit=0
+
+manifest self-hash:
+0e7ce6517e6c906f61018ffc270cd58b3b27dd5c51653ee460f3111a19d605ac  SHA256SUMS-PHASE_02.txt
+
+entry count: 6
+unique hashes: 6
+unique names:  6

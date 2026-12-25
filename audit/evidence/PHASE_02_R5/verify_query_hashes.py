@@ -1,46 +1,82 @@
 #!/usr/bin/env python3
-# verify_query_hashes.py — PHASE_02_R5 evidence helper (documentation-only audit aid)
-# Recomputes sha256 of the fixed query texts embedded in T_INDEPENDENT_GATE_SPEC.md §۰-ج
-# code blocks and compares them with the recorded SHA-256 blocks in the same file.
+# verify_query_hashes.py — PHASE_02 (R5/R6) evidence helper (documentation-only audit aid)
+# Recomputes sha256 of every fixed query embedded in T_INDEPENDENT_GATE_SPEC.md §۰-ج
+# and compares with the recorded SHA-256 blocks. HARDENED (R6):
+#   - detects MISSING query IDs (recorded hash with no code-block query)
+#   - detects DUPLICATE IDs (same ID twice in code blocks or in recorded lists)
+#   - detects UNEXPECTED IDs (code-block or recorded ID not in the canonical set)
+#   - cross-checks total counts; exit 1 on ANY anomaly (never print success early)
 # Usage: python3 verify_query_hashes.py [path/to/T_INDEPENDENT_GATE_SPEC.md]
 import hashlib
 import re
 import sys
+from collections import Counter
 
 path = sys.argv[1] if len(sys.argv) > 1 else "PHASE_02/T_INDEPENDENT_GATE_SPEC.md"
-lines = open(path, encoding="utf-8").read().splitlines()
-ID = r"(?:RQ|V[0-9]+[a-z]?|C[0-9]+[a-z]?)"
-code_q, in_code, buf = {}, False, []
+text = open(path, encoding="utf-8").read()
+lines = text.splitlines()
+ID = r"(?:RQ|V[0-9]+[a-z0-9]?|C[0-9]+[a-z0-9]?)"
+
+EXPECTED = (["RQ", "V1", "V2", "V3"] + [f"V4{c}" for c in "abcdefgh"]
+            + ["V5", "V5m", "V5q", "V6a", "V6b", "V7", "V8"]
+            + [f"V9{c}" for c in "abcde"] + [f"V10{c}" for c in "abc"]
+            + [f"C1{c}" for c in "abcdefghijkl"] + ["C2a", "C2b", "C3a"]
+            + ["C4a", "C4b", "C4c", "C4d", "C4e", "C4g", "C4h"])
+EXPECTED_SET = set(EXPECTED)
+
+code_hits, in_code, buf = [], False, []
 for ln in lines:
     if ln.strip() == "```":
         if in_code:
             for cl in buf:
                 m = re.match(rf"^({ID}) \| (.+)$", cl)
                 if m:
-                    code_q[m.group(1)] = m.group(2)
+                    code_hits.append((m.group(1), m.group(2)))
             in_code, buf = False, []
         else:
             in_code = True
         continue
     if in_code:
         buf.append(ln)
-hashes = {}
+
+rec_hits = []
 for ln in lines:
     m = re.match(rf"^({ID}) ([0-9a-f]{{64}})$", ln.strip())
     if m:
-        hashes[m.group(1)] = m.group(2)
+        rec_hits.append((m.group(1), m.group(2)))
 
-groupA = (["RQ", "V1", "V2", "V3"] + [f"V4{c}" for c in "abcdefg"] + ["V5", "V6a", "V6b", "V7", "V8"]
-          + [f"V9{c}" for c in "abcd"])
-groupB = ([f"C1{c}" for c in "abcdefghijkl"] + ["C2a", "C2b", "C3a"]
-          + ["C4a", "C4b", "C4c", "C4d", "C4e", "C4g", "C4h"])
-total = len(groupA) + len(groupB)
-ok = 0
-for k in groupA + groupB:
-    h = hashlib.sha256(code_q[k].encode()).hexdigest()
-    rec = hashes.get(k)
-    ok += h == rec
-    print(f"{k:4} {h}  recorded={rec}  {'MATCH' if h == rec else 'MISMATCH'}")
+ok = True
+code_counts = Counter(k for k, _ in code_hits)
+rec_counts = Counter(k for k, _ in rec_hits)
+
+for k, n in sorted(code_counts.items()):
+    if n > 1:
+        print(f"DUPLICATE query id in code blocks: {k} x{n}"); ok = False
+for k, n in sorted(rec_counts.items()):
+    if n > 1:
+        print(f"DUPLICATE recorded hash id: {k} x{n}"); ok = False
+for k in sorted(set(code_counts) - EXPECTED_SET):
+    print(f"UNEXPECTED query id in code blocks: {k}"); ok = False
+for k in sorted(set(rec_counts) - EXPECTED_SET):
+    print(f"UNEXPECTED recorded id: {k}"); ok = False
+for k in sorted(EXPECTED_SET - set(code_counts)):
+    print(f"MISSING query (no code block): {k}"); ok = False
+for k in sorted(EXPECTED_SET - set(rec_counts)):
+    print(f"MISSING recorded hash: {k}"); ok = False
+
+code_q = dict(code_hits)
+rec_q = dict(rec_hits)
+match = 0
+for k in EXPECTED:
+    if k in code_q and k in rec_q:
+        h = hashlib.sha256(code_q[k].encode()).hexdigest()
+        same = h == rec_q[k]
+        match += same
+        print(f"{k:4} {h}  recorded={rec_q[k]}  {'MATCH' if same else 'MISMATCH'}")
+        ok = ok and same
+
+total = len(EXPECTED)
 print()
-print(f"queries: {len(code_q)} | recorded: {len(hashes)} | MATCH {ok}/{total}")
-sys.exit(0 if (ok == total and len(code_q) == len(hashes) == total) else 1)
+print(f"queries in code blocks: {len(code_hits)} | recorded hashes: {len(rec_hits)} | expected ids: {total} | MATCH {match}/{total}")
+print("integrity:", "OK" if ok else "FAILED")
+sys.exit(0 if (ok and len(code_hits) == len(rec_hits) == total and match == total) else 1)
