@@ -533,6 +533,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const walletCharge: AppContextValue['walletCharge'] = (userId, amount, title) => {
+    // تا زمان اتصال درگاه واقعی با تأیید سروری، شارژ کیف پول فقط در حالت توسعهٔ محلی ممکن است
+    if (!import.meta.env.DEV) { toast('شارژ کیف پول پس از اتصال درگاه بانکی فعال می‌شود.', 'warn'); return }
     if (amount <= 0) return
     setState((s) => maybeAutoCommit({
       ...s,

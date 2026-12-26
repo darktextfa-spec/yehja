@@ -36,7 +36,7 @@ export default function GatewayModal({
   const pay = () => {
     setPhase('processing')
     window.setTimeout(() => {
-      // در نسخه‌ی نمایشی همیشه موفق است؛ برای شکست آزمایشی، مبلغ را صفر کنید
+      // در نسخه‌ی نمایشی همیشه موفق است؛ برای شکست آزمایشی، مبلغ را صفر کنید؛ در تولید، تأیید قطعی از سمت سرور (verify) انجام می‌شود نه این مودال
       if (total <= 0) { setPhase('failed'); return }
       setPhase('done')
       const ref = isWallet
@@ -95,7 +95,7 @@ export default function GatewayModal({
             <div className="flex flex-col items-center gap-2 py-6 text-slate-600"><Loader2 size={30} className="animate-spin text-emerald-600" /><p className="text-xs font-bold">در حال اتصال به بانک و تأیید تراکنش…</p></div>
           )}
           {phase === 'done' && (
-            <div className="flex flex-col items-center gap-2 py-6 text-emerald-600"><CheckCircle2 size={44} /><p className="text-sm font-black">پرداخت با موفقیت انجام شد</p></div>
+            <div className="flex flex-col items-center gap-2 py-6 text-emerald-600"><CheckCircle2 size={44} /><p className="text-sm font-black">شبیه‌سازی موفق — هیچ پولی جابه‌جا نشد</p></div>
           )}
           {phase === 'failed' && (
             <div className="flex flex-col items-center gap-2 py-6 text-red-500"><XCircle size={44} /><p className="text-sm font-black">پرداخت ناموفق بود؛ دوباره تلاش کنید.</p><button onClick={() => setPhase('pay')} className="mt-1 rounded-xl bg-red-50 px-4 py-2 text-xs font-bold text-red-600">تلاش مجدد</button></div>

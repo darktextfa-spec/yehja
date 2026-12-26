@@ -281,8 +281,15 @@ function WalletTab({ userId, balance, txs, onCharge }: { userId: string; balance
         <div><p className="text-[10px] font-black uppercase tracking-widest">موجودی کیف پول</p><p className="mt-1 text-3xl font-black">{formatToman(balance)}</p></div>
         <Wallet size={52} strokeWidth={1.4} className="opacity-70" />
       </div>
+      {!import.meta.env.DEV && (
+        <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5">
+          <h2 className="text-[12px] font-black text-amber-900">شارژ کیف پول موقتاً غیرفعال است</h2>
+          <p className="mt-1 text-[10.5px] leading-6 text-amber-800">پس از اتصال درگاه بانکی و تأیید تراکنش از سمت سرور، شارژ کیف پول فعال می‌شود. هیچ مبلغی بدون پرداخت واقعی به کیف پول اضافه نمی‌شود.</p>
+        </div>
+      )}
+      {import.meta.env.DEV && (
       <div className="rounded-3xl border border-brand-900/10 bg-white p-5 shadow-sm">
-        <h2 className="text-[12px] font-black text-brand-950">شارژ کیف پول (درگاه آزمایشی)</h2>
+        <h2 className="text-[12px] font-black text-brand-950">شارژ کیف پول (درگاه آزمایشی — فقط محیط توسعه)</h2>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {[100000, 250000, 500000, 1000000].map((v) => (
             <button key={v} onClick={() => setAmount(v)} className={cx('rounded-2xl border px-4 py-2 text-[10.5px] font-black transition', amount === v ? 'border-brand-900 bg-brand-900 text-saffron-300' : 'border-brand-900/15 text-brand-900 hover:bg-brand-50')}>{formatToman(v)}</button>
@@ -293,6 +300,7 @@ function WalletTab({ userId, balance, txs, onCharge }: { userId: string; balance
           <button onClick={() => onCharge(userId, amount, 'شارژ کیف پول از درگاه آزمایشی')} className="h-12 shrink-0 rounded-2xl bg-brand-950 px-6 text-[12px] font-black text-saffron-300 hover:bg-brand-800">شارژ ✓</button>
         </div>
       </div>
+      )}
       <div className="overflow-hidden rounded-3xl border border-brand-900/10 bg-white shadow-sm">
         <h2 className="border-b border-brand-900/10 bg-cream px-5 py-3 text-[12px] font-black text-brand-950">تراکنش‌ها</h2>
         <ul className="divide-y divide-brand-900/5">
