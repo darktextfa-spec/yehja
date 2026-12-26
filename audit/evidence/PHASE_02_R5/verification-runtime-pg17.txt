@@ -1,0 +1,2001 @@
+# verification-runtime-pg17.txt — PHASE_02_R10.1 (2026-12-26)
+# CRITICAL-02 + R8-F2/R9 + R10 + R10.1 (superuser semantics; DDL-ADMIN engine test) REAL runtime evidence.
+# Isolated LOCAL throwaway cluster (initdb in /tmp), unix socket only (listen_addresses=''), NO TCP,
+# NO Production/Supabase/Staging, NO network.
+# Cluster: fresh re-created initdb under /tmp/pglive/pg17data | socket /tmp/pglive | port 55444 | superuser 'postgres'
+# Fixtures: r8-fixture.sql + r9-fixture.sql + r10-fixture.sql (R10: A, A', A'', B..H; R10.1: SUP-01..05, E3, P10..P18)
+# Driver:  /tmp/run-runtime-r101.sh (commands echoed verbatim below; exit codes captured)
+
+$ PSQL -c SELECT version();
+                                               version                                                
+------------------------------------------------------------------------------------------------------
+ PostgreSQL 17.12 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit
+(1 row)
+
+[exit=0]
+
+$ PSQL -c DROP DATABASE IF EXISTS r8test;
+NOTICE:  database "r8test" does not exist, skipping
+DROP DATABASE
+[exit=0]
+
+$ PSQL -c DROP DATABASE IF EXISTS r8test_stored;
+NOTICE:  database "r8test_stored" does not exist, skipping
+DROP DATABASE
+[exit=0]
+
+$ PSQL -c DROP DATABASE IF EXISTS r9a_db;
+NOTICE:  database "r9a_db" does not exist, skipping
+DROP DATABASE
+[exit=0]
+
+$ PSQL -c DROP SCHEMA IF EXISTS r8fix CASCADE;
+NOTICE:  schema "r8fix" does not exist, skipping
+DROP SCHEMA
+[exit=0]
+
+$ PSQL -c DROP SCHEMA IF EXISTS r9fix CASCADE;
+NOTICE:  schema "r9fix" does not exist, skipping
+DROP SCHEMA
+[exit=0]
+
+$ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r8_owner'"  # -> ""
+$ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r8_def'"  # -> ""
+$ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r9_a'"  # -> ""
+$ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r9_c2'"  # -> ""
+$ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r10_a'"  # -> ""
+$ psql -At -c "SELECT 1 FROM pg_roles WHERE rolname = 'r10_b'"  # -> ""
+$ PSQL -c DROP ROLE IF EXISTS r8_owner, r8_inh, r8_set, r8_comb, r8_none, r8_mid, r8_deep;
+NOTICE:  role "r8_owner" does not exist, skipping
+NOTICE:  role "r8_inh" does not exist, skipping
+NOTICE:  role "r8_set" does not exist, skipping
+NOTICE:  role "r8_comb" does not exist, skipping
+NOTICE:  role "r8_none" does not exist, skipping
+NOTICE:  role "r8_mid" does not exist, skipping
+NOTICE:  role "r8_deep" does not exist, skipping
+DROP ROLE
+[exit=0]
+
+$ PSQL -c DROP ROLE IF EXISTS r8_def;
+NOTICE:  role "r8_def" does not exist, skipping
+DROP ROLE
+[exit=0]
+
+$ PSQL -c DROP ROLE IF EXISTS r9_a, r9_inh, r9_set, r9_both, r9_none, r9_s1, r9_s2, r9_i1, r9_i2, r9_alt, r9_b, r9_adm, r9_nopath, r9_c1, r9_c2;
+NOTICE:  role "r9_a" does not exist, skipping
+NOTICE:  role "r9_inh" does not exist, skipping
+NOTICE:  role "r9_set" does not exist, skipping
+NOTICE:  role "r9_both" does not exist, skipping
+NOTICE:  role "r9_none" does not exist, skipping
+NOTICE:  role "r9_s1" does not exist, skipping
+NOTICE:  role "r9_s2" does not exist, skipping
+NOTICE:  role "r9_i1" does not exist, skipping
+NOTICE:  role "r9_i2" does not exist, skipping
+NOTICE:  role "r9_alt" does not exist, skipping
+NOTICE:  role "r9_b" does not exist, skipping
+NOTICE:  role "r9_adm" does not exist, skipping
+NOTICE:  role "r9_nopath" does not exist, skipping
+NOTICE:  role "r9_c1" does not exist, skipping
+NOTICE:  role "r9_c2" does not exist, skipping
+DROP ROLE
+[exit=0]
+
+$ PSQL -c DROP SCHEMA IF EXISTS r10fix CASCADE;
+NOTICE:  schema "r10fix" does not exist, skipping
+DROP SCHEMA
+[exit=0]
+
+$ PSQL -c DROP ROLE IF EXISTS r10_u, r10_a, r10_b, r10u1, r10a1, r10b1, r10u2, r10a2, r10b2, r10b, r10bu, r10cu, r10ci2, r10ca, r10du, r10ds2, r10da, r10eu, r10es2, r10ea, r10fu, r10fa, r10gu, r10ga, r10gb, r10h1u, r10h1a, r10h1t, r10h2u, r10h2a, r10h2t, r10grant;
+NOTICE:  role "r10_u" does not exist, skipping
+NOTICE:  role "r10_a" does not exist, skipping
+NOTICE:  role "r10_b" does not exist, skipping
+NOTICE:  role "r10u1" does not exist, skipping
+NOTICE:  role "r10a1" does not exist, skipping
+NOTICE:  role "r10b1" does not exist, skipping
+NOTICE:  role "r10u2" does not exist, skipping
+NOTICE:  role "r10a2" does not exist, skipping
+NOTICE:  role "r10b2" does not exist, skipping
+NOTICE:  role "r10b" does not exist, skipping
+NOTICE:  role "r10bu" does not exist, skipping
+NOTICE:  role "r10cu" does not exist, skipping
+NOTICE:  role "r10ci2" does not exist, skipping
+NOTICE:  role "r10ca" does not exist, skipping
+NOTICE:  role "r10du" does not exist, skipping
+NOTICE:  role "r10ds2" does not exist, skipping
+NOTICE:  role "r10da" does not exist, skipping
+NOTICE:  role "r10eu" does not exist, skipping
+NOTICE:  role "r10es2" does not exist, skipping
+NOTICE:  role "r10ea" does not exist, skipping
+NOTICE:  role "r10fu" does not exist, skipping
+NOTICE:  role "r10fa" does not exist, skipping
+NOTICE:  role "r10gu" does not exist, skipping
+NOTICE:  role "r10ga" does not exist, skipping
+NOTICE:  role "r10gb" does not exist, skipping
+NOTICE:  role "r10h1u" does not exist, skipping
+NOTICE:  role "r10h1a" does not exist, skipping
+NOTICE:  role "r10h1t" does not exist, skipping
+NOTICE:  role "r10h2u" does not exist, skipping
+NOTICE:  role "r10h2a" does not exist, skipping
+NOTICE:  role "r10h2t" does not exist, skipping
+NOTICE:  role "r10grant" does not exist, skipping
+DROP ROLE
+[exit=0]
+
+$ PSQL -c DROP ROLE IF EXISTS r101_su, r101_h1, r101_esu, r101_ds, r101_ddl, r101_dl1, t101a, t101b, t101c, t101d, r101_dlt, r101_dlt2, r101_dlt4, r101_nocre;
+NOTICE:  role "r101_su" does not exist, skipping
+NOTICE:  role "r101_h1" does not exist, skipping
+NOTICE:  role "r101_esu" does not exist, skipping
+NOTICE:  role "r101_ds" does not exist, skipping
+NOTICE:  role "r101_ddl" does not exist, skipping
+NOTICE:  role "r101_dl1" does not exist, skipping
+NOTICE:  role "t101a" does not exist, skipping
+NOTICE:  role "t101b" does not exist, skipping
+NOTICE:  role "t101c" does not exist, skipping
+NOTICE:  role "t101d" does not exist, skipping
+NOTICE:  role "r101_dlt" does not exist, skipping
+NOTICE:  role "r101_dlt2" does not exist, skipping
+NOTICE:  role "r101_dlt4" does not exist, skipping
+NOTICE:  role "r101_nocre" does not exist, skipping
+DROP ROLE
+[exit=0]
+
+$ PSQL -f /home/user/r4-clone/audit/evidence/PHASE_02_R5/r8-fixture.sql
+=== r8-fixture: create (fresh or driver-reset cluster expected) ===
+=== r8-fixture: roles ===
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+=== r8-fixture: objects owned by r8_owner ===
+CREATE SCHEMA
+CREATE TABLE
+ALTER TABLE
+CREATE SEQUENCE
+ALTER SEQUENCE
+CREATE FUNCTION
+ALTER FUNCTION
+CREATE FUNCTION
+ALTER FUNCTION
+REVOKE
+CREATE FUNCTION
+ALTER FUNCTION
+GRANT
+CREATE TYPE
+ALTER TYPE
+=== r8-fixture: default privileges (pg_default_acl) — CREATE-time only ===
+ALTER DEFAULT PRIVILEGES
+SET
+CREATE TABLE
+RESET
+=== r8-fixture: databases (created by the driver via psql -c, autocommit) ===
+=== r8-fixture: done ===
+[exit=0]
+
+$ PSQL -f /home/user/r4-clone/audit/evidence/PHASE_02_R5/r9-fixture.sql
+=== r9-fixture: roles ===
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+=== r9-fixture: grants ===
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+=== r9-fixture: objects owned by r9_a ===
+CREATE SCHEMA
+CREATE TABLE
+ALTER TABLE
+CREATE FUNCTION
+ALTER FUNCTION
+CREATE TYPE
+ALTER TYPE
+=== r9-fixture: object owned by r9_c2 (cycle) ===
+CREATE TABLE
+ALTER TABLE
+=== r9-fixture: done ===
+[exit=0]
+
+$ PSQL -f /home/user/r4-clone/audit/evidence/PHASE_02_R5/r10-fixture.sql
+=== r10-fixture: roles ===
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+=== r10-fixture: grants ===
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+=== r10-fixture: objects (ownership) ===
+CREATE SCHEMA
+CREATE TABLE
+ALTER TABLE
+CREATE FUNCTION
+ALTER FUNCTION
+=== r10-fixture: engine probes role ===
+CREATE ROLE
+=== r10-fixture: done ===
+=== r10.1-fixture: roles ===
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+=== r10.1-fixture: grants ===
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+=== r10.1-fixture: done ===
+[exit=0]
+
+$ PSQL -c CREATE DATABASE r9a_db OWNER r9_a;
+CREATE DATABASE
+[exit=0]
+
+$ PSQL -c CREATE DATABASE r8test;
+CREATE DATABASE
+[exit=0]
+
+$ PSQL -c CREATE DATABASE r8test_stored;
+CREATE DATABASE
+[exit=0]
+
+$ PSQL -d r8test_stored -c GRANT CONNECT, TEMP ON DATABASE r8test_stored TO PUBLIC;
+GRANT
+[exit=0]
+
+$ PSQL -c SELECT datname, datacl IS NULL AS datacl_is_null, datdba FROM pg_database WHERE datname LIKE 'r8test%' ORDER BY 1;
+    datname    | datacl_is_null | datdba 
+---------------+----------------+--------
+ r8test        | t              |     10
+ r8test_stored | f              |     10
+(2 rows)
+
+[exit=0]
+
+$ PSQL -c SELECT ro.rolname AS member, rn.rolname AS role, m.inherit_option, m.set_option, m.admin_option FROM pg_auth_members m JOIN pg_roles ro ON ro.oid = m.member JOIN pg_roles rn ON rn.oid = m.roleid WHERE rn.rolname IN ('r8_owner','r8_mid') ORDER BY 1,2;
+ member  |   role   | inherit_option | set_option | admin_option 
+---------+----------+----------------+------------+--------------
+ r8_comb | r8_owner | t              | t          | f
+ r8_deep | r8_mid   | f              | t          | f
+ r8_inh  | r8_owner | t              | f          | f
+ r8_mid  | r8_owner | f              | t          | f
+ r8_none | r8_owner | f              | f          | f
+ r8_set  | r8_owner | f              | t          | f
+(6 rows)
+
+[exit=0]
+
+--- XR-DEF-1/8: builtin defaults via aclexplode(acldefault('d', ...)) on r8test (datacl NULL) ---
+$ PSQL -d r8test -c SELECT d.datname, x.privilege_type, x.grantee FROM pg_database d, LATERAL aclexplode(acldefault('d', d.datdba)) x WHERE d.datname = current_database() AND x.grantee = 0 ORDER BY 1,2;
+ datname | privilege_type | grantee 
+---------+----------------+---------
+ r8test  | CONNECT        |       0
+ r8test  | TEMPORARY      |       0
+(2 rows)
+
+[exit=0]
+
+$ PSQL -d r8test -c SELECT datname, has_database_privilege('public', datname, 'CONNECT') AS pub_connect, has_database_privilege('public', datname, 'TEMP') AS pub_temp, has_database_privilege('public', datname, 'CREATE') AS pub_create FROM pg_database WHERE datname = current_database();
+ datname | pub_connect | pub_temp | pub_create 
+---------+-------------+----------+------------
+ r8test  | t           | t        | f
+(1 row)
+
+[exit=0]
+
+--- XR-DEF-2/8: r8test_stored (datacl stored {=Tc/owner}) ---
+$ PSQL -d r8test_stored -c SELECT datname, datacl::text FROM pg_database WHERE datname = current_database();
+    datname    |                datacl                
+---------------+--------------------------------------
+ r8test_stored | {=Tc/postgres,postgres=CTc/postgres}
+(1 row)
+
+[exit=0]
+
+$ PSQL -d r8test_stored -c SELECT datname, has_database_privilege('public', datname, 'CONNECT') AS pub_connect, has_database_privilege('public', datname, 'TEMP') AS pub_temp, has_database_privilege('public', datname, 'CREATE') AS pub_create FROM pg_database WHERE datname = current_database();
+    datname    | pub_connect | pub_temp | pub_create 
+---------------+-------------+----------+------------
+ r8test_stored | t           | t        | f
+(1 row)
+
+[exit=0]
+
+--- V6b (as written in spec) against r8test ---
+$ PSQL -d r8test -c SELECT has_database_privilege(current_user, current_database(), 'CREATE') AS cu_create, has_database_privilege('public', current_database(), 'CREATE') AS pub_create, has_database_privilege(current_user, current_database(), 'TEMP') AS cu_temp, has_database_privilege('public', current_database(), 'TEMP') AS pub_temp;
+ cu_create | pub_create | cu_temp | pub_temp 
+-----------+------------+---------+----------
+ t         | f          | t       | t
+(1 row)
+
+[exit=0]
+
+--- XR-DEF-3/4: functions — proacl NULL (builtin), revoked, stored-grant ---
+$ PSQL -d postgres -c SELECT p.proname, p.proacl IS NULL AS proacl_is_null, has_function_privilege('public', p.oid, 'EXECUTE') AS pub_exec FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'r8fix' ORDER BY p.proname;
+ proname  | proacl_is_null | pub_exec 
+----------+----------------+----------
+ f_r8     | t              | t
+ f_revoke | f              | f
+ f_stored | f              | t
+(3 rows)
+
+[exit=0]
+
+$ PSQL -d postgres -c SELECT p.proname, COALESCE(p.proacl::text, '<NULL>') AS proacl, has_function_privilege('public', p.oid, 'EXECUTE') AS pub_exec FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'r8fix' ORDER BY p.proname;
+ proname  |              proacl               | pub_exec 
+----------+-----------------------------------+----------
+ f_r8     | <NULL>                            | t
+ f_revoke | {r8_owner=X/r8_owner}             | f
+ f_stored | {=X/r8_owner,r8_owner=X/r8_owner} | t
+(3 rows)
+
+[exit=0]
+
+--- V4d (as written) — expect: f_r8 builtin_default; f_stored stored_acl; f_revoke NEITHER ---
+$ psql ... -c "<V4d as written in spec>"
+ nspname | proname  | pronargs | security_definer |   acl_source    
+---------+----------+----------+------------------+-----------------
+ r10fix  | f_r10    |        0 | f                | builtin_default
+ r8fix   | f_r8     |        0 | f                | builtin_default
+ r8fix   | f_stored |        0 | f                | stored_acl
+ r9fix   | f_r9     |        0 | f                | builtin_default
+(4 rows)
+
+[exit=0]
+
+--- V4f (as written) — database layer, grantee=0 ---
+$ psql ... -c "<V4f as written in spec>"
+    datname    | privilege_type |   acl_source    
+---------------+----------------+-----------------
+ postgres      | CONNECT        | builtin_default
+ postgres      | TEMPORARY      | builtin_default
+ r8test        | CONNECT        | builtin_default
+ r8test        | TEMPORARY      | builtin_default
+ r8test_stored | CONNECT        | stored_acl
+ r8test_stored | TEMPORARY      | stored_acl
+ r9a_db        | CONNECT        | builtin_default
+ r9a_db        | TEMPORARY      | builtin_default
+ template0     | CONNECT        | stored_acl
+ template1     | CONNECT        | stored_acl
+(10 rows)
+
+[exit=0]
+
+--- XR-DEF-6: type USAGE (typacl NULL) before/after REVOKE ---
+$ PSQL -d postgres -c SELECT t.typname, t.typacl IS NULL AS typacl_is_null, has_type_privilege('public', t.oid, 'USAGE') AS pub_usage FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE t.typname = 'ty_r8';
+ typname | typacl_is_null | pub_usage 
+---------+----------------+-----------
+ ty_r8   | t              | t
+(1 row)
+
+[exit=0]
+
+$ PSQL -d postgres -c REVOKE USAGE ON TYPE r8fix.ty_r8 FROM PUBLIC;
+REVOKE
+[exit=0]
+
+$ PSQL -d postgres -c SELECT t.typname, t.typacl IS NULL AS typacl_is_null, has_type_privilege('public', t.oid, 'USAGE') AS pub_usage FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE t.typname = 'ty_r8';
+ typname | typacl_is_null | pub_usage 
+---------+----------------+-----------
+ ty_r8   | f              | f
+(1 row)
+
+[exit=0]
+
+$ PSQL -d postgres -c GRANT USAGE ON TYPE r8fix.ty_r8 TO PUBLIC;
+GRANT
+[exit=0]
+
+--- XR-DEF-8 sanity: acldefault() built-in contents (d/f/r/s/n), grantee=0 ---
+$ PSQL -d postgres -c SELECT d.datname, x.privilege_type FROM pg_database d, LATERAL aclexplode(acldefault('d', d.datdba)) x WHERE d.datname = current_database() AND x.grantee = 0 ORDER BY 2;
+ datname  | privilege_type 
+----------+----------------
+ postgres | CONNECT
+ postgres | TEMPORARY
+(2 rows)
+
+[exit=0]
+
+$ PSQL -d postgres -c SELECT x.privilege_type FROM pg_proc p, LATERAL aclexplode(acldefault('f', p.proowner)) x WHERE p.oid = 'r8fix.f_r8()'::regprocedure AND x.grantee = 0 ORDER BY 1;
+ privilege_type 
+----------------
+ EXECUTE
+(1 row)
+
+[exit=0]
+
+$ PSQL -d postgres -c SELECT x.privilege_type FROM pg_class c, LATERAL aclexplode(acldefault('r', c.relowner)) x WHERE c.oid = 'r8fix.t_r8'::regclass AND x.grantee = 0 ORDER BY 1;
+ privilege_type 
+----------------
+(0 rows)
+
+[exit=0]
+
+$ PSQL -d postgres -c SELECT x.privilege_type FROM pg_class c, LATERAL aclexplode(acldefault('s', c.relowner)) x WHERE c.oid = 'r8fix.s_r8'::regclass AND x.grantee = 0 ORDER BY 1;
+ privilege_type 
+----------------
+(0 rows)
+
+[exit=0]
+
+$ PSQL -d postgres -c SELECT x.privilege_type FROM pg_namespace n, LATERAL aclexplode(acldefault('n', n.nspowner)) x WHERE n.nspname = 'r8fix' AND x.grantee = 0 ORDER BY 1;
+ privilege_type 
+----------------
+(0 rows)
+
+[exit=0]
+
+--- schema privileges: fresh user schema r8fix (no PUBLIC rights) vs pg_catalog ---
+$ PSQL -d postgres -c SELECT has_schema_privilege('public', 'r8fix', 'USAGE') AS pub_usage_r8fix, has_schema_privilege('public', 'r8fix', 'CREATE') AS pub_create_r8fix, has_schema_privilege('public', 'pg_catalog', 'USAGE') AS pub_usage_pgcat;
+ pub_usage_r8fix | pub_create_r8fix | pub_usage_pgcat 
+-----------------+------------------+-----------------
+ f               | f                | t
+(1 row)
+
+[exit=0]
+
+--- sequence: default (owner-only) then GRANT ---
+$ PSQL -d postgres -c SELECT has_sequence_privilege('public', 'r8fix.s_r8', 'USAGE') AS pub_usage, has_sequence_privilege('public', 'r8fix.s_r8', 'SELECT') AS pub_select, has_sequence_privilege('public', 'r8fix.s_r8', 'UPDATE') AS pub_update;
+ pub_usage | pub_select | pub_update 
+-----------+------------+------------
+ f         | f          | f
+(1 row)
+
+[exit=0]
+
+$ PSQL -d postgres -c GRANT USAGE, SELECT, UPDATE ON r8fix.s_r8 TO PUBLIC;
+GRANT
+[exit=0]
+
+$ PSQL -d postgres -c SELECT has_sequence_privilege('public', 'r8fix.s_r8', 'USAGE') AS pub_usage, has_sequence_privilege('public', 'r8fix.s_r8', 'SELECT') AS pub_select, has_sequence_privilege('public', 'r8fix.s_r8', 'UPDATE') AS pub_update;
+ pub_usage | pub_select | pub_update 
+-----------+------------+------------
+ t         | t          | t
+(1 row)
+
+[exit=0]
+
+--- column privilege on r8fix.t_r8 (i) ---
+$ PSQL -d postgres -c SELECT a.attnum, a.attname, has_column_privilege('public', c.oid, a.attnum, 'INSERT') AS pub_ins, has_column_privilege('public', c.oid, a.attnum, 'UPDATE') AS pub_upd FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE c.oid = 'r8fix.t_r8'::regclass AND a.attnum > 0 ORDER BY a.attnum;
+ attnum | attname | pub_ins | pub_upd 
+--------+---------+---------+---------
+      1 | i       | f       | f
+(1 row)
+
+[exit=0]
+
+--- table privileges t_r8: before and after GRANT INSERT ---
+$ PSQL -d postgres -c SELECT has_table_privilege('public', 'r8fix.t_r8', 'INSERT') AS pub_ins, has_table_privilege('public', 'r8fix.t_r8', 'SELECT') AS pub_sel, has_table_privilege('public', 'r8fix.t_r8', 'TRUNCATE') AS pub_trunc;
+ pub_ins | pub_sel | pub_trunc 
+---------+---------+-----------
+ f       | f       | f
+(1 row)
+
+[exit=0]
+
+$ PSQL -d postgres -c GRANT INSERT ON r8fix.t_r8 TO PUBLIC;
+GRANT
+[exit=0]
+
+$ PSQL -d postgres -c SELECT has_table_privilege('public', 'r8fix.t_r8', 'INSERT') AS pub_ins, has_table_privilege('public', 'r8fix.t_r8', 'SELECT') AS pub_sel, has_table_privilege('public', 'r8fix.t_r8', 'TRUNCATE') AS pub_trunc;
+ pub_ins | pub_sel | pub_trunc 
+---------+---------+-----------
+ t       | f       | f
+(1 row)
+
+[exit=0]
+
+--- V4g/pg_default_acl: grantee=0 rows (CREATE-time only) ---
+$ PSQL -d postgres -c SELECT pg_get_userbyid(d.defaclrole) AS owner, d.defaclobjtype, COALESCE(d.defaclnamespace::regnamespace::text, '<global>') AS nsp, a.privilege_type, a.grantee FROM pg_default_acl d, LATERAL aclexplode(d.defaclacl) a WHERE a.grantee = 0 ORDER BY 1,2,3,4,5;
+  owner   | defaclobjtype | nsp | privilege_type | grantee 
+----------+---------------+-----+----------------+---------
+ r8_owner | r             | -   | SELECT         |       0
+(1 row)
+
+[exit=0]
+
+$ PSQL -d postgres -c SELECT has_table_privilege('public', 'r8fix.t_def', 'SELECT') AS pub_sel_t_def_created_after_default, has_table_privilege('public', 'r8fix.t_r8', 'SELECT') AS pub_sel_t_r8_created_before_default;
+ pub_sel_t_def_created_after_default | pub_sel_t_r8_created_before_default 
+-------------------------------------+-------------------------------------
+ t                                   | f
+(1 row)
+
+[exit=0]
+
+--- NEG-OWN / XR-OWN: V9e ownership reach-class engine (as written in spec) — r8_none MUST be empty per NEG-OWN-9 ---
+--- SET ROLE r8_comb; V9e (current_user base) ---
+SET
+     base     | owner_role |  domain  |       obj        | reach_class 
+--------------+------------+----------+------------------+-------------
+ current_user | r8_owner   | function | r8fix.f_r8/0     | COMBINED
+ current_user | r8_owner   | function | r8fix.f_revoke/0 | COMBINED
+ current_user | r8_owner   | function | r8fix.f_stored/0 | COMBINED
+ current_user | r8_owner   | relation | r8fix.s_r8       | COMBINED
+ current_user | r8_owner   | relation | r8fix.t_def      | COMBINED
+ current_user | r8_owner   | relation | r8fix.t_r8       | COMBINED
+ current_user | r8_owner   | schema   | r8fix            | COMBINED
+ current_user | r8_owner   | type     | r8fix._t_def     | COMBINED
+ current_user | r8_owner   | type     | r8fix._t_r8      | COMBINED
+ current_user | r8_owner   | type     | r8fix._ty_r8     | COMBINED
+ current_user | r8_owner   | type     | r8fix.t_def      | COMBINED
+ current_user | r8_owner   | type     | r8fix.t_r8       | COMBINED
+ current_user | r8_owner   | type     | r8fix.ty_r8      | COMBINED
+(13 rows)
+
+[exit=0]
+
+--- SET ROLE r8_inh; V9e (current_user base) ---
+SET
+     base     | owner_role |  domain  |       obj        | reach_class  
+--------------+------------+----------+------------------+--------------
+ current_user | r8_owner   | function | r8fix.f_r8/0     | INHERIT_ONLY
+ current_user | r8_owner   | function | r8fix.f_revoke/0 | INHERIT_ONLY
+ current_user | r8_owner   | function | r8fix.f_stored/0 | INHERIT_ONLY
+ current_user | r8_owner   | relation | r8fix.s_r8       | INHERIT_ONLY
+ current_user | r8_owner   | relation | r8fix.t_def      | INHERIT_ONLY
+ current_user | r8_owner   | relation | r8fix.t_r8       | INHERIT_ONLY
+ current_user | r8_owner   | schema   | r8fix            | INHERIT_ONLY
+ current_user | r8_owner   | type     | r8fix._t_def     | INHERIT_ONLY
+ current_user | r8_owner   | type     | r8fix._t_r8      | INHERIT_ONLY
+ current_user | r8_owner   | type     | r8fix._ty_r8     | INHERIT_ONLY
+ current_user | r8_owner   | type     | r8fix.t_def      | INHERIT_ONLY
+ current_user | r8_owner   | type     | r8fix.t_r8       | INHERIT_ONLY
+ current_user | r8_owner   | type     | r8fix.ty_r8      | INHERIT_ONLY
+(13 rows)
+
+[exit=0]
+
+--- SET ROLE r8_set; V9e (current_user base) ---
+SET
+     base     | owner_role |  domain  |       obj        | reach_class 
+--------------+------------+----------+------------------+-------------
+ current_user | r8_owner   | function | r8fix.f_r8/0     | SET_ONLY
+ current_user | r8_owner   | function | r8fix.f_revoke/0 | SET_ONLY
+ current_user | r8_owner   | function | r8fix.f_stored/0 | SET_ONLY
+ current_user | r8_owner   | relation | r8fix.s_r8       | SET_ONLY
+ current_user | r8_owner   | relation | r8fix.t_def      | SET_ONLY
+ current_user | r8_owner   | relation | r8fix.t_r8       | SET_ONLY
+ current_user | r8_owner   | schema   | r8fix            | SET_ONLY
+ current_user | r8_owner   | type     | r8fix._t_def     | SET_ONLY
+ current_user | r8_owner   | type     | r8fix._t_r8      | SET_ONLY
+ current_user | r8_owner   | type     | r8fix._ty_r8     | SET_ONLY
+ current_user | r8_owner   | type     | r8fix.t_def      | SET_ONLY
+ current_user | r8_owner   | type     | r8fix.t_r8       | SET_ONLY
+ current_user | r8_owner   | type     | r8fix.ty_r8      | SET_ONLY
+(13 rows)
+
+[exit=0]
+
+--- SET ROLE r8_deep; V9e (current_user base) ---
+SET
+     base     | owner_role |  domain  |       obj        | reach_class 
+--------------+------------+----------+------------------+-------------
+ current_user | r8_owner   | function | r8fix.f_r8/0     | SET_ONLY
+ current_user | r8_owner   | function | r8fix.f_revoke/0 | SET_ONLY
+ current_user | r8_owner   | function | r8fix.f_stored/0 | SET_ONLY
+ current_user | r8_owner   | relation | r8fix.s_r8       | SET_ONLY
+ current_user | r8_owner   | relation | r8fix.t_def      | SET_ONLY
+ current_user | r8_owner   | relation | r8fix.t_r8       | SET_ONLY
+ current_user | r8_owner   | schema   | r8fix            | SET_ONLY
+ current_user | r8_owner   | type     | r8fix._t_def     | SET_ONLY
+ current_user | r8_owner   | type     | r8fix._t_r8      | SET_ONLY
+ current_user | r8_owner   | type     | r8fix._ty_r8     | SET_ONLY
+ current_user | r8_owner   | type     | r8fix.t_def      | SET_ONLY
+ current_user | r8_owner   | type     | r8fix.t_r8       | SET_ONLY
+ current_user | r8_owner   | type     | r8fix.ty_r8      | SET_ONLY
+(13 rows)
+
+[exit=0]
+
+--- SET ROLE r8_none; V9e (current_user base) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- V9e as superuser (no fixture ownership) — expect 0 rows ---
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- V3 (as written) per role ---
+--- SET ROLE r8_inh; V3 ---
+SET
+     base     | rolname  | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+----------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r8_owner | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r8_set; V3 ---
+SET
+     base     | rolname  | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+----------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r8_owner | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r8_comb; V3 ---
+SET
+     base     | rolname  | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+----------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r8_owner | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r8_none; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- R9 membership reachability — V3/V9e as written in spec (ten scenarios) ---
+$ PSQL -c SELECT ro.rolname AS member, rn.rolname AS role, m.inherit_option, m.set_option, m.admin_option FROM pg_auth_members m JOIN pg_roles ro ON ro.oid = m.member JOIN pg_roles rn ON rn.oid = m.roleid WHERE rn.rolname LIKE 'r9_%' OR ro.rolname LIKE 'r9_%' ORDER BY 1,2;
+ member  | role  | inherit_option | set_option | admin_option 
+---------+-------+----------------+------------+--------------
+ r9_adm  | r9_a  | f              | f          | t
+ r9_alt  | r9_a  | f              | t          | f
+ r9_alt  | r9_b  | t              | f          | f
+ r9_b    | r9_a  | t              | f          | f
+ r9_both | r9_a  | t              | t          | f
+ r9_c1   | r9_c2 | t              | t          | f
+ r9_i1   | r9_i2 | t              | f          | f
+ r9_i2   | r9_a  | t              | f          | f
+ r9_inh  | r9_a  | t              | f          | f
+ r9_none | r9_a  | f              | f          | f
+ r9_s1   | r9_s2 | f              | t          | f
+ r9_s2   | r9_a  | f              | t          | f
+ r9_set  | r9_a  | f              | t          | f
+(13 rows)
+
+[exit=0]
+
+--- object ownership (r9_a / r9_c2) ---
+$ PSQL -c SELECT r.rolname AS owner_role, 'relation' AS domain, n.nspname || '.' || c.relname AS obj FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE r.rolname LIKE 'r9_%' AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,3;
+ owner_role |  domain  |     obj     
+------------+----------+-------------
+ r9_a       | relation | r9fix.t_r9
+ r9_c2      | relation | r9fix.t_cyc
+(2 rows)
+
+[exit=0]
+
+--- V9e (as written) per r9 role — expected reach_class in column 5 ---
+--- SET ROLE r9_inh; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class  
+--------------+------------+----------+--------------+--------------
+ current_user | r9_a       | database | r9a_db       | INHERIT_ONLY
+ current_user | r9_a       | function | r9fix.f_r9/0 | INHERIT_ONLY
+ current_user | r9_a       | relation | r9fix.t_r9   | INHERIT_ONLY
+ current_user | r9_a       | schema   | r9fix        | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix._t_r9  | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix._ty_r9 | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix.t_r9   | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix.ty_r9  | INHERIT_ONLY
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_set; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_a       | database | r9a_db       | SET_ONLY
+ current_user | r9_a       | function | r9fix.f_r9/0 | SET_ONLY
+ current_user | r9_a       | relation | r9fix.t_r9   | SET_ONLY
+ current_user | r9_a       | schema   | r9fix        | SET_ONLY
+ current_user | r9_a       | type     | r9fix._t_r9  | SET_ONLY
+ current_user | r9_a       | type     | r9fix._ty_r9 | SET_ONLY
+ current_user | r9_a       | type     | r9fix.t_r9   | SET_ONLY
+ current_user | r9_a       | type     | r9fix.ty_r9  | SET_ONLY
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_both; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_a       | database | r9a_db       | COMBINED
+ current_user | r9_a       | function | r9fix.f_r9/0 | COMBINED
+ current_user | r9_a       | relation | r9fix.t_r9   | COMBINED
+ current_user | r9_a       | schema   | r9fix        | COMBINED
+ current_user | r9_a       | type     | r9fix._t_r9  | COMBINED
+ current_user | r9_a       | type     | r9fix._ty_r9 | COMBINED
+ current_user | r9_a       | type     | r9fix.t_r9   | COMBINED
+ current_user | r9_a       | type     | r9fix.ty_r9  | COMBINED
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_none; V9e (expect: see R9_CHANGES.md) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_s1; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_a       | database | r9a_db       | SET_ONLY
+ current_user | r9_a       | function | r9fix.f_r9/0 | SET_ONLY
+ current_user | r9_a       | relation | r9fix.t_r9   | SET_ONLY
+ current_user | r9_a       | schema   | r9fix        | SET_ONLY
+ current_user | r9_a       | type     | r9fix._t_r9  | SET_ONLY
+ current_user | r9_a       | type     | r9fix._ty_r9 | SET_ONLY
+ current_user | r9_a       | type     | r9fix.t_r9   | SET_ONLY
+ current_user | r9_a       | type     | r9fix.ty_r9  | SET_ONLY
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_i1; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class  
+--------------+------------+----------+--------------+--------------
+ current_user | r9_a       | database | r9a_db       | INHERIT_ONLY
+ current_user | r9_a       | function | r9fix.f_r9/0 | INHERIT_ONLY
+ current_user | r9_a       | relation | r9fix.t_r9   | INHERIT_ONLY
+ current_user | r9_a       | schema   | r9fix        | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix._t_r9  | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix._ty_r9 | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix.t_r9   | INHERIT_ONLY
+ current_user | r9_a       | type     | r9fix.ty_r9  | INHERIT_ONLY
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_alt; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_a       | database | r9a_db       | COMBINED
+ current_user | r9_a       | function | r9fix.f_r9/0 | COMBINED
+ current_user | r9_a       | relation | r9fix.t_r9   | COMBINED
+ current_user | r9_a       | schema   | r9fix        | COMBINED
+ current_user | r9_a       | type     | r9fix._t_r9  | COMBINED
+ current_user | r9_a       | type     | r9fix._ty_r9 | COMBINED
+ current_user | r9_a       | type     | r9fix.t_r9   | COMBINED
+ current_user | r9_a       | type     | r9fix.ty_r9  | COMBINED
+(8 rows)
+
+[exit=0]
+
+--- SET ROLE r9_adm; V9e (expect: see R9_CHANGES.md) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_nopath; V9e (expect: see R9_CHANGES.md) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_c1; V9e (expect: see R9_CHANGES.md) ---
+SET
+     base     | owner_role |  domain  |     obj      | reach_class 
+--------------+------------+----------+--------------+-------------
+ current_user | r9_c2      | relation | r9fix.t_cyc  | COMBINED
+ current_user | r9_c2      | type     | r9fix._t_cyc | COMBINED
+ current_user | r9_c2      | type     | r9fix.t_cyc  | COMBINED
+(3 rows)
+
+[exit=0]
+
+--- SET ROLE r9_c2; V9e (expect: see R9_CHANGES.md) ---
+SET
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- superuser context; V9e — expect 0 rows ---
+ base | owner_role | domain | obj | reach_class 
+------+------------+--------+-----+-------------
+(0 rows)
+
+[exit=0]
+
+--- V3 (as written) per r9 role ---
+--- SET ROLE r9_inh; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_set; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_both; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_none; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_s1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         2 |           1
+ current_user | r9_s2   | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r9_i1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         2 |           1
+ current_user | r9_i2   | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r9_alt; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | t           | t             | f                      | f               | f             | f                |         1 |           2
+ current_user | r9_b    | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r9_adm; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r9_a    | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_nopath; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_c1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r9_c2   | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_c2; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- R9-ASSERT NEG-OWN-9 (mechanical): V9e zero rows for r9_none ---
+SET
+ v9e_rows_r9_none 
+------------------
+                0
+(1 row)
+
+[exit=0]
+
+--- R9-ASSERT NEG-OWN-9 (mechanical): V3 zero rows for r9_none ---
+SET
+ v3_rows_r9_none 
+-----------------
+               0
+(1 row)
+
+[exit=0]
+
+--- R9-ASSERT comb/inh/set reachability (mechanical) ---
+--- SET ROLE r9_inh; V9e rows grouped by reach_class ---
+SET
+ reach_class  | count 
+--------------+-------
+ INHERIT_ONLY |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_set; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ SET_ONLY    |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_both; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ COMBINED    |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_alt; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ COMBINED    |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_s1; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ SET_ONLY    |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_i1; V9e rows grouped by reach_class ---
+SET
+ reach_class  | count 
+--------------+-------
+ INHERIT_ONLY |     8
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r9_adm; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_nopath; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r9_c1; V9e rows grouped by reach_class ---
+SET
+ reach_class | count 
+-------------+-------
+ COMBINED    |     3
+(1 row)
+
+[exit=0]
+
+--- R10 — V3 ADMIN OPTION precise semantics: membership edges + ownership ---
+$ PSQL -c SELECT ro.rolname AS member, rn.rolname AS role, m.inherit_option, m.set_option, m.admin_option FROM pg_auth_members m JOIN pg_roles ro ON ro.oid = m.member JOIN pg_roles rn ON rn.oid = m.roleid WHERE rn.rolname LIKE 'r10%' OR ro.rolname LIKE 'r10%' ORDER BY 1,2;
+   member   |   role    | inherit_option | set_option | admin_option 
+------------+-----------+----------------+------------+--------------
+ r101_ddl   | r101_dl1  | f              | f          | f
+ r101_ddl   | r101_dlt2 | f              | f          | f
+ r101_dl1   | r101_dlt  | f              | f          | t
+ r101_ds    | t101d     | f              | f          | t
+ r101_esu   | r101_ds   | f              | t          | f
+ r101_esu   | t101c     | t              | f          | t
+ r101_h1    | t101b     | t              | f          | f
+ r101_nocre | r101_dlt4 | t              | t          | t
+ r101_su    | r101_h1   | t              | f          | f
+ r101_su    | t101a     | t              | f          | f
+ r10_a      | r10_b     | f              | f          | f
+ r10_u      | r10_a     | f              | f          | t
+ r10a1      | r10b1     | f              | f          | t
+ r10a2      | r10b2     | f              | f          | t
+ r10bu      | r10b      | f              | f          | t
+ r10ci2     | r10ca     | t              | f          | f
+ r10cu      | r10ci2    | t              | f          | f
+ r10ds2     | r10da     | f              | t          | f
+ r10du      | r10ds2    | f              | t          | f
+ r10es2     | r10ea     | f              | t          | f
+ r10eu      | r10ea     | t              | f          | f
+ r10eu      | r10es2    | f              | t          | f
+ r10fu      | r10fa     | f              | f          | f
+ r10ga      | r10gb     | f              | f          | t
+ r10gu      | r10ga     | f              | t          | f
+ r10h1a     | r10h1t    | t              | f          | t
+ r10h1u     | r10h1a    | t              | f          | f
+ r10h2a     | r10h2t    | t              | f          | t
+ r10h2u     | r10h2a    | f              | f          | f
+ r10u1      | r10a1     | t              | f          | t
+ r10u2      | r10a2     | f              | f          | t
+(31 rows)
+
+[exit=0]
+
+$ PSQL -c SELECT r.rolname AS owner_role, 'relation' AS domain, n.nspname || '.' || c.relname AS obj FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE r.rolname LIKE 'r10%' AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY 1,3;
+ owner_role |  domain  |     obj      
+------------+----------+--------------
+ r10_a      | relation | r10fix.t_r10
+(1 row)
+
+[exit=0]
+
+--- R10 — V3 (as written, R10 text) per r10 role ---
+--- SET ROLE r10_u; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10_a   | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+ current_user | r10_b   | f        | f            | f             | f           | f              | f           | f             | t                      | f               | f             | f                |         2 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r10_a; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10_b; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10u1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10a1   | f        | f            | f             | f           | f              | t           | f             | t                      | t               | t             | f                |         1 |           1
+ current_user | r10b1   | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         2 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r10a1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10b1   | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10b1; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10u2; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10a2   | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+ current_user | r10b2   | f        | f            | f             | f           | f              | f           | f             | t                      | f               | t             | f                |         2 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r10a2; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10b2   | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10b2; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10b; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10bu; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10b    | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10cu; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10ca   | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         2 |           1
+ current_user | r10ci2  | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r10ci2; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10ca   | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10ca; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10du; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10da   | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         2 |           1
+ current_user | r10ds2  | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r10ds2; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10da   | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10da; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10eu; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10ea   | f        | f            | f             | f           | f              | t           | t             | f                      | f               | f             | f                |         1 |           2
+ current_user | r10es2  | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r10es2; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10ea   | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10ea; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10fu; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10fa; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10gu; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10ga   | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+ current_user | r10gb   | f        | f            | f             | f           | f              | f           | f             | t                      | f               | t             | f                |         2 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r10ga; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10gb   | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10gb; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10h1u; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10h1a  | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+ current_user | r10h1t  | f        | f            | f             | f           | f              | t           | f             | t                      | t               | t             | f                |         2 |           1
+(2 rows)
+
+[exit=0]
+
+--- SET ROLE r10h1a; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10h1t  | f        | f            | f             | f           | f              | t           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10h1t; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10h2u; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10h2t  | f        | f            | f             | f           | f              | f           | f             | t                      | f               | t             | f                |         2 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10h2a; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r10h2t  | f        | f            | f             | f           | f              | t           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r10h2t; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r10grant; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- R10-ASSERT-A  (U->A admin/inh-off/set-off; A->B admin-off): direct admin + broken prefix ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | min_depth | paths_found 
+---------+-------------+---------------+------------------------+-----------------+---------------+-----------+-------------
+ r10_a   | f           | f             | t                      | t               | t             |         1 |           1
+ r10_b   | f           | f             | t                      | f               | f             |         2 |           1
+(2 rows)
+
+[exit=0]  (expect: r10_a via_admin_grant=t/ddl=t/edge=t; r10_b via_admin_grant=f/ddl=f/edge=t/paths_found=1)
+
+--- R10-ASSERT-A' (inheritable prefix + admin into target): grant effective for destination r10b1 ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl 
+---------+-------------+---------------+------------------------+-----------------+---------------
+ r10a1   | t           | f             | t                      | t               | t
+ r10b1   | f           | f             | t                      | t               | t
+(2 rows)
+
+[exit=0]  (expect: both rows via_admin_grant=t, via_admin_ddl=t)
+
+--- R10-ASSERT-A'' (prefix NOT inheritable + admin into target): no GRANT/REVOKE power; DDL-precondition true ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl 
+---------+-------------+---------------+------------------------+-----------------+---------------
+ r10a2   | f           | f             | t                      | t               | t
+ r10b2   | f           | f             | t                      | f               | t
+(2 rows)
+
+[exit=0]  (expect: r10a2 grant=t ddl=t; r10b2 grant=f ddl=t edge=t)
+
+--- R10-ASSERT-B (direct ADMIN): grant+ddl true, INHERIT/SET untouched ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl 
+---------+-------------+---------------+------------------------+-----------------+---------------
+ r10b    | f           | f             | t                      | t               | t
+(1 row)
+
+[exit=0]  (expect: via_admin_grant=t, via_admin_ddl=t, via_inherit=f, set_path_only=f)
+
+--- R10-ASSERT-C (multi-hop INHERIT chain) ---
+SET
+ rolname | via_inherit | set_path_only | min_depth | paths_found 
+---------+-------------+---------------+-----------+-------------
+ r10ca   | t           | f             |         2 |           1
+ r10ci2  | t           | f             |         1 |           1
+(2 rows)
+
+[exit=0]  (expect: both via_inherit=t; r10ca min_depth=2)
+
+--- R10-ASSERT-D (multi-hop SET-only chain): never INHERIT ---
+SET
+ rolname | via_inherit | set_path_only | min_depth | paths_found 
+---------+-------------+---------------+-----------+-------------
+ r10da   | f           | t             |         2 |           1
+ r10ds2  | f           | t             |         1 |           1
+(2 rows)
+
+[exit=0]  (expect: both via_inherit=f, set_path_only=t; r10da min_depth=2)
+
+--- R10-ASSERT-E (alternative paths INHERIT + SET): aggregate keeps both ---
+SET
+ rolname | via_inherit | set_path_only | paths_found 
+---------+-------------+---------------+-------------
+ r10ea   | t           | t             |           2
+ r10es2  | f           | t             |           1
+(2 rows)
+
+[exit=0]  (expect: r10es2 set_path_only=t inherit=f; r10ea inherit=t AND set_path_only=t, paths_found=2)
+
+--- R10-ASSERT-F (both-disabled / NEG-OWN-9): zero rows V3 and V9e ---
+SET
+ v3_rows_r10fa 
+---------------
+             0
+(1 row)
+
+[exit=0]  (expect 0)
+SET
+ v9e_rows_r10fa 
+----------------
+              0
+(1 row)
+
+[exit=0]  (expect 0)
+
+--- R10-ASSERT-G (SET-only hop then ADMIN into destination): no grant power (prefix broken); DDL-precondition true ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | paths_found 
+---------+-------------+---------------+------------------------+-----------------+---------------+-------------
+ r10ga   | f           | t             | f                      | f               | f             |           1
+ r10gb   | f           | f             | t                      | f               | t             |           1
+(2 rows)
+
+[exit=0]  (expect: r10ga inherit=f set_path_only=t edge=f grant=f ddl=f paths_found=1; r10gb inherit=f set_path_only=f edge=t grant=f ddl=t paths_found=1)
+
+--- R10-ASSERT-H1 (inheritable prefix -> admin into target): grant effective ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl 
+---------+-------------+---------------+------------------------+-----------------+---------------
+ r10h1a  | t           | f             | f                      | f               | f
+ r10h1t  | t           | f             | t                      | t               | t
+(2 rows)
+
+[exit=0]  (expect: r10h1t via_inherit=t, via_admin_grant=t, via_admin_ddl=t)
+
+--- R10-ASSERT-H2 (broken prefix -> admin into target): no grant power; DDL-precondition true ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl 
+---------+-------------+---------------+------------------------+-----------------+---------------
+ r10h2t  | f           | f             | t                      | f               | t
+(1 row)
+
+[exit=0]  (expect: r10h2t via_inherit=f, via_admin_grant=f, via_admin_ddl=t)
+
+--- R10-ASSERT-combined-case (self-check): A-variant CASE validation prints PASS or FAIL explicitly ---
+SET
+                 s1                 |             s2              
+------------------------------------+-----------------------------
+ CASE-OK r10a2 direct-admin grant=t | CASE-OK r10b2 grant=f ddl=t
+(1 row)
+
+[exit=0]
+
+--- R10 engine probes (real GRANT attempts as the fixture role via SET SESSION AUTHORIZATION) ---
+# probe P1 (expect: ERROR) U has ADMIN on r10_a only as DIRECT edge; granting membership in r10_b MUST fail
+SET
+ERROR:  permission denied to grant role "r10_b"
+DETAIL:  Only roles with the ADMIN option on role "r10_b" may grant this role.
+[exit=1]  (expect [exit=1]: permission denied to grant role "r10_b")
+RESET
+[exit=0]
+
+# probe P2 (expect: GRANT OK, then REVOKE) U holds direct ADMIN on r10_a => can grant r10_a
+SET
+GRANT ROLE
+[exit=0]  (expect [exit=0])
+RESET
+WARNING:  role "r10grant" has not been granted membership in role "r10_a" by role "postgres"
+REVOKE ROLE
+[exit=0]  (cleanup revoke as superuser)
+
+# probe P3 (expect: GRANT OK) inheritable prefix + admin edge into target (A')
+SET
+GRANT ROLE
+[exit=0]  (expect [exit=0])
+RESET
+WARNING:  role "r10grant" has not been granted membership in role "r10b1" by role "postgres"
+REVOKE ROLE
+[exit=0]
+
+# probe P4 (expect: ERROR) non-inheritable prefix => engine refuses grant (A'')
+SET
+ERROR:  permission denied to grant role "r10b2"
+DETAIL:  Only roles with the ADMIN option on role "r10b2" may grant this role.
+[exit=1]  (expect [exit=1]: permission denied to grant role "r10b2")
+RESET
+
+# probe P5 (expect: GRANT OK) H1 inheritable prefix + admin into r10h1t
+SET
+GRANT ROLE
+[exit=0]  (expect [exit=0])
+RESET
+WARNING:  role "r10grant" has not been granted membership in role "r10h1t" by role "postgres"
+REVOKE ROLE
+
+# probe P6 (expect: ERROR) H2 broken prefix => engine refuses (is_admin not used for GRANT/REVOKE)
+SET
+ERROR:  permission denied to grant role "r10h2t"
+DETAIL:  Only roles with the ADMIN option on role "r10h2t" may grant this role.
+[exit=1]  (expect [exit=1])
+RESET
+
+# probe P7 (expect: GRANT OK) direct ADMIN (scenario B)
+SET
+GRANT ROLE
+[exit=0]  (expect [exit=0])
+RESET
+WARNING:  role "r10grant" has not been granted membership in role "r10b" by role "postgres"
+REVOKE ROLE
+
+# probe P8 (expect: ERROR) both-disabled edge carries no grant power (NEG-OWN-9 class)
+SET
+ERROR:  permission denied to grant role "r10fa"
+DETAIL:  Only roles with the ADMIN option on role "r10fa" may grant this role.
+[exit=1]  (expect [exit=1])
+RESET
+
+# probe P9 (expect: ERROR) SET-only edge then ADMIN into destination (G): no grant-revoke power
+SET
+ERROR:  permission denied to grant role "r10gb"
+DETAIL:  Only roles with the ADMIN option on role "r10gb" may grant this role.
+[exit=1]  (expect [exit=1]: non-inheritable prefix)
+RESET
+
+--- R10.1 — V3 (as written, R10.1 text: src_super carried + src_is_superuser column) per r101 role ---
+--- SET ROLE r101_su; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r101_h1 | f        | f            | f             | f           | f              | t           | f             | f                      | t               | t             | t                |         1 |           1
+ current_user | t101a   | f        | f            | f             | f           | f              | t           | f             | f                      | t               | t             | t                |         1 |           1
+ current_user | t101b   | f        | f            | f             | f           | f              | t           | f             | f                      | t               | t             | t                |         2 |           1
+(3 rows)
+
+[exit=0]
+
+--- SET ROLE r101_h1; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | t101b   | f        | f            | f             | f           | f              | t           | f             | f                      | f               | f             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r101_esu; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r101_ds | f        | f            | f             | f           | f              | f           | t             | f                      | f               | f             | f                |         1 |           1
+ current_user | t101c   | f        | f            | f             | f           | f              | t           | f             | t                      | t               | t             | f                |         1 |           1
+ current_user | t101d   | f        | f            | f             | f           | f              | f           | f             | t                      | f               | t             | f                |         2 |           1
+(3 rows)
+
+[exit=0]
+
+--- SET ROLE r101_ds; V3 ---
+SET
+     base     | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | t101d   | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r101_ddl; V3 ---
+SET
+     base     | rolname  | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+----------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r101_dlt | f        | f            | f             | f           | f              | f           | f             | t                      | f               | t             | f                |         2 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r101_dl1; V3 ---
+SET
+     base     | rolname  | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+----------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r101_dlt | f        | f            | f             | f           | f              | f           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE r101_nocre; V3 ---
+SET
+     base     |  rolname  | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+--------------+-----------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ current_user | r101_dlt4 | f        | f            | f             | f           | f              | t           | f             | t                      | t               | t             | f                |         1 |           1
+(1 row)
+
+[exit=0]
+
+--- SET ROLE t101a; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE t101b; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE t101c; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE t101d; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r101_dlt; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r101_dlt2; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- SET ROLE r101_dlt4; V3 ---
+SET
+ base | rolname | rolsuper | rolbypassrls | rolcreaterole | rolcreatedb | rolreplication | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+------+---------+----------+--------------+---------------+-------------+----------------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+(0 rows)
+
+[exit=0]
+
+--- R10.1-SUP-01/02 V3 detail — superuser source, NO ADMIN edges; effective ADMIN must be t; edge_in_path f; src_is_superuser t ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser | min_depth | paths_found 
+---------+-------------+---------------+------------------------+-----------------+---------------+------------------+-----------+-------------
+ t101a   | t           | f             | f                      | t               | t             | t                |         1 |           1
+ t101b   | t           | f             | f                      | t               | t             | t                |         2 |           1
+(2 rows)
+
+[exit=0]
+
+SET
+                                        s                                        
+---------------------------------------------------------------------------------
+ CASE-OK SUP-01/02 superuser effective ADMIN=t edge_in_path=f src_is_superuser=t
+(1 row)
+
+[exit=0]
+
+--- R10.1-SUP-03 V3 detail — non-super CREATEROLE, direct ADMIN, inheritable edge ---
+SET
+ rolname | via_inherit | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser 
+---------+-------------+------------------------+-----------------+---------------+------------------
+ t101c   | t           | t                      | t               | t             | f
+(1 row)
+
+[exit=0]
+SET
+                                    s                                    
+-------------------------------------------------------------------------
+ CASE-OK SUP-03 non-super direct ADMIN: grant=t ddl=t edge=t src_super=f
+(1 row)
+
+[exit=0]
+
+--- R10.1-SUP-04 V3 detail — broken prefix: grant must be f; ddl must be t; admin-only usable path (via_inherit=f, set_path_only=f); edge_in_path=t; src_super=f ---
+SET
+ rolname | via_inherit | set_path_only | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser 
+---------+-------------+---------------+------------------------+-----------------+---------------+------------------
+ t101d   | f           | f             | t                      | f               | t             | f
+(1 row)
+
+[exit=0]
+SET
+                                s                                
+-----------------------------------------------------------------
+ CASE-OK SUP-04 grant=f ddl=t edge=t admin-only-path src_super=f
+(1 row)
+
+[exit=0]
+
+--- R10.1-E3 V3 detail — CREATEROLE non-super; admin edge INTO target over broken prefix (ddl=t, grant=f); control both-disabled => no row ---
+SET
+ rolname  | via_admin_edge_in_path | via_admin_grant | via_admin_ddl | src_is_superuser 
+----------+------------------------+-----------------+---------------+------------------
+ r101_dlt | t                      | f               | t             | f
+(1 row)
+
+[exit=0]
+SET
+                                              s                                              
+---------------------------------------------------------------------------------------------
+ CASE-OK E3 admin-into-target ddl=t/grant=f; control r101_dlt2: no usable path => row absent
+(1 row)
+
+[exit=0]
+
+--- R10.1-SUP-05 engine probes — V3 vs real GRANT/ALTER ROLE (SET SESSION AUTHORIZATION, throwaway cluster) ---
+# probe P10 (expect GRANT OK) superuser source, membership WITHOUT ADMIN — engine grants anyway
+SET
+GRANT ROLE
+[exit=0]  (expect [exit=0])
+RESET
+REVOKE ROLE
+
+# probe P11 (expect GRANT OK) superuser source, 2-hop inheritable chain, no ADMIN anywhere
+SET
+GRANT ROLE
+[exit=0]  (expect [exit=0])
+RESET
+REVOKE ROLE
+
+# probe P12 (expect GRANT OK) non-super CREATEROLE direct ADMIN + inheritable prefix
+SET
+GRANT ROLE
+[exit=0]  (expect [exit=0])
+RESET
+WARNING:  role "r10grant" has not been granted membership in role "t101c" by role "postgres"
+REVOKE ROLE
+
+# probe P13 (expect ERROR) broken prefix => GRANT refused despite admin edge into target
+SET
+ERROR:  permission denied to grant role "t101d"
+DETAIL:  Only roles with the ADMIN option on role "t101d" may grant this role.
+[exit=1]  (expect [exit=1]: permission denied to grant role)
+RESET
+
+# probe P14 (expect ALTER ROLE OK) is_admin_of_role ignores prefix; needs admin edge INTO target + CREATEROLE
+SET
+ALTER ROLE
+[exit=0]  (expect [exit=0])
+RESET
+ALTER ROLE
+
+# probe P15 (expect ALTER ROLE OK) superuser source, no ADMIN edge anywhere
+SET
+ALTER ROLE
+[exit=0]  (expect [exit=0])
+RESET
+ALTER ROLE
+
+# probe P16 (expect ALTER ROLE OK) R10-2 test: non-super CREATEROLE, broken prefix, admin edge INTO target
+SET
+ALTER ROLE
+[exit=0]  (expect [exit=0])
+RESET
+ALTER ROLE
+
+# probe P17 (expect ERROR) no ADMIN edge into target => NOT admin of role
+SET
+ERROR:  permission denied to alter role
+DETAIL:  Only roles with the CREATEROLE attribute and the ADMIN option on role "r101_dlt2" may alter this role.
+[exit=1]  (expect [exit=1]: permission denied to alter role)
+RESET
+
+# probe P18 (expect ERROR) ADMIN edge but NOCREATEROLE => ALTER refused (CREATEROLE mandatory)
+SET
+ERROR:  permission denied to alter role
+DETAIL:  Only roles with the CREATEROLE attribute and the ADMIN option on role "r101_dlt4" may alter this role.
+[exit=1]  (expect [exit=1]: permission denied to alter role)
+RESET
+
+--- R10.1-ASSERT NEG-OWN-9 unchanged: V3 zero rows for r10fu->r10fa and r9_none ---
+SET
+ v3_rows_r10fa 
+---------------
+             0
+(1 row)
+
+[exit=0]
+SET
+ v3_rows_r9_none 
+-----------------
+               0
+(1 row)
+
+[exit=0]
+
+--- R9 scenario 10: PostgreSQL FORBIDS a membership cycle (expected ERROR, captured as evidence) ---
+ERROR:  role "r9_c1" is a member of role "r9_c2"
+[exit=1]  (expected [exit=1]: server rejects the cyclic grant; infinite recursion cannot occur)
+
+--- CRITICAL-01 runtime defect demonstration: 'PUBLIC' (old, broken spelling) — all must ERROR ---
+$ psql ... -c "SELECT has_function_privilege('PUBLIC', 'r8fix.f_r8()'::regprocedure, 'EXECUTE');"
+ERROR:  role "PUBLIC" does not exist
+[exit=1]
+
+$ psql ... -c "SELECT has_table_privilege('PUBLIC', 'r8fix.t_r8', 'SELECT');"
+ERROR:  role "PUBLIC" does not exist
+[exit=1]
+
+$ psql ... -c "SELECT has_column_privilege('PUBLIC', 'r8fix.t_r8', 'i', 'INSERT');"
+ERROR:  role "PUBLIC" does not exist
+[exit=1]
+
+$ psql ... -c "SELECT has_schema_privilege('PUBLIC', 'r8fix', 'USAGE');"
+ERROR:  role "PUBLIC" does not exist
+[exit=1]
+
+$ psql ... -c "SELECT has_database_privilege('PUBLIC', current_database(), 'CONNECT');"
+ERROR:  role "PUBLIC" does not exist
+[exit=1]
+
+$ psql ... -c "SELECT has_sequence_privilege('PUBLIC', 'r8fix.s_r8', 'USAGE');"
+ERROR:  role "PUBLIC" does not exist
+[exit=1]
+
+$ psql ... -c "SELECT has_type_privilege('PUBLIC', 'r8fix.ty_r8', 'USAGE');"
+ERROR:  role "PUBLIC" does not exist
+[exit=1]
+
+--- Same seven with corrected 'public' — all must succeed ---
+$ psql ... -c "SELECT has_function_privilege('public', 'r8fix.f_r8()'::regprocedure, 'EXECUTE');"
+ has_function_privilege 
+------------------------
+ t
+(1 row)
+
+[exit=0]
+
+$ psql ... -c "SELECT has_table_privilege('public', 'r8fix.t_r8', 'SELECT');"
+ has_table_privilege 
+---------------------
+ f
+(1 row)
+
+[exit=0]
+
+$ psql ... -c "SELECT has_column_privilege('public', 'r8fix.t_r8', 'i', 'INSERT');"
+ has_column_privilege 
+----------------------
+ t
+(1 row)
+
+[exit=0]
+
+$ psql ... -c "SELECT has_schema_privilege('public', 'r8fix', 'USAGE');"
+ has_schema_privilege 
+----------------------
+ f
+(1 row)
+
+[exit=0]
+
+$ psql ... -c "SELECT has_database_privilege('public', current_database(), 'CONNECT');"
+ has_database_privilege 
+------------------------
+ t
+(1 row)
+
+[exit=0]
+
+$ psql ... -c "SELECT has_sequence_privilege('public', 'r8fix.s_r8', 'USAGE');"
+ has_sequence_privilege 
+------------------------
+ t
+(1 row)
+
+[exit=0]
+
+$ psql ... -c "SELECT has_type_privilege('public', 'r8fix.ty_r8', 'USAGE');"
+ has_type_privilege 
+--------------------
+ t
+(1 row)
+
+[exit=0]
+
+--- sanity: server alive ---
+$ PSQL -c SELECT 1 AS alive;
+ alive 
+-------
+     1
+(1 row)
+
+[exit=0]
+

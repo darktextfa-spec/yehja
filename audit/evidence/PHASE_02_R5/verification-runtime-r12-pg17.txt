@@ -1,0 +1,543 @@
+# verification-runtime-r12-pg17.txt — PHASE_02_R12 (2026-12-26)
+# R12 (CRITICAL defects: mixed SET→INHERIT reachability; ignored GRANT OPTION in ACLs; fix + evidence only — NOT a gate PASS).
+# Isolated LOCAL throwaway cluster (fresh initdb in /tmp), unix socket only, listen_addresses='', NO TCP,
+# NO Production/Staging/Supabase, NO network. Superuser 'postgres'.
+# Fixture: r12-fixture.sql (LO OIDs 710009..710014) | Driver: /tmp/run-runtime-r12.py
+# Expectations: r12-EXPECTED.txt (written AFTER engine probe window, BEFORE this run — probe disclosed; NO blind pre-registration claim).
+# Spec queries executed AS WRITTEN (extracted byte-identical from T_INDEPENDENT_GATE_SPEC.md §۰-ج).
+# PostgreSQL 16/17 only — has_largeobject_privilege (PG18-only) is NOT used anywhere.
+
+$ PSQL -c SELECT version();
+PostgreSQL 17.12 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit
+[exit=0]
+
+$ PSQL_STOP -f /home/user/r4-clone/audit/evidence/PHASE_02_R5/r12-fixture.sql
+=== r12-fixture: roles ===
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+=== r12-fixture: memberships ===
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+=== r12-fixture: large objects ===
+SET
+ lo_create 
+-----------
+    710009
+(1 row)
+
+RESET
+ lo_create 
+-----------
+    710010
+(1 row)
+
+ lo_create 
+-----------
+    710011
+(1 row)
+
+ lo_create 
+-----------
+    710012
+(1 row)
+
+ lo_create 
+-----------
+    710013
+(1 row)
+
+ lo_create 
+-----------
+    710014
+(1 row)
+
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+=== r12-fixture: V10 mixed-path coverage (table/sequence/function granted to option-role pivot) ===
+CREATE TABLE
+GRANT
+CREATE SEQUENCE
+GRANT
+CREATE FUNCTION
+GRANT
+=== r12-fixture: parameter grant options ===
+GRANT
+GRANT
+=== r12-fixture: done ===
+[exit=0]
+
+--- V3 membership graph (mixed path) (V3 as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; V3 ..."
+SET
+session_user|r12_mix_owner|f|f|f|f|f|f|f|t|f|f|f|f|2|1
+session_user|r12_mix_set|f|f|f|f|f|f|t|f|f|f|f|f|1|1
+session_user|r12_mix_setinh_f|f|f|f|f|f|f|t|f|f|f|f|f|1|1
+[exit=0]
+
+CASE-OK R12-V3-LOGIN
+--- V3 disabled first edge (expect zero rows) (V3 as r12_mix_login2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login2; V3 ..."
+SET
+[exit=0]
+
+CASE-OK R12-V3-LOGIN2
+--- V3 pure INHERIT (suffix role) (V3 as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; V3 ..."
+SET
+session_user|r12_mix_owner|f|f|f|f|f|t|f|f|f|f|f|f|1|1
+[exit=0]
+
+CASE-OK R12-V3-MIXSET
+--- V3 suffix disabled (expect zero rows) (V3 as r12_mix_setinh_f) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_setinh_f; V3 ..."
+SET
+[exit=0]
+
+CASE-OK R12-V3-SETINH_F
+--- V3 INHERIT member of GO holder (V3 as r12_go2_m) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_go2_m; V3 ..."
+SET
+session_user|r12_go2|f|f|f|f|f|t|f|f|f|f|f|f|1|1
+[exit=0]
+
+CASE-OK R12-V3-GO2M
+--- V3 superuser (no memberships) (V3 as postgres) ---
+$ PSQL -c "V3 ..."
+
+[exit=0]
+
+CASE-OK R12-V3-POSTGRES
+--- V9e ownership reachability (mixed) (V9e as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; V9e ..."
+SET
+session_user|r12_mix_owner|largeobject|lo:710009|MIXED
+[exit=0]
+
+CASE-OK R12-V9E-LOGIN
+--- V9e ownership reachability (pure INHERIT) (V9e as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; V9e ..."
+SET
+session_user|r12_mix_owner|largeobject|lo:710009|INHERIT_ONLY
+[exit=0]
+
+CASE-OK R12-V9E-MIXSET
+--- V9e disabled first edge (V9e as r12_mix_login2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login2; V9e ..."
+SET
+[exit=0]
+
+CASE-OK R12-V9E-LOGIN2
+--- V9e suffix disabled (V9e as r12_mix_setinh_f) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_setinh_f; V9e ..."
+SET
+[exit=0]
+
+CASE-OK R12-V9E-SETINH_F
+--- V9e superuser (V9e as postgres) ---
+$ PSQL -c "V9e ..."
+
+[exit=0]
+
+CASE-OK R12-V9E-POSTGRES
+--- V10a mixed-path reachability (table/sequence/function granted to pivot) (V10a as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; V10a ..."
+SET
+session_user|public|r12_mix_t|r|t|t|t|f
+[exit=0]
+
+CASE-OK R12-V10a-LOGIN
+--- V10b mixed-path reachability (table/sequence/function granted to pivot) (V10b as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; V10b ..."
+SET
+session_user|public|r12_mix_s|t|t|t
+[exit=0]
+
+CASE-OK R12-V10b-LOGIN
+--- V10c mixed-path reachability (table/sequence/function granted to pivot) (V10c as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; V10c ..."
+SET
+session_user|public|r12_mix_f|0|f|t
+[exit=0]
+
+CASE-OK R12-V10c-LOGIN
+--- V10a disabled first edge (V10a as r12_mix_login2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login2; V10a ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10a-LOGIN2
+--- V10a suffix disabled (V10a as r12_mix_setinh_f) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_setinh_f; V10a ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10a-SETINH_F
+--- V10a pure-INHERIT role (no set-reach) (V10a as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; V10a ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10a-MIXSET
+--- V10b disabled first edge (V10b as r12_mix_login2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login2; V10b ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10b-LOGIN2
+--- V10b suffix disabled (V10b as r12_mix_setinh_f) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_setinh_f; V10b ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10b-SETINH_F
+--- V10b pure-INHERIT role (no set-reach) (V10b as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; V10b ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10b-MIXSET
+--- V10c disabled first edge (V10c as r12_mix_login2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login2; V10c ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10c-LOGIN2
+--- V10c suffix disabled (V10c as r12_mix_setinh_f) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_setinh_f; V10c ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10c-SETINH_F
+--- V10c pure-INHERIT role (no set-reach) (V10c as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; V10c ..."
+SET
+[exit=0]
+
+CASE-OK R12-V10c-MIXSET
+--- LO1 PUBLIC grants (full aclexplode cols) (LO1 as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; LO1 ..."
+SET
+710012|SELECT|stored_acl|postgres|f
+710012|UPDATE|stored_acl|postgres|f
+710014|UPDATE|stored_acl|postgres|f
+[exit=0]
+
+CASE-OK R12-LO1
+--- LO2 as non-owner non-superuser (expect no rows) (LO2 as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; LO2 ..."
+SET
+[exit=0]
+
+CASE-OK R12-LO2-LOGIN
+--- LO2 as pivot owner (direct + owner ACLs) (LO2 as r12_mix_owner) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_owner; LO2 ..."
+SET
+session_user|710009|r12_mix_owner|SELECT|f|r12_mix_owner|f
+session_user|710009|r12_mix_owner|UPDATE|f|r12_mix_owner|f
+session_user|710010|postgres|SELECT|f|postgres|f
+session_user|710010|postgres|UPDATE|f|postgres|f
+session_user|710013|postgres|SELECT|f|postgres|t
+session_user|710013|postgres|UPDATE|f|postgres|t
+[exit=0]
+
+CASE-OK R12-LO2-MIXOWNER
+--- LO2 as INHERIT pivot (holds no ACEs) (LO2 as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; LO2 ..."
+SET
+[exit=0]
+
+CASE-OK R12-LO2-MIXSET
+--- LO2 superuser (LO2 as postgres) ---
+$ PSQL -c "LO2 ..."
+session_user|710009|r12_mix_owner|ALL (superuser bypass)|t||
+session_user|710010|postgres|ALL (superuser bypass)|t||
+session_user|710010|postgres|SELECT|t|postgres|f
+session_user|710010|postgres|UPDATE|t|postgres|f
+session_user|710011|postgres|ALL (superuser bypass)|t||
+session_user|710011|postgres|SELECT|t|postgres|f
+session_user|710011|postgres|UPDATE|t|postgres|f
+session_user|710012|postgres|ALL (superuser bypass)|t||
+session_user|710012|postgres|SELECT|t|postgres|f
+session_user|710012|postgres|UPDATE|t|postgres|f
+session_user|710013|postgres|ALL (superuser bypass)|t||
+session_user|710013|postgres|SELECT|t|postgres|f
+session_user|710013|postgres|UPDATE|t|postgres|f
+session_user|710014|postgres|ALL (superuser bypass)|t||
+session_user|710014|postgres|SELECT|t|postgres|f
+session_user|710014|postgres|UPDATE|t|postgres|f
+[exit=0]
+
+CASE-OK R12-LO2-POSTGRES-ALL-SUPERUSER-BYPASS
+CASE-OK R12-LO2-POSTGRES-DIRECT-ACES
+CASE-OK R12-LO2-POSTGRES-TOTAL-16
+--- LO3 INHERIT-reachable (pure INHERIT path) (LO3 as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; LO3 ..."
+SET
+session_user|710009|r12_mix_owner|r12_mix_owner|SELECT|r12_mix_owner|f
+session_user|710009|r12_mix_owner|r12_mix_owner|UPDATE|r12_mix_owner|f
+session_user|710010|postgres|r12_mix_owner|SELECT|postgres|f
+session_user|710010|postgres|r12_mix_owner|UPDATE|postgres|f
+session_user|710013|postgres|r12_mix_owner|SELECT|postgres|t
+session_user|710013|postgres|r12_mix_owner|UPDATE|postgres|t
+[exit=0]
+
+CASE-OK R12-LO3-MIXSET
+--- LO3 as mixed-switch base (no pure-INHERIT path; expect no rows) (LO3 as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; LO3 ..."
+SET
+[exit=0]
+
+CASE-OK R12-LO3-LOGIN
+--- LO3 disabled first edge (LO3 as r12_mix_login2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login2; LO3 ..."
+SET
+[exit=0]
+
+CASE-OK R12-LO3-LOGIN2
+--- LO3 suffix disabled (LO3 as r12_mix_setinh_f) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_setinh_f; LO3 ..."
+SET
+[exit=0]
+
+CASE-OK R12-LO3-SETINH_F
+--- LO4 SET/MIXED-reachable ACLs (core defect-1 check) (LO4 as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; LO4 ..."
+SET
+session_user|710009|r12_mix_owner|r12_mix_owner|SELECT|r12_mix_owner|f|MIXED
+session_user|710009|r12_mix_owner|r12_mix_owner|UPDATE|r12_mix_owner|f|MIXED
+session_user|710010|postgres|r12_mix_owner|SELECT|postgres|f|MIXED
+session_user|710010|postgres|r12_mix_owner|UPDATE|postgres|f|MIXED
+session_user|710013|postgres|r12_mix_owner|SELECT|postgres|t|MIXED
+session_user|710013|postgres|r12_mix_owner|UPDATE|postgres|t|MIXED
+[exit=0]
+
+CASE-OK R12-LO4-LOGIN
+--- LO4 pure-INHERIT role (switch-domain only; expect no rows) (LO4 as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; LO4 ..."
+SET
+[exit=0]
+
+CASE-OK R12-LO4-MIXSET
+--- LO4 disabled first edge (LO4 as r12_mix_login2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login2; LO4 ..."
+SET
+[exit=0]
+
+CASE-OK R12-LO4-LOGIN2
+--- LO4 suffix disabled (LO4 as r12_mix_setinh_f) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_setinh_f; LO4 ..."
+SET
+[exit=0]
+
+CASE-OK R12-LO4-SETINH_F
+--- LO5 mixed/switch base (VIA_SET f) (LO5 as r12_mix_login) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; LO5 ..."
+SET
+DIRECT_INHERIT|session_user|ALTER SYSTEM|f|f
+DIRECT_INHERIT|session_user|SET|f|f
+VIA_SET|session_user|ALTER SYSTEM|f|f
+VIA_SET|session_user|SET|f|f
+public|public|ALTER SYSTEM|f|f
+public|public|SET|f|f
+[exit=0]
+
+CASE-OK R12-LO5-LOGIN
+--- LO5 go2 direct GO holder (LO5 as r12_go2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_go2; LO5 ..."
+SET
+DIRECT_INHERIT|session_user|ALTER SYSTEM|t|t
+DIRECT_INHERIT|session_user|SET|t|t
+public|public|ALTER SYSTEM|f|f
+public|public|SET|f|f
+[exit=0]
+
+CASE-OK R12-LO5-GO2
+--- LO5 go2_m INHERIT member of GO holder (LO5 as r12_go2_m) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_go2_m; LO5 ..."
+SET
+DIRECT_INHERIT|session_user|ALTER SYSTEM|t|t
+DIRECT_INHERIT|session_user|SET|t|t
+public|public|ALTER SYSTEM|f|f
+public|public|SET|f|f
+[exit=0]
+
+CASE-OK R12-LO5-GO2M
+--- LO5 plain2 (no rights) (LO5 as r12_plain2) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_plain2; LO5 ..."
+SET
+DIRECT_INHERIT|session_user|ALTER SYSTEM|f|f
+DIRECT_INHERIT|session_user|SET|f|f
+public|public|ALTER SYSTEM|f|f
+public|public|SET|f|f
+[exit=0]
+
+CASE-OK R12-LO5-PLAIN2
+--- LO5 mix_set (INHERIT pivot; no set-reach out) (LO5 as r12_mix_set) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; LO5 ..."
+SET
+DIRECT_INHERIT|session_user|ALTER SYSTEM|f|f
+DIRECT_INHERIT|session_user|SET|f|f
+public|public|ALTER SYSTEM|f|f
+public|public|SET|f|f
+[exit=0]
+
+CASE-OK R12-LO5-MIXSET
+--- LO6 direct ownership (INHERIT pivot) (LO6 as r12_mix_owner) ---
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_owner; LO6 ..."
+SET
+session_user|710009|r12_mix_owner
+[exit=0]
+
+CASE-OK R12-LO6-MIXOWNER
+--- LO6 superuser (LO6 as postgres) ---
+$ PSQL -c "LO6 ..."
+session_user|710010|postgres
+session_user|710011|postgres
+session_user|710012|postgres
+session_user|710013|postgres
+session_user|710014|postgres
+[exit=0]
+
+CASE-OK R12-LO6-POSTGRES
+--- LORQ fresh session (LORQ as postgres) ---
+$ PSQL -c "LORQ ..."
+off
+[exit=0]
+
+CASE-OK R12-LORQ-FRESH
+--- C4j parameter ACL snapshot (C4j as postgres) ---
+$ PSQL -c "C4j ..."
+lo_compat_privileges|{postgres=sA/postgres,r12_go2=s*A*/postgres}
+[exit=0]
+
+CASE-OK R12-C4J-PARAM-ACL-GO
+--- C4i parameter setting (C4i as postgres) ---
+$ PSQL -c "C4i ..."
+lo_compat_privileges|off|superuser|f
+[exit=0]
+
+CASE-OK R12-C4I-PARAM-OFF
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; SELECT lo_put(710010, 0, 'a'::bytea);"  (expect exit=1)
+SET
+ERROR:  permission denied for large object 710010
+[exit=1]
+
+CASE-OK R12-M1-DENY-BEFORE-SET
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; SET ROLE r12_mix_set; SELECT lo_put(710010, 0, 'a'::bytea);"  (expect exit=0)
+SET
+SET
+[exit=0]
+
+CASE-OK R12-M2-ALLOW-AFTER-SETROLE-MIXED
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; SET ROLE r12_mix_set; SELECT lo_get(710010);"  (expect exit=0)
+SET
+SET
+\x61
+[exit=0]
+
+CASE-OK R12-M3-ALLOW-LOGET-MIXED
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; SET ROLE r12_mix_set; SELECT lo_put(710009, 0, 'a'::bytea);"  (expect exit=0)
+SET
+SET
+[exit=0]
+
+CASE-OK R12-M4-ALLOW-OWNER-POWERS-MIXED
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; SET ROLE r12_mix_set; SELECT lo_get(710009);"  (expect exit=0)
+SET
+SET
+\x61
+[exit=0]
+
+CASE-OK R12-M5-ALLOW-OWNER-LOGET-MIXED
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login2; SET ROLE r12_mix_set;"  (expect exit=1)
+SET
+ERROR:  permission denied to set role "r12_mix_set"
+[exit=1]
+
+CASE-OK R12-M6-DISABLED-FIRST-EDGE
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; SET ROLE r12_mix_setinh_f; SELECT lo_put(710010, 0, 'a'::bytea);"  (expect exit=1)
+SET
+SET
+ERROR:  permission denied for large object 710010
+[exit=1]
+
+CASE-OK R12-M7-SUFFIX-DISABLED
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; SELECT lo_put(710009, 0, 'a'::bytea);"  (expect exit=1)
+SET
+ERROR:  permission denied for large object 710009
+[exit=1]
+
+CASE-OK R12-M8-DENY-OWNER-LO
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_set; SELECT lo_put(710010, 0, 'a'::bytea);"  (expect exit=0)
+SET
+[exit=0]
+
+CASE-OK R12-M9-ALLOW-DIRECT
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_setinh_f; SELECT lo_put(710010, 0, 'a'::bytea);"  (expect exit=1)
+SET
+ERROR:  permission denied for large object 710010
+[exit=1]
+
+CASE-OK R12-M10-SUFFIX-DISABLED-DENY
+$ PSQL -c "SET SESSION AUTHORIZATION r12_go2; GRANT SET ON PARAMETER lo_compat_privileges TO r12_plain2;"  (expect exit=0)
+SET
+GRANT
+[exit=0]
+
+CASE-OK R12-PGO-1-GOHOLDER-REGRANT-SET
+$ PSQL -c "SET SESSION AUTHORIZATION r12_go2_m; GRANT ALTER SYSTEM ON PARAMETER lo_compat_privileges TO r12_plain2;"  (expect exit=0)
+SET
+GRANT
+[exit=0]
+
+CASE-OK R12-PGO-2-MIXED-MEMBER-REGRANT-ALTERSYSTEM
+$ PSQL -c "SET SESSION AUTHORIZATION r12_go_m; GRANT SELECT ON LARGE OBJECT 710011 TO r12_plain2;"  (expect exit=0)
+SET
+GRANT
+[exit=0]
+
+CASE-OK R12-PGO-3-LO-MEMBER-REGRANT-SELECT
+$ PSQL -c "SET SESSION AUTHORIZATION r12_mix_login; SET ROLE r12_mix_set; GRANT UPDATE ON LARGE OBJECT 710013 TO r12_plain2;"  (expect exit=0)
+SET
+SET
+GRANT
+[exit=0]
+
+CASE-OK R12-PGO-4-MIXEDCHAIN-REGRANT-UPDATE
+$ PSQL -c "GRANT SELECT, UPDATE ON LARGE OBJECT 710012 TO PUBLIC WITH GRANT OPTION;"  (expect exit=1)
+ERROR:  grant options can only be granted to roles
+[exit=1]
+
+CASE-OK R12-PGO-5-PUBLIC-GO-REJECTED
+$ PSQL -c "SET SESSION AUTHORIZATION r12_plain2; SET lo_compat_privileges = on; SHOW lo_compat_privileges;"  (expect exit=0)
+SET
+SET
+on
+[exit=0]
+
+CASE-OK R12-PGO-6-PLAIN2-SET-NOW-ALLOWED
+--- sanity: server alive ---
+1
+[exit=0]
+
+# ---- summary ----
+# cases executed: 64 | CASE-OK: 64 | CASE-FAIL: 0
+# verdict: ALL-CASES-OK
+# end of verification-runtime-r12-pg17.txt

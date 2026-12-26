@@ -1,0 +1,67 @@
+# verification-query-syntax-pg16.txt — PHASE_02_R12 (2026-12-26)
+# Environment: /tmp/venv-pg16 — pglast 6.17 (libpg_query PostgreSQL 16.1 grammar). NO database connected.
+# R12: re-run after the MIXED membership model + aclexplode grantor/is_grantable edits (60 registered queries; 10 changed: V3,V9e,V10a-c,LO1-5). Real output below.
+
+parser: pglast v6.17 (libpg_query PostgreSQL 16.1 grammar)
+PASS RQ   parsed 1 stmt
+PASS V1   parsed 1 stmt
+PASS V2   parsed 1 stmt
+PASS V3   parsed 1 stmt
+PASS V5   parsed 1 stmt
+PASS V7   parsed 1 stmt
+PASS V8   parsed 1 stmt
+PASS C1a  parsed 1 stmt
+PASS C1b  parsed 1 stmt
+PASS C1c  parsed 1 stmt
+PASS C1d  parsed 1 stmt
+PASS C1e  parsed 1 stmt
+PASS C1f  parsed 1 stmt
+PASS C1g  parsed 1 stmt
+PASS C1h  parsed 1 stmt
+PASS C1i  parsed 1 stmt
+PASS C1j  parsed 1 stmt
+PASS C1k  parsed 1 stmt
+PASS C1l  parsed 1 stmt
+PASS C1m  parsed 1 stmt
+PASS C1n  parsed 1 stmt
+PASS C2a  parsed 1 stmt
+PASS C2b  parsed 1 stmt
+PASS C3a  parsed 1 stmt
+PASS C4a  parsed 1 stmt
+PASS C4b  parsed 1 stmt
+PASS C4c  parsed 1 stmt
+PASS C4d  parsed 1 stmt
+PASS C4e  parsed 1 stmt
+PASS C4g  parsed 1 stmt
+PASS C4h  parsed 1 stmt
+PASS C4i  parsed 1 stmt
+PASS C4j  parsed 1 stmt
+PASS LO1  parsed 1 stmt
+PASS LO2  parsed 1 stmt
+PASS LO3  parsed 1 stmt
+PASS LO4  parsed 1 stmt
+PASS LO5  parsed 1 stmt
+PASS LO6  parsed 1 stmt
+PASS V4a  parsed 1 stmt
+PASS V4b  parsed 1 stmt
+PASS V4c  parsed 1 stmt
+PASS V4d  parsed 1 stmt
+PASS V4e  parsed 1 stmt
+PASS V4f  parsed 1 stmt
+PASS V4g  parsed 1 stmt
+PASS V4h  parsed 1 stmt
+PASS V5m  parsed 1 stmt
+PASS V5q  parsed 1 stmt
+PASS V6a  parsed 1 stmt
+PASS V6b  parsed 1 stmt
+PASS V9a  parsed 1 stmt
+PASS V9b  parsed 1 stmt
+PASS V9c  parsed 1 stmt
+PASS V9d  parsed 1 stmt
+PASS V9e  parsed 1 stmt
+PASS LORQ parsed 1 stmt
+PASS V10a parsed 1 stmt
+PASS V10b parsed 1 stmt
+PASS V10c parsed 1 stmt
+
+queries parsed: 60 | failures: 0 | pglast v6.17 (libpg_query PostgreSQL 16.1 grammar)

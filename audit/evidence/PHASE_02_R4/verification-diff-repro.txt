@@ -1,0 +1,32 @@
+# HISTORICAL PROVENANCE (R4 cycle, 2026-12-23; carried over from the gitignored R4 .log file on 2026-12-24).
+# Content is verbatim historical evidence of the R4 delivery; counts (e.g. 32/32) describe the R4 query set,
+# superseded by R5/R6 (49 queries; see audit/evidence/PHASE_02_R5/verification-query-hashes.txt).
+# Not a current validity claim; kept for audit traceability only.
+
+# verification-diff-repro.log — PHASE_02_R4 (2026-12-23T22:42Z)
+# applying /home/user/PHASE_02_REMEDIATION_R3.diff to pristine pre-R3 snapshot (/tmp/phase02-r3-pre)
+# labels: a/PHASE_02/<file> -> b/PHASE_02/<file>; patch -p1
+checking file PHASE_02/BASELINE_VERIFICATION.md
+checking file PHASE_02/N1_N145_READINESS_MATRIX.md
+checking file PHASE_02/T_INDEPENDENT_GATE_SPEC.md
+checking file PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md
+checking file PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md
+checking file PHASE_02/PHASE_02_READINESS_REPORT.md
+patching file PHASE_02/BASELINE_VERIFICATION.md
+patching file PHASE_02/N1_N145_READINESS_MATRIX.md
+patching file PHASE_02/T_INDEPENDENT_GATE_SPEC.md
+patching file PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md
+patching file PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md
+patching file PHASE_02/PHASE_02_READINESS_REPORT.md
+patch-exit=0
+
+byte-compare vs live workspace PHASE_02/:
+OK   BASELINE_VERIFICATION.md
+OK   N1_N145_READINESS_MATRIX.md
+OK   T_INDEPENDENT_GATE_SPEC.md
+OK   OWNER_DECISIONS_AND_RISK_REGISTER.md
+OK   CONTROLLED_T_EXECUTION_PLAN.md
+OK   PHASE_02_READINESS_REPORT.md
+
+diff sha256:
+b95da4fbffbd97b0c09cba908304a2c6fc771e97c606a9b228ab2124c83df514  /home/user/PHASE_02_REMEDIATION_R3.diff

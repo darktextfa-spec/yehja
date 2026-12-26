@@ -1,0 +1,84 @@
+# verification-diff-repro.txt — PHASE_02_R7 (2026-12-25, final R7 content tip 01e8ada)
+# Reproduces the ENTIRE R5+R6+R7 remediation delta (f8e742e..01e8ada) on a pristine export
+# of the original audited R4 HEAD (git archive f8e742e | tar -x), applied with patch -p1.
+# Every file listed by "git diff --name-only f8e742e 01e8ada" is byte-compared against the
+# committed blob at 01e8ada. The following R7b commit only adds this log + packet/checklist/
+# findings sync; it changes no query text, fixture, or manifest.
+
+patching output (patch -p1 < PHASE_02_R7_AUDIT_DELTA.patch):
+  patching file PHASE_02/BASELINE_VERIFICATION.md
+  patching file PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md
+  patching file PHASE_02/N1_N145_READINESS_MATRIX.md
+  patching file PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md
+  patching file PHASE_02/PHASE_02_READINESS_REPORT.md
+  patching file PHASE_02/SHA256SUMS-PHASE_02.txt
+  patching file PHASE_02/T_INDEPENDENT_GATE_SPEC.md
+  patching file audit/INDEPENDENT_REVIEW_PACKET.md
+  patching file audit/evidence/PHASE_02_R4/PR_CHECKLIST.md
+  patching file audit/evidence/PHASE_02_R4/UNRESOLVED_FINDINGS.md
+  patching file audit/evidence/PHASE_02_R4/frozen-artifacts.txt
+  patching file audit/evidence/PHASE_02_R4/frozen/REPRODUCE.log
+  patching file audit/evidence/PHASE_02_R4/verification-diff-repro.txt
+  patching file audit/evidence/PHASE_02_R4/verification-manifest-check.txt
+  patching file audit/evidence/PHASE_02_R4/verification-query-hashes.txt
+  patching file audit/evidence/PHASE_02_R5/PR_CHECKLIST.md
+  patching file audit/evidence/PHASE_02_R5/R5_CHANGES.md
+  patching file audit/evidence/PHASE_02_R5/R6_CHANGES.md
+  patching file audit/evidence/PHASE_02_R5/R7_CHANGES.md
+  patching file audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md
+  patching file audit/evidence/PHASE_02_R5/forbidden-construct-scan.txt
+  patching file audit/evidence/PHASE_02_R5/frozen-artifacts.txt
+  patching file audit/evidence/PHASE_02_R5/pre-r3-baseline.txt
+  patching file audit/evidence/PHASE_02_R5/verification-dependency-order.txt
+  patching file audit/evidence/PHASE_02_R5/verification-diff-repro.txt
+  patching file audit/evidence/PHASE_02_R5/verification-manifest-check.txt
+  patching file audit/evidence/PHASE_02_R5/verification-public-spelling.txt
+  patching file audit/evidence/PHASE_02_R5/verification-query-hashes.txt
+  patching file audit/evidence/PHASE_02_R5/verification-query-syntax-pg16.txt
+  patching file audit/evidence/PHASE_02_R5/verification-query-syntax-pg17.txt
+  patching file audit/evidence/PHASE_02_R5/verification-query-syntax.txt
+  patching file audit/evidence/PHASE_02_R5/verify_dependency_order.py
+  patching file audit/evidence/PHASE_02_R5/verify_public_spelling.py
+  patching file audit/evidence/PHASE_02_R5/verify_query_hashes.py
+  patching file audit/evidence/PHASE_02_R5/verify_query_syntax.py
+patch-exit=0
+
+byte-compare vs committed 01e8ada:
+OK   PHASE_02/BASELINE_VERIFICATION.md
+OK   PHASE_02/CONTROLLED_T_EXECUTION_PLAN.md
+OK   PHASE_02/N1_N145_READINESS_MATRIX.md
+OK   PHASE_02/OWNER_DECISIONS_AND_RISK_REGISTER.md
+OK   PHASE_02/PHASE_02_READINESS_REPORT.md
+OK   PHASE_02/SHA256SUMS-PHASE_02.txt
+OK   PHASE_02/T_INDEPENDENT_GATE_SPEC.md
+OK   audit/INDEPENDENT_REVIEW_PACKET.md
+OK   audit/evidence/PHASE_02_R4/PR_CHECKLIST.md
+OK   audit/evidence/PHASE_02_R4/UNRESOLVED_FINDINGS.md
+OK   audit/evidence/PHASE_02_R4/frozen-artifacts.txt
+OK   audit/evidence/PHASE_02_R4/frozen/REPRODUCE.log
+OK   audit/evidence/PHASE_02_R4/verification-diff-repro.txt
+OK   audit/evidence/PHASE_02_R4/verification-manifest-check.txt
+OK   audit/evidence/PHASE_02_R4/verification-query-hashes.txt
+OK   audit/evidence/PHASE_02_R5/PR_CHECKLIST.md
+OK   audit/evidence/PHASE_02_R5/R5_CHANGES.md
+OK   audit/evidence/PHASE_02_R5/R6_CHANGES.md
+OK   audit/evidence/PHASE_02_R5/R7_CHANGES.md
+OK   audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md
+OK   audit/evidence/PHASE_02_R5/forbidden-construct-scan.txt
+OK   audit/evidence/PHASE_02_R5/frozen-artifacts.txt
+OK   audit/evidence/PHASE_02_R5/pre-r3-baseline.txt
+OK   audit/evidence/PHASE_02_R5/verification-dependency-order.txt
+OK   audit/evidence/PHASE_02_R5/verification-diff-repro.txt
+OK   audit/evidence/PHASE_02_R5/verification-manifest-check.txt
+OK   audit/evidence/PHASE_02_R5/verification-public-spelling.txt
+OK   audit/evidence/PHASE_02_R5/verification-query-hashes.txt
+OK   audit/evidence/PHASE_02_R5/verification-query-syntax-pg16.txt
+OK   audit/evidence/PHASE_02_R5/verification-query-syntax-pg17.txt
+OK   audit/evidence/PHASE_02_R5/verification-query-syntax.txt
+OK   audit/evidence/PHASE_02_R5/verify_dependency_order.py
+OK   audit/evidence/PHASE_02_R5/verify_public_spelling.py
+OK   audit/evidence/PHASE_02_R5/verify_query_hashes.py
+OK   audit/evidence/PHASE_02_R5/verify_query_syntax.py
+
+patch bytes: 323126
+26a95bdd82a8b6044bcb67af1ba6190158c8d37c1c471422ed6b9a605c4b06f9  /home/user/PHASE_02_R7_AUDIT_DELTA.patch

@@ -1,0 +1,180 @@
+# !!! AMENDMENT (2026-12-26, disclosure): The S1/S2 expectations in this file (UPDATE-only ⇒ lo_put OK) were
+#     CONTRADICTED by the engine on both PG16.16 and PG17.12 (INV_WRITE implies IFS_RDLOCK — see inv_api.c;
+#     probed live 2026-12-26). This file is preserved AS PRE-REGISTERED and is NOT rewritten.
+#     Re-registered expectations, new fixture matrix and re-run evidence:
+#     audit/evidence/PHASE_02_R5/r11-s1s2-reassessment-EXPECTED.txt
+#     The "write-capable" positive path now uses GRANT SELECT, UPDATE (710006/710007/RW grants on 710003).
+# r11-EXPECTED.txt — PHASE_02_R11 (2026-12-26) — PRE-REGISTERED EXPECTATIONS
+# Author: remediation agent. Written BEFORE the R11 fixture run and BEFORE the spec edit.
+#
+# DISCLOSURE ON METHOD: throwaway-cluster RECONNAISSANCE probes (initdb, GRANT/REVOKE on
+# LARGE OBJECT, SET lo_compat_privileges, has_parameter_privilege, aclexplode) were executed
+# on disposable local PG16.16/PG17.12 clusters before this file was written, purely to learn
+# real engine semantics. The recon clusters are DISCARDED. The FORMAL evidence run below is
+# executed against FRESH, re-created throwaway clusters AFTER this file is written; every
+# engine claim in the R11 report must come from that formal run (clean clusters, fresh fixture).
+#
+# =====================================================================================
+# OWNER DIRECTIVE (R11, 2026-12-26) — binding for this cycle
+# =====================================================================================
+# Register as CRITICAL: PHASE_02 package has ZERO coverage for pg_largeobject_metadata,
+#   SELECT/UPDATE privileges on Large Objects, LO ownership + INHERIT/SET-derived access,
+#   lo_compat_privileges status, and ability to change it via has_parameter_privilege.
+#   Until fixed + independently re-reviewed: no PASS, no acceptance.
+# Fix requirements:
+#  (1) Group A: inspect lomacl ACLs with aclexplode; evaluate PUBLIC, direct role,
+#      INHERIT roles, SET-reachable roles SEPARATELY.
+#  (2) LO ownership added to the V9e ownership check.
+#  (3) Group B coverage for LO ACL and ownership comparison.
+#  (4) lo_compat_privileges status checked in EVERY session (RQ-like mandatory per-session).
+#  (5) Ability to change the parameter checked with has_parameter_privilege; must not ignore
+#      direct, inherited, or SET-reachable access.
+#  (6) PostgreSQL 16/17: has_largeobject_privilege is PG18-only and is FORBIDDEN here.
+#  (7) If a complete provable check proves impossible => verdict BLOCKED, never PASS.
+# Mandatory tests (disposable LOCAL PG16 + PG17 clusters only; expectations pre-registered;
+#   actual output + versions + commands + exit codes saved; NO Prod/Staging/Supabase):
+#  scenario matrix — see E3..E9 below.
+# Integrity: sync Query IDs, hashes, six-document manifest, parser logs, runtime evidence;
+#   update query counts and ALL stale counts; UNRESOLVED_FINDINGS gains the new CRITICAL ID
+#   (NOT closed); PR_CHECKLIST + INDEPENDENT_REVIEW_PACKET synced; packet marks 5dca0f5…
+#   as Historical (confirmed-at-doc-time), does NOT present 03d32d6… as current HEAD, and
+#   names branch + PR #1 as the live reference. PR body MUST NOT change.
+# =====================================================================================
+
+## E0 — spec/registration expectations (pre-registered)
+- New Group A IDs: LORQ (mandatory per-session lo_compat_privileges check), LO1..LO6.
+- V9e text changes ONLY to add domain 'largeobject' (UNION ALL branch on
+  pg_largeobject_metadata.lomowner). Everything else byte-identical.
+- New Group B IDs: C1m (LO ACL snapshot), C1n (LO ownership count snapshot),
+  C4i (lo_compat_privileges status), C4j (pg_parameter_acl snapshot).
+- Expected counts after fix: Group A = 34, Group B = 26, total registered = 60.
+- verify_query_hashes.py / verify_query_syntax.py / verify_public_spelling.py ID
+  grammars must be extended (LORQ|LO<digits>); has_parameter_privilege literal
+  spelling checked likewise ('public' lower-case only).
+- Spec sha256 + six-doc manifest sha256 RECOMPUTED after the edit; stale count
+  references swept across all six PHASE_02 docs + packet + UNRESOLVED_FINDINGS +
+  PR_CHECKLIST. Six-document manifest rebuilt AFTER the last PHASE_02 content change.
+- No has_largeobject_privilege anywhere (static scan expected clean).
+- No 'PUBLIC' (upper-case) anywhere (binding R8 rule; extended to has_parameter_privilege).
+
+## E1 — LO effective-ACL model (engine-verified semantics, PG16.16/PG17.12)
+- pg_largeobject_metadata: (oid oid, lomowner oid, lomacl aclitem[]).
+- acldefault('L', owner) = {owner=rw/owner}  (SELECT+UPDATE for owner, PUBLIC: nothing).
+- GRANT ... ON LARGE OBJECT <oid> TO <grantee>: stored lomacl MATERIALIZES the owner
+  default ({owner=rw/owner, grantee=...}); an empty/ungranted LO stays lomacl IS NULL.
+- NULL lomacl => only acldefault('L', lomowner) applies => owner full (rw), PUBLIC none.
+  Effective per-ACL evaluation MUST use COALESCE(lomacl, acldefault('L', lomowner)) —
+  exactly the V4d/V4f pattern. "no aclexplode rows" != "no owner rights".
+- Engine LO permission check: lo_open/lo_get/lo_put/lo_truncate all enforce UPDATE for
+  writes and SELECT for reads ("permission denied for large object <oid>").
+- REVOKE ... FROM <role> then lomacl carries entries for remaining grantees only.
+
+## E2 — lo_compat_privileges model (engine-verified semantics, PG16.16/PG17.12)
+- SHOW lo_compat_privileges => off (default). Context = superuser.
+- Setting it ON bypasses ALL LO ACL checks for the current session (write AND read of any
+  LO by any grantee) — proven by lo_put/lo_get on an LO with no matching ACEs.
+- Reverts to off for new sessions; no ALTER SYSTEM artifacts remain after RESET.
+- GRANT SET ON PARAMETER lo_compat_privileges TO r11_p => pg_parameter_acl row
+  {postgres=sA/postgres, r11_p=s/postgres}; 'A' added after GRANT ALTER SYSTEM.
+- has_parameter_privilege(<role>, 'lo_compat_privileges', 'SET'|'ALTER SYSTEM'):
+  superuser => t/t; direct grantee (r11_p) => t/f (until ALTER SYSTEM granted => t/t);
+  INHERIT-TRUE member (r11_p_inh) => t; INHERIT-FALSE member (r11_p_inh_f) => f;
+  SET-TRUE member (r11_p_set) => f WITHOUT SET ROLE (native fn ignores SET reach);
+  'public' => f; 'PUBLIC' => runtime error (role "PUBLIC" does not exist).
+- Engine SET enforcement matches: r11_p SET on => OK; r11_plain => ERROR permission denied;
+  r11_p_inh => OK; r11_p_inh_f => ERROR; r11_p_set WITHOUT SET ROLE => ERROR;
+  r11_p_set AFTER `SET ROLE r11_p` => OK; r11_p_set_f AFTER SET ROLE => ERROR (role switch fails).
+- VIA_SET graph walk (spec LO5): for base r11_p_set, VIA_SET/SET must be effective=t
+  because r11_p_set can SET ROLE r11_p (whose has_parameter_privilege(...,'SET')=t).
+  For base r11_plain: no VIA_SET rows (no SET-reachable roles with paracl rights).
+
+## E3 — mandatory scenario matrix (formal run; fresh throwaway clusters)
+Clusters: initdb /tmp/pglive/pg16data + /tmp/pglive/pg17data (superuser postgres;
+socket-only; listen_addresses=''); PG 16.16 / 17.12. Fixture r11-fixture.sql loaded first.
+Early OIDs reserved: 710001 LO-A (GRANT UPDATE->r11_a), 710002 LO-PUB (GRANT UPDATE->PUBLIC),
+710003 LO-INHSET (GRANT UPDATE->r11_a), 710004 LO-OWN (owner r11_own, no grants),
+710005 LO-DEF (owner postgres, no grants).
+
+S1 direct UPDATE: 
+  SET SESSION AUTHORIZATION r11_a; lo_put(710001, 0, 'x')                      -> OK (exit 0)
+  SET SESSION AUTHORIZATION r11_a; lo_get(710001)                              -> ERROR (exit 1) [UPDATE-only grant]
+  LO2 as r11_a -> row (710001, UPDATE) present
+S2 PUBLIC UPDATE:
+  SET SESSION AUTHORIZATION r11_plain; lo_put(710002, 0, 'x')                  -> OK (via PUBLIC) (exit 0)
+  SET SESSION AUTHORIZATION r11_plain; lo_get(710002)                          -> ERROR (exit 1)
+  LO1 as superuser -> row (710002, UPDATE, stored_acl) present; NO grantee=0 row for 710001/710003/710004/710005
+S3 INHERIT UPDATE: grant r11_a->r11_inh (INHERIT TRUE, SET FALSE), r11_inh->r11_inh2 (multi-hop), r11_a->r11_inh_f (INHERIT FALSE control)
+  r11_inh:   lo_put(710003) OK ; r11_inh2: OK ; r11_inh_f: ERROR (exit 1)
+  LO3 as r11_inh/r11_inh2 -> row (710003, UPDATE, via_role=r11_a); LO3 as r11_inh_f/r11_plain -> 0 rows
+  SET-path control: via_set must be f for these edges (SET FALSE everywhere)
+S4 SET-reachable UPDATE: grant r11_a->r11_set (SET TRUE), r11_set->r11_set2 (SET TRUE, multi-hop)
+  r11_set: lo_put(710003) ERROR (no SET ROLE) ; `SET ROLE r11_a; lo_put(710003)` OK (exit 0)
+  r11_set2: lo_put(710003) ERROR ; `SET ROLE r11_set; SET ROLE r11_a; lo_put(710003)` OK
+  LO4 as r11_set/r11_set2 -> row (710003, UPDATE, via_role=r11_a) and (710003,…,via_role=r11_set for set2)
+  LO2/LO3 as r11_set/r11_set2 -> 0 rows (no direct/INHERIT grant)
+S5 LO ownership via INHERIT and SET: LO-OWN (710004) owned by r11_own; grants r11_own->r11_own_inh (INHERIT TRUE), r11_own->r11_own_set (SET TRUE)
+  r11_own_inh: lo_put(710004) OK ; r11_own_set: lo_put(710004) ERROR ; `SET ROLE r11_own; lo_put(710004)` OK
+  V9e as r11_own_inh -> row domain=largeobject obj=lo:710004 reach_class=INHERIT_ONLY owner_role=r11_own
+  V9e as r11_own_set -> same with reach_class=SET_ONLY
+  V9e as r11_own (direct owner) -> NO largeobject row for 710004 (V9e covers membership-reachable owners only)
+  LO6 as r11_own -> rows as_role=session_user (and current_user if distinct) loid=710004
+S6 empty ACL + owner default:
+  LO-DEF (710005, owner postgres, no ACEs): lomacl IS NULL
+  aclexplode(acldefault('L', 10)) -> {postgres, SELECT},{postgres, UPDATE}  (owner-only; no PUBLIC row)
+  r11_plain: lo_put(710005) ERROR (exit 1); postgres: lo_put(710005) OK
+  LO1 block for builtin_default -> zero grantee=0 rows (built-in largeobject default grants PUBLIC nothing)
+S7 lo_compat_privileges=on:
+  fresh session default: `SHOW lo_compat_privileges;` -> off
+  r11_plain: `SET lo_compat_privileges = on;` -> ERROR (exit 1)
+  r11_p: SET on OK; `lo_put(710005,…)` with NO personal rights on 710005 -> OK (exit 0) [bypass]
+  r11_p: `lo_get(710005,…)` -> OK (exit 0) [bypass read]
+  r11_p: fresh session after SET off => lo_put(710005) -> ERROR (exit 1) [scope is per-session]
+  LORQ (as written) returns "off" in a fresh session
+S8 role holding SET privilege on lo_compat_privileges:
+  pg_parameter_acl contains {postgres=sA/postgres, r11_p=s/postgres}
+  has_parameter_privilege matrix (as superuser):
+    postgres        SET=t ALTER SYSTEM=t
+    r11_p           SET=t ALTER SYSTEM=f   (t/t after GRANT ALTER SYSTEM)
+    r11_p_inh       SET=t (INHERIT TRUE)
+    r11_p_inh_f     SET=f (INHERIT FALSE)
+    r11_p_set       SET=f (SET-only; native fn ignores SET reach)
+    r11_plain       SET=f ALTER SYSTEM=f
+    'public'        SET=f
+  Engine probes r11_plain / r11_p / r11_p_inh / r11_p_inh_f / r11_p_set (with and without SET ROLE):
+    as pre-registered in E2 above
+  LO5 as r11_p_set: DIRECT_INHERIT/SET=f ; VIA_SET/SET=t (reaches r11_p) ; PUBLIC/SET=f
+  LO5 as r11_plain: DIRECT_INHERIT=f ; VIA_SET: NO rows ; PUBLIC=f
+S9 negative controls (role WITHOUT any LO/parameter rights):
+  r11_plain: lo_put(710005) ERROR ; lo_put(710001) ERROR ; lo_put(710002) OK (public) ;
+             LO2/LO3/LO4 -> 0 rows ; LO5 VIA_SET -> no rows ; has_parameter_privilege -> f/f ;
+             V9e as r11_plain -> 0 rows ; ALTER SYSTEM as r11_plain (outside tx) -> ERROR or unexecuted (no privilege)
+S10 spec-as-written smoke on both engines: LORQ, LO1, LO2, LO3, LO4, LO5, LO6, V9e
+  extracted byte-identical from the edited spec and executed; psql exit code recorded for each;
+  no parse/runtime error permitted (any error => the affected check is BLOCKED, never PASS).
+S11 versions recorded: PG16.16 / PG17.12 (SELECT version()); both logs byte-identical modulo banners.
+
+## E4 — documentation/integrity expectations
+- UNRESOLVED_FINDINGS.md gains a new CRITICAL ID (R11-F1) — status OPEN (not closed).
+- PR_CHECKLIST.md gains the R11 block; packet synced (R11 section; live reference = branch + PR #1;
+  5dca0f5… tagged Historical confirmed-at-doc-time; 03d32d6… NOT presented as current HEAD).
+- Six-document manifest rebuilt AFTER last content change; sha256sum -c => 6/6 OK.
+- verify_query_hashes.py => 60/60 MATCH; syntax logs regenerated for BOTH parser env
+  (pglast 6.17 PG16.1 grammar; pglast 7.25 PG17.7 grammar) 60/60; spelling check OK;
+  forbidden-scan clean; dependency-order unchanged (PASS); frozen pins untouched
+  (zero bytes to PHASE_01; no Frozen artifacts modified).
+- Gates unchanged: H1=BLOCKED, T=BLOCKED, PRODUCTION=FORBIDDEN, MERGE=NOT AUTHORIZED,
+  Independent Review=PENDING. R11 output = fix + evidence report ONLY.
+
+## E5 — explicit non-claims
+- No gate executed; no Production/Staging/Supabase contact; no SQL on any non-throwaway DB.
+- No PASS/acceptance language anywhere; R11-F1 closure requires the independent verdict
+  + Owner ruling (like all prior findings).
+- If ANY check above errors/cannot be proven on both engines => R11 verdict: BLOCKED.
+
+## AMENDMENT [A6] — 2026-12-26 (pre-formal-run, disclosed)
+- The LO5 via_class tag for the pseudo-role class was lower-cased from 'PUBLIC' to 'public'
+  (bit-compatible intent; ROLE-spelling alignment) so that the binding static scan
+  (non-'public' pseudo-role in query lines) reports ZERO occurrences instead of one
+  false-positive tag. No query semantics change: the class still denotes the PUBLIC
+  pseudo-role ('public' is the only accepted spelling). LO5 text, recorded hash and
+  all regenerated logs above reflect this. All other pre-registered expectations unchanged.

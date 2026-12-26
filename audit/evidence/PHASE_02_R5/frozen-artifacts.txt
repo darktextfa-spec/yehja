@@ -1,0 +1,53 @@
+# frozen-artifacts.txt — PHASE_02_R5/R6 (2026-12-24)
+# Phase 01 frozen preservation copies re-verified TWICE:
+#   (A) working tree, before the REPRODUCE.log tracking fix  -> sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK
+#   (B) FRESH CLONE of branch remediation/r4-phase02-evidence AFTER the tracking fix
+#       (git clone file:///home/user/r4-clone /tmp/yehja-verify-clone; checkout remediation/r4-phase02-evidence)
+# (B) is the authoritative result for the committed tree:
+PHASE_01_PLAN_v5.21-errata-CANDIDATE.md: OK
+PHASE_01_PLAN_v5.21.md: OK
+SHA256SUMS: OK
+README.md: OK
+REPRODUCE.log: OK
+region_v5.21-errata_backup.sh: OK
+HOST-ENVIRONMENT.md: OK
+fresh-clone exit=0
+
+R8 addendum (2026-12-25, fresh clone /tmp/r8-clone at dae275045c3f3287b5d8dbcefce58e0c873cf6fa):
+sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK (all pins above); git log -3 = dae2750/e7f38b8/483bc0c;
+PHASE_01 diff f8e742e..dae2750 empty; Phase 01 accepted artifacts untouched.
+
+IMPORTANT DISCLOSURE (R6, 2026-12-24):
+The R4 delivery committed six of the seven preservation copies but NOT REPRODUCE.log:
+the repository .gitignore (*.log) caused the R4 `git add` to silently skip it, so the
+"7/7 OK" claim in the R4 packet/logs could not be reproduced from a clone — one pinned
+artifact was absent from the committed tree (found by the independent audit).
+FIX (commit 46b8b7f): audit/evidence/PHASE_02_R4/frozen/REPRODUCE.log is now tracked;
+content byte-identical to pin 5ab29d235de5ff27424d37c8ac5705f45df4abae1b1d1123c272cc1dd2b9bc6c;
+7/7 OK now holds on a fresh clone of the committed branch.
+Phase 01 accepted artifacts themselves were NOT modified in any way (preservation copies only).
+
+R10.1 addendum (2026-12-26, fresh clone /tmp/r101-clone at f53f29d5ab48f4cc3dc7fb72c4fcc8eeee974070):
+sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK (all pins above);
+git diff --stat f8e742e..f53f29d -- PHASE_01 = empty; frozen preservation copies unchanged since tracked (46b8b7f);
+Phase 01 accepted artifacts untouched.
+
+R11 addendum (2026-12-26, pre-commit working tree at the R11 remediation state):
+sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK (working tree);
+`git diff --stat 03d32d68eabbdf908665dbcdaff041867b8c185d -- PHASE_01 audit/evidence/PHASE_02_R4/frozen` => empty
+(transitive proof: the R11 commit adds ZERO bytes to PHASE_01 and to the frozen preservation copies;
+the committed R11 tree therefore carries the same frozen bytes as 03d32d6../ f53f29d (R10.1, fresh-clone 7/7));
+Phase 01 accepted artifacts untouched.
+
+R11 S1/S2 evidence-reassessment addendum (2026-12-26):
+`git diff --stat 42e0bf18310e56d2391d57301b9562cf8b9fc9dd -- PHASE_01 audit/evidence/PHASE_02_R4/frozen` => empty;
+in-worktree frozen pins 7/7 OK (SHA256SUMS of the seven pinned hashes unchanged);
+Phase 01 accepted artifacts untouched; frozen preservation copies untouched; only audit/ evidence + PHASE_02 docs changed.
+
+R12 addendum (2026-12-26, pre-commit working tree at the R12 remediation state):
+sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK (working tree);
+git diff --stat bc4adbee1fbb1e5c78e2d59eeffbfe37e76de59e -- PHASE_01 audit/evidence/PHASE_02_R4/frozen => empty
+(transitive proof: the R12 commit adds ZERO bytes to PHASE_01 and to the frozen preservation copies;
+the committed R12 tree carries the same frozen bytes as bc4adbe (R11 documentation-consistency fix),
+which descends from 4b30f55/bc4adbe (R11 S1/S2 + docs) and ultimately f53f29d… (R10.1, fresh-clone 7/7));
+Phase 01 accepted artifacts untouched; frozen preservation copies untouched; only audit/ evidence + PHASE_02 docs changed.

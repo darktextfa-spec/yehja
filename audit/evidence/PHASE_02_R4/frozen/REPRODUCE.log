@@ -1,0 +1,595 @@
+==========================================
+مرحلهٔ ۱: بازخوانی Candidate + استخراج region + sha256/parity/lines/bytes
+سند کاندید: /home/user/yehja/PHASE_01_PLAN_v5.21-errata/PHASE_01_PLAN_v5.21-errata-CANDIDATE.md
+candidate sha256: 6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3
+candidate lines:  6237   bytes: 1117322
+region1 sha256: 46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106
+region1 lines: 796  bytes: 82001
+region2 sha256: 46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106
+region2 lines: 796  bytes: 82001
+parity: byte-identical
+region1 sha256: 46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106  lines=796 bytes=82001
+region2 sha256: 46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106  lines=796 bytes=82001
+PARITY OK: دو region byte-identical
+CHECK-OK   |region sha (region1)| 46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106
+CHECK-OK   |region sha (region2)| 46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106
+CHECK-OK   |region lines (region1)| 796
+CHECK-OK   |region lines (region2)| 796
+CHECK-OK   |region bytes (region1)| 82001
+CHECK-OK   |region bytes (region2)| 82001
+backup region == extracted region1
+restore region == extracted region2
+x_full_* == region (byte-identical)
+x_full_1.sh == extracted region: True
+x_swap_1.sh == region[:end-of-swap_policy_check]: True
+x_tmp_1.sh == preamble + body-minus-swap_policy_check (verbatim): True
+x_tmp_1.sh _yk_exact_value_ok verbatim-in-region & single: True
+x_tmp_1.sh _yk_stream_hex verbatim-in-region & single: True
+x_tmp_1.sh _yk_nl_count verbatim-in-region & single: True
+x_tmp_1.sh _yk_hex_precheck verbatim-in-region & single: True
+x_tmp_1.sh _yk_hex_decode verbatim-in-region & single: True
+x_tmp_1.sh _yk_tmpfile_raw verbatim-in-region & single: True
+x_tmp_1.sh _yk_swap_proof verbatim-in-region & single: True
+x_tmp_1.sh _yk_scratch_prove verbatim-in-region & single: True
+x_tmp_1.sh _yk_tmpfile verbatim-in-region & single: True
+x_tmp_1.sh _yk_raw_has_nul verbatim-in-region & single: True
+x_tmp_1.sh _yk_last_byte_hex verbatim-in-region & single: True
+x_tmp_1.sh _yk_raw_scalar verbatim-in-region & single: True
+x_tmp_1.sh _yk_ancestry_ok verbatim-in-region & single: True
+x_tmp_1.sh _yk_realpath_exact verbatim-in-region & single: True
+x_tmp_1.sh dm_crypt_coverage_proof verbatim-in-region & single: True
+x_tmp_1.sh fscrypt_proof verbatim-in-region & single: True
+x_tmp_1.sh tmp_disk_encryption_check verbatim-in-region & single: True
+x_tmp_1.sh swap_policy_check absent: True
+x_full_2.sh == extracted region: True
+x_swap_2.sh == region[:end-of-swap_policy_check]: True
+x_tmp_2.sh == preamble + body-minus-swap_policy_check (verbatim): True
+x_tmp_2.sh _yk_exact_value_ok verbatim-in-region & single: True
+x_tmp_2.sh _yk_stream_hex verbatim-in-region & single: True
+x_tmp_2.sh _yk_nl_count verbatim-in-region & single: True
+x_tmp_2.sh _yk_hex_precheck verbatim-in-region & single: True
+x_tmp_2.sh _yk_hex_decode verbatim-in-region & single: True
+x_tmp_2.sh _yk_tmpfile_raw verbatim-in-region & single: True
+x_tmp_2.sh _yk_swap_proof verbatim-in-region & single: True
+x_tmp_2.sh _yk_scratch_prove verbatim-in-region & single: True
+x_tmp_2.sh _yk_tmpfile verbatim-in-region & single: True
+x_tmp_2.sh _yk_raw_has_nul verbatim-in-region & single: True
+x_tmp_2.sh _yk_last_byte_hex verbatim-in-region & single: True
+x_tmp_2.sh _yk_raw_scalar verbatim-in-region & single: True
+x_tmp_2.sh _yk_ancestry_ok verbatim-in-region & single: True
+x_tmp_2.sh _yk_realpath_exact verbatim-in-region & single: True
+x_tmp_2.sh dm_crypt_coverage_proof verbatim-in-region & single: True
+x_tmp_2.sh fscrypt_proof verbatim-in-region & single: True
+x_tmp_2.sh tmp_disk_encryption_check verbatim-in-region & single: True
+x_tmp_2.sh swap_policy_check absent: True
+==========================================
+مرحلهٔ ۱-آ: Candidate header metadata validation — استخراج پویا + موقعیت خط ۲ + قرارداد Candidate (13) / PASS 4 (PASS 6 item (1))
+HEADER|PASS|candidate=13|pass=4|require-candidate=13|require-pass=4|declaration-line=2|region-sha256=46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106|region-lines=796|region-bytes=82001|regions=byte-identical|sha256-match=yes|lines-match=yes|bytes-match=yes
+CHECK-OK   |candidate-header metadata verify (dynamic extraction)| rc=0
+CHECK-OK   |candidate-header mutation self-test (M1–M15)| rc=0
+CHECK-OK   |HEADER-SELFTEST fail=0| 1
+==========================================
+مرحلهٔ ۱-ب: برابری Candidate با فایل نقطهٔ تحویل و نسخهٔ بایگانی/آرشیو
+CHECK-OK   |delivery-point candidate sha256| 6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3
+CHECK-OK   |archive-MASTER-FINAL copy sha256| 6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3
+==========================================
+مرحلهٔ ۱-ج: اسکن مکانیکی — هیچ process substitution و هیچ cov=BAD و هیچ توکن تستیِ محیط در Regionها نیست
+CHECK-OK   |region process-substitution tokens (sum)| 0
+CHECK-OK   |region cov=BAD occurrences| 0
+CHECK-OK   |region1 contains cov=ERROR (CRITICAL-02 fix marker)| 1
+CHECK-OK   |region2 contains cov=ERROR (CRITICAL-02 fix marker)| 1
+CHECK-OK   |region1 contains snapshot COUNT= parser marker| yes
+CHECK-OK   |region2 contains snapshot COUNT= parser marker| yes
+CHECK-OK   |region1 snapshot parser requires SRC= lines| yes
+CHECK-OK   |region2 snapshot parser requires SRC= lines| yes
+CHECK-OK   |region1 env-test tokens (YK_TEST_STUB_DIR|YK_TEST_MODE) sum| 0
+CHECK-OK   |region1 PASS-4 descriptor-pinning marker (no env)| 1
+CHECK-OK   |region2 PASS-4 descriptor-pinning marker (no env)| 1
+CHECK-OK   |region1 unsets PATH (no env lookup)| 1
+CHECK-OK   |region2 unsets PATH (no env lookup)| 1
+==========================================
+مرحلهٔ ۲: Suite CRITICAL-01 / CRITICAL-02 (هر دو region؛ انتظار pass و عدم صدور encrypted/waived)
+CHECK-OK   |CRITICAL-01 pass-count (both regions)| 2
+CHECK-OK   |CRITICAL-01 fail-count (both regions)| 0
+CHECK-OK   |CRITICAL-02a pass-count (both regions)| 2
+CHECK-OK   |CRITICAL-02a fail-count (both regions)| 0
+CHECK-OK   |CRITICAL-02b pass-count (both regions)| 2
+CHECK-OK   |CRITICAL-02b fail-count (both regions)| 0
+CHECK-OK   |CRITICAL-TOTAL| 6 0
+==========================================
+مرحلهٔ ۳: Suite A — رجسیون v5.19 (انتظار ۷۶/۰)
+CHECK-OK   |A pass| 76
+CHECK-OK   |A fail| 0
+==========================================
+مرحلهٔ ۴: Suite B — رجسیون v5.21 (انتظار ۹۰/۰)
+CHECK-OK   |B pass| 90
+CHECK-OK   |B fail| 0
+==========================================
+مرحلهٔ ۵: Suite E — errata patch-1 (انتظار ۴۶/۰)
+CHECK-OK   |E pass| 46
+CHECK-OK   |E fail| 0
+==========================================
+مرحلهٔ ۶: Suite raw — patch-2..12 (انتظار ۲۲۰/۰)
+CHECK-OK   |RAW pass| 220
+CHECK-OK   |RAW fail| 0
+==========================================
+مرحلهٔ ۷: Suite C1 — گیت منفی WAIVED⇒PASS (انتظار ۸/۰)
+CHECK-OK   |C1 total| 8
+CHECK-OK   |C1 fails| 0
+==========================================
+مرحلهٔ ۸: Suite C2 — dmsetup غایب ⇒ ۹۱ (انتظار ۶/۰)
+CHECK-OK   |C2 pass| 6
+CHECK-OK   |C2 fail| 0
+==========================================
+مرحلهٔ ۹: Suite D — MASTER DIRECTIVE D1–D14 (هر دو region؛ انتظار ۵۶/۰)
+CHECK-OK   |D pass| 56
+CHECK-OK   |D fail| 0
+==========================================
+مرحلهٔ ۱۰: Suite R — MASTER DIRECTIVE R1–R12 (هر دو region + parity R11؛ انتظار ۲۸/۰)
+CHECK-OK   |R pass| 28
+CHECK-OK   |R fail| 0
+CHECK-OK   |R11 parity ok-count| 14
+==========================================
+مرحلهٔ ۱۱: Suite E2E — set -euo pipefail (انتظار ۱۴/۰)
+CHECK-OK   |E2E pass| 14
+CHECK-OK   |E2E fail| 0
+==========================================
+مرحلهٔ ۱۱-ب: Suite F — FINAL REMEDIATION Candidate (12) — از روی سند نهایی (هر دو region؛ انتظار ۲۴/۰؛ F13/F14 حذف — bind دیگر وجود ندارد)
+CHECK-OK   |F pass| 24
+CHECK-OK   |F fail| 0
+CHECK-OK   |F parity bad-count| 0
+==========================================
+مرحلهٔ ۱۱-ج: Suite F15–F22 — پذیرش مالک (هر دو region؛ انتظار ۲۸/۰: F15–F20 درخت خصمانه رد / F21 بی‌اثر بودن YK_TEST_STUB_DIR / F22 استاب UID ۰ نمی‌تواند SWAP off/encrypted ادعا کند)
+CHECK-OK   |F15-F45 pass| 52
+CHECK-OK   |F15-F45 fail| 0
+==========================================
+مرحلهٔ ۱۱-د: DM-CRYPT POLICY (b) — Suite CP (cipher/mode allowlist: فقط aes-xts-plain64؛ هر چیز دیگر (از جمله aes-xts-plain) ⇒ ۹۱ UNKNOWN)
+CHECK-OK   |CP pass| 24
+CHECK-OK   |CP fail| 0
+==========================================
+مرحلهٔ ۱۱-هـ: بازساخت در scratch (build.sh) — اثبات source→binary و static verification؛ artifactهای بسته و build-manifest.txt بسته بدون تغییر می‌مانند (byte-stable) — انتظار: static (بدون INTERP/DT_NEEDED) + artifacts-failed=0
+CHECK-OK   |build artifacts failed| 0
+CHECK-OK   |manifest sha256 lines| 10
+CHECK-OK   |shipped artifact INTERP count: yk_bootstrap| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: yk_bootstrap| 0
+CHECK-OK   |shipped artifact INTERP count: yk_gate_launcher| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: yk_gate_launcher| 0
+CHECK-OK   |shipped artifact INTERP count: yk_gate_launcher_test| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: yk_gate_launcher_test| 0
+CHECK-OK   |shipped artifact INTERP count: yk_ns_mount| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: yk_ns_mount| 0
+CHECK-OK   |shipped artifact INTERP count: yk_stage_copy| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: yk_stage_copy| 0
+CHECK-OK   |shipped artifact INTERP count: yk_stage_tools| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: yk_stage_tools| 0
+CHECK-OK   |shipped artifact INTERP count: yk_ns_exec| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: yk_ns_exec| 0
+CHECK-OK   |shipped artifact INTERP count: yk_privtmp| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: yk_privtmp| 0
+CHECK-OK   |shipped artifact INTERP count: test_yk_launcher| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: test_yk_launcher| 0
+CHECK-OK   |shipped artifact INTERP count: test_yk_bootstrap| 0
+CHECK-OK   |shipped artifact DT_NEEDED count: test_yk_bootstrap| 0
+مرحلهٔ ۱۱-هـ-۲: rebuilt-vs-shipped byte-compare (sha256 + BuildID + size) برای هر ۱۰ artifact
+PROVENANCE-OK|yk_bootstrap|sha256=0ebb1b7789f6389b64d0964a551336a3e047e34a4f86802fa312241933722985|buildid=2894f11a4590e17c58ed9bb8682643ecbfb7f140|size=759008
+PROVENANCE-OK|yk_gate_launcher|sha256=45a8c05e00143160adaefd1a7afc7d0c8cbd62c9b3afdf2d9917ca0057f43aeb|buildid=4f4fc7626af9cfc7dd96c7b8eeebd311ba52c0d0|size=770144
+PROVENANCE-OK|yk_gate_launcher_test|sha256=a7766adcd3fd4a7df6e7a32de0dc900c8b2b0f8a73af0cadb994a72a22e9ac75|buildid=1b9089114e06edb6bee4d237c444c3d208230c73|size=770144
+PROVENANCE-OK|yk_ns_mount|sha256=55ac028e2f4f1bea4d061d3f6b8cb44702037c8f49e08853da26550643e3ee31|buildid=b8310dac0cd8eb6dd3c7897efcbe3b4f8af2a221|size=758856
+PROVENANCE-OK|yk_stage_copy|sha256=28fbcdf8a7932182802b4d7696353d5ccfef584fb397871808f30979601ab0ca|buildid=c27f6ca7e4c1feca87a13d703a75241d17d10ad5|size=767752
+PROVENANCE-OK|yk_stage_tools|sha256=6990770fd3d463008250e30061b3e839c044a802f54d76179a3d25abb66bbd5b|buildid=e641953b96364c1d9ee3a04ab085a5569e14d52f|size=764168
+PROVENANCE-OK|yk_ns_exec|sha256=a6288442b58f918676f2b76acfaf1445aaf0c33956feb448ee5ad536a474c3cc|buildid=f51de2da035fbb29cea781c9394739315554fc1c|size=890552
+PROVENANCE-OK|yk_privtmp|sha256=c81dc135c4af38bae0ec543718cf2c85f43b45226d9db3cda47f51e237caf936|buildid=f12844037e21c743d7e4214f8dc6fa79de50c86b|size=758888
+PROVENANCE-OK|test_yk_launcher|sha256=1be7721a209f10f05001ed70b11511403bcb4d4903863728b8e1baefa0fcc5c1|buildid=5e1988ea7049f6b4702b716729de2de53926db7f|size=779328
+PROVENANCE-OK|test_yk_bootstrap|sha256=eb87b05f3b564a42201938268a110428d52f610d0a66ed7e35aecedf67506782|buildid=373228183bb926f5da8afdc7bb28f108d085edee|size=759536
+==========================================
+مرحلهٔ ۱۱-هـ۲: unit tests روی باینری‌های تازه-بازساختهٔ scratch (gating) + byte-compare با خروجی باینری‌های بسته — انتظار failures=0 هر دو
+unit launcher: scratch == shipped (byte-identical)
+unit bootstrap: scratch == shipped (byte-identical)
+CHECK-OK   |unit launcher failures| 0
+CHECK-OK   |unit launcher total| 77
+CHECK-OK   |unit bootstrap failures| 0
+CHECK-OK   |unit bootstrap total| 25
+==========================================
+مرحلهٔ ۱۱-و: Suite L — مرز launcher production + اثبات entrypoint تأیید‌شده (expected L=۱۳/۰)
+CHECK-OK   |L pass| 13
+CHECK-OK   |L fail| 0
+==========================================
+مرحلهٔ ۱۱-ز: Suite VT — validate_tree/ns_exec در برابر PATH خصمانه (expected VT=۱۲/۰؛ هیچ ابزار ambient اجرا نمی‌شود)
+CHECK-OK   |VT pass| 12
+CHECK-OK   |VT fail| 0
+==========================================
+مرحلهٔ ۱۱-ح: Suite M — mount(2) استاتیک در ns ایزوله؛ عدم استفادهٔ mount هاست (SUID یا non-SUID) (expected M=۱۱/۰)
+CHECK-OK   |M pass| 11
+CHECK-OK   |M fail| 0
+==========================================
+مرحلهٔ ۱۱-ط: Suite IT — یکپارچگی باینری production در prefix اعلام‌شدهٔ خودش؛ بدون Backup/Restore واقعی (expected IT=۸/۰)
+CHECK-OK   |IT pass| 8
+CHECK-OK   |IT fail| 0
+==========================================
+مرحلهٔ ۱۱-ی: Suite RD — race توصیفگرهای سنجاق‌شده (stat/realpath) در ns ایزوله: unlink+substitute میان اعتبارسنجی و exec؛ marker هرگز اجرا نمی‌شود (expected RD=۱۰/۰)
+CHECK-OK   |RD pass| 10
+CHECK-OK   |RD fail| 0
+==========================================
+مرحلهٔ ۱۱-ک: Suite R17 — سنجاق descriptors ابزارهای Gate روی میزبان (pass 4 — R17 closure؛ expected R17=۱۰/۰)
+CHECK-OK   |R17 pass| 10
+CHECK-OK   |R17 fail| 0
+==========================================
+مرحلهٔ ۱۱-ل: Accounting — خود-تست حسابداری adversarial (AC01–AC26؛ pass 6 strict parser + manifest) + محاسبهٔ برنامه‌ای TOTAL از خروجی Suiteها
+CHECK-OK   |ACCOUNTING-SELFTEST rc| rc=0
+CHECK-OK   |ACCOUNTING-SELFTEST fail=0| 1
+ACCT|A|actual=76|expected=76|fail=0|OK
+ACCT|B|actual=90|expected=90|fail=0|OK
+ACCT|E|actual=46|expected=46|fail=0|OK
+ACCT|RAW|actual=220|expected=220|fail=0|OK
+ACCT|C1|actual=8|expected=8|fail=0|OK
+ACCT|C2|actual=6|expected=6|fail=0|OK
+ACCT|D|actual=56|expected=56|fail=0|OK
+ACCT|R|actual=28|expected=28|fail=0|OK
+ACCT|E2E|actual=14|expected=14|fail=0|OK
+ACCT|CRITICAL|actual=6|expected=6|fail=0|OK
+ACCT|F|actual=24|expected=24|fail=0|OK
+ACCT|F15|actual=52|expected=52|fail=0|OK
+ACCT|CP|actual=24|expected=24|fail=0|OK
+ACCT|L|actual=13|expected=13|fail=0|OK
+ACCT|VT|actual=12|expected=12|fail=0|OK
+ACCT|M|actual=11|expected=11|fail=0|OK
+ACCT|IT|actual=8|expected=8|fail=0|OK
+ACCT|RD|actual=10|expected=10|fail=0|OK
+ACCT|R17|actual=10|expected=10|fail=0|OK
+SUITE-TOTAL computed_expected=714 actual=714 suites=19
+ACCT|README-TOTAL|literal=714|matches-computed=yes
+ACCT-PASS|all suites accounted; computed total consistent
+CHECK-OK   |suite accounting (computed TOTAL == README == per-suite contract)| rc=0
+مرحلهٔ ۱۲: کنترل مکانیکی README — وجود §۳۸، runnerها و تطبیق sha256های ادعاشده
+CHECK-OK   |README exists| yes
+CHECK-OK   |CANDIDATE contains §۳۹-۱..§۳۹-۱۵ headers| 15
+MANIFEST|PASS|boundaries=exactly-one-begin-and-end|begin-before-end=yes|keys-unique=candidate-sha256,candidate-lines,candidate-bytes,region-sha256,region-lines,region-bytes,suites|candidate-sha256=6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3|candidate-lines=6237|candidate-bytes=1117322|region-sha256=46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106|region-lines=796|region-bytes=82001|total=714
+CHECK-OK   |README manifest strict validation (boundaries/unique keys/suites/total)| rc=0
+CHECK-OK   |README candidate-sha256| 6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3
+CHECK-OK   |README candidate-lines| 6237
+CHECK-OK   |README candidate-bytes| 1117322
+CHECK-OK   |README region-sha256| 46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106
+CHECK-OK   |README region-lines| 796
+CHECK-OK   |README region-bytes| 82001
+CHECK-OK   |README suite counts line| A=76 B=90 E=46 RAW=220 C1=8 C2=6 D=56 R=28 E2E=14 CRITICAL=6 F=24 F15=52 CP=24 L=13 VT=12 M=11 IT=8 RD=10 R17=10 TOTAL=714
+CHECK-OK   |README-required file exists: build.sh| yes
+CHECK-OK   |README-required file exists: build-manifest.txt| yes
+CHECK-OK   |README-required file exists: HOST-ENVIRONMENT.md| yes
+CHECK-OK   |README-required file exists: gate/yk_gate_launcher.c| yes
+CHECK-OK   |README-required file exists: gate/yk_gate_launcher| yes
+CHECK-OK   |README-required file exists: gate/yk_gate_launcher_test| yes
+CHECK-OK   |README-required file exists: gate/yk_bootstrap.c| yes
+CHECK-OK   |README-required file exists: gate/yk_bootstrap| yes
+CHECK-OK   |README-required file exists: gate/test_yk_launcher.c| yes
+CHECK-OK   |README-required file exists: gate/test_yk_launcher| yes
+CHECK-OK   |README-required file exists: gate/test_yk_bootstrap.c| yes
+CHECK-OK   |README-required file exists: gate/test_yk_bootstrap| yes
+CHECK-OK   |README-required file exists: gate/yk_ns_mount.c| yes
+CHECK-OK   |README-required file exists: gate/yk_ns_mount| yes
+CHECK-OK   |README-required file exists: gate/yk_stage_copy.c| yes
+CHECK-OK   |README-required file exists: gate/yk_stage_copy| yes
+CHECK-OK   |README-required file exists: gate/yk_stage_tools.c| yes
+CHECK-OK   |README-required file exists: gate/yk_stage_tools| yes
+CHECK-OK   |README-required file exists: gate/yk_ns_exec.c| yes
+CHECK-OK   |README-required file exists: gate/yk_ns_exec| yes
+CHECK-OK   |README-required file exists: gate/yk_privtmp.c| yes
+CHECK-OK   |README-required file exists: gate/yk_privtmp| yes
+CHECK-OK   |README-required file exists: testenv/suites/cipher_policy.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/l_launcher.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/vt_validate_tree.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/m_mount_ns.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/it_prod_launcher.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/race_descriptor.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/r17_tool_pinning.sh| yes
+CHECK-OK   |README-required file exists: testenv/compute_suite_total.py| yes
+CHECK-OK   |README-required file exists: testenv/check_candidate_header.py| yes
+CHECK-OK   |README-required file exists: fixtures/tbl_crypt_bare_aes.txt| yes
+CHECK-OK   |README-required file exists: fixtures/tbl_crypt_ecb.txt| yes
+CHECK-OK   |README-required file exists: fixtures/tbl_crypt_cbc_essiv.txt| yes
+CHECK-OK   |README-required file exists: fixtures/tbl_crypt_xts_plain.txt| yes
+CHECK-OK   |README-required file exists: fixtures/tbl_crypt_xts_plain_two_seg.txt| yes
+CHECK-OK   |README-required file exists: fixtures/tbl_crypt_xts_plain64_two_seg.txt| yes
+CHECK-OK   |README-required file exists: fixtures/tbl_crypt_serpent.txt| yes
+CHECK-OK   |README-required file exists: DIFF_candidate12_to_remediation.diff| yes
+CHECK-OK   |README-required file exists: testenv/ns_exec.sh| yes
+CHECK-OK   |README-required file exists: testenv/validate_tree.sh| yes
+CHECK-OK   |README-required file exists: testenv/legacy_ns_shim.sh| yes
+CHECK-OK   |README-required file exists: testenv/f_suite.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/raw_matrix.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/d_master_directive.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/r_master_directive.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/critical_scenarios.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/final_remediation.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/e2e21.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/errata_matrix.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/matrix.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/matrix21.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/negative_waived.sh| yes
+CHECK-OK   |README-required file exists: testenv/suites/bin_nodm_guards.sh| yes
+CHECK-OK   |README-required file exists: reproduce.sh| yes
+CHECK-OK   |README-required file exists: REPRODUCE.log| yes
+CHECK-OK   |README-required file exists: SHA256SUMS| yes
+CHECK-OK   |README-required file exists: extract_regions.py| yes
+CHECK-OK   |README-required file exists: check_slices.py| yes
+CHECK-OK   |README-required file exists: make_slices.py| yes
+CHECK-OK   |README-required file exists: region_v5.21-errata_backup.sh| yes
+CHECK-OK   |README-required file exists: region_v5.21-errata_restore.sh| yes
+CHECK-OK   |README-required file exists: x_full_1.sh| yes
+CHECK-OK   |README-required file exists: x_full_2.sh| yes
+CHECK-OK   |README-required file exists: x_swap_1.sh| yes
+CHECK-OK   |README-required file exists: x_swap_2.sh| yes
+CHECK-OK   |README-required file exists: x_tmp_1.sh| yes
+CHECK-OK   |README-required file exists: x_tmp_2.sh| yes
+CHECK-OK   |README-required file exists: fixtures/majmin_canonical.txt| yes
+CHECK-OK   |README-required file exists: DIFF_candidate9_to_candidate12.diff| yes
+CHECK-OK   |README-required stub exists: stubs/awk| yes
+CHECK-OK   |README-required stub exists: stubs/dmsetup| yes
+CHECK-OK   |README-required stub exists: stubs/findmnt| yes
+==========================================
+مرحلهٔ ۱۳: sha256sum -c روی تمام فایل‌های بسته
+CHECK-OK   |SHA256SUMS verify| all files OK
+CHECK-OK   |SHA256SUMS non-OK lines| 0
+مرحلهٔ ۱۳-ب: تطبیق inventory فایل‌های معمولی بسته با SHA256SUMS (۶ استثنای مستندشده)
+INVENTORY|PASS|regular-files=426|sums-entries=420|declared-exceptions=6|missing=0|undeclared-exceptions=0|duplicates=0
+CHECK-OK   |SHA256SUMS inventory parity (426 files vs 420 entries vs 6 declared exceptions)| rc=0
+مرحلهٔ ۱۳-ج: راستی‌آزمایی namespaceهای Risk (PLAN-/PASS4-/ERRATA-) — validator تولیدی testenv/risk_namespace_check.py (block-scoped native definition detection؛ exactly-once enforcement)
+RISKNS|PASS4-BLOCK|line=6145|anchor="PASS4-R12 (".." · **ERRATA-R17 ("
+RISKNS|REPORT|namespaces=PLAN-R1..PLAN-R57,PASS4-R12..PASS4-R16,ERRATA-R1..ERRATA-R21
+RISKNS|NS|PLAN|defined-ids=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57|definitions=57
+RISKNS|NS|PASS4|defined-ids=12,13,14,15,16|definitions=5
+RISKNS|NS|ERRATA|defined-ids=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21|definitions=21
+RISKNS|DEF|ERRATA-R1|definitions=1
+RISKNS|DEF|ERRATA-R2|definitions=1
+RISKNS|DEF|ERRATA-R3|definitions=1
+RISKNS|DEF|ERRATA-R4|definitions=1
+RISKNS|DEF|ERRATA-R5|definitions=1
+RISKNS|DEF|ERRATA-R6|definitions=1
+RISKNS|DEF|ERRATA-R7|definitions=1
+RISKNS|DEF|ERRATA-R8|definitions=1
+RISKNS|DEF|ERRATA-R9|definitions=1
+RISKNS|DEF|ERRATA-R10|definitions=1
+RISKNS|DEF|ERRATA-R11|definitions=1
+RISKNS|DEF|ERRATA-R12|definitions=1
+RISKNS|DEF|ERRATA-R13|definitions=1
+RISKNS|DEF|ERRATA-R14|definitions=1
+RISKNS|DEF|ERRATA-R15|definitions=1
+RISKNS|DEF|ERRATA-R16|definitions=1
+RISKNS|DEF|ERRATA-R17|definitions=1
+RISKNS|DEF|ERRATA-R18|definitions=1
+RISKNS|DEF|ERRATA-R19|definitions=1
+RISKNS|DEF|ERRATA-R20|definitions=1
+RISKNS|DEF|ERRATA-R21|definitions=1
+RISKNS|DEF|PASS4-R12|definitions=1
+RISKNS|DEF|PASS4-R13|definitions=1
+RISKNS|DEF|PASS4-R14|definitions=1
+RISKNS|DEF|PASS4-R15|definitions=1
+RISKNS|DEF|PASS4-R16|definitions=1
+RISKNS|DEF|PLAN-R1|definitions=1
+RISKNS|DEF|PLAN-R2|definitions=1
+RISKNS|DEF|PLAN-R3|definitions=1
+RISKNS|DEF|PLAN-R4|definitions=1
+RISKNS|DEF|PLAN-R5|definitions=1
+RISKNS|DEF|PLAN-R6|definitions=1
+RISKNS|DEF|PLAN-R7|definitions=1
+RISKNS|DEF|PLAN-R8|definitions=1
+RISKNS|DEF|PLAN-R9|definitions=1
+RISKNS|DEF|PLAN-R10|definitions=1
+RISKNS|DEF|PLAN-R11|definitions=1
+RISKNS|DEF|PLAN-R12|definitions=1
+RISKNS|DEF|PLAN-R13|definitions=1
+RISKNS|DEF|PLAN-R14|definitions=1
+RISKNS|DEF|PLAN-R15|definitions=1
+RISKNS|DEF|PLAN-R16|definitions=1
+RISKNS|DEF|PLAN-R17|definitions=1
+RISKNS|DEF|PLAN-R18|definitions=1
+RISKNS|DEF|PLAN-R19|definitions=1
+RISKNS|DEF|PLAN-R20|definitions=1
+RISKNS|DEF|PLAN-R21|definitions=1
+RISKNS|DEF|PLAN-R22|definitions=1
+RISKNS|DEF|PLAN-R23|definitions=1
+RISKNS|DEF|PLAN-R24|definitions=1
+RISKNS|DEF|PLAN-R25|definitions=1
+RISKNS|DEF|PLAN-R26|definitions=1
+RISKNS|DEF|PLAN-R27|definitions=1
+RISKNS|DEF|PLAN-R28|definitions=1
+RISKNS|DEF|PLAN-R29|definitions=1
+RISKNS|DEF|PLAN-R30|definitions=1
+RISKNS|DEF|PLAN-R31|definitions=1
+RISKNS|DEF|PLAN-R32|definitions=1
+RISKNS|DEF|PLAN-R33|definitions=1
+RISKNS|DEF|PLAN-R34|definitions=1
+RISKNS|DEF|PLAN-R35|definitions=1
+RISKNS|DEF|PLAN-R36|definitions=1
+RISKNS|DEF|PLAN-R37|definitions=1
+RISKNS|DEF|PLAN-R38|definitions=1
+RISKNS|DEF|PLAN-R39|definitions=1
+RISKNS|DEF|PLAN-R40|definitions=1
+RISKNS|DEF|PLAN-R41|definitions=1
+RISKNS|DEF|PLAN-R42|definitions=1
+RISKNS|DEF|PLAN-R43|definitions=1
+RISKNS|DEF|PLAN-R44|definitions=1
+RISKNS|DEF|PLAN-R45|definitions=1
+RISKNS|DEF|PLAN-R46|definitions=1
+RISKNS|DEF|PLAN-R47|definitions=1
+RISKNS|DEF|PLAN-R48|definitions=1
+RISKNS|DEF|PLAN-R49|definitions=1
+RISKNS|DEF|PLAN-R50|definitions=1
+RISKNS|DEF|PLAN-R51|definitions=1
+RISKNS|DEF|PLAN-R52|definitions=1
+RISKNS|DEF|PLAN-R53|definitions=1
+RISKNS|DEF|PLAN-R54|definitions=1
+RISKNS|DEF|PLAN-R55|definitions=1
+RISKNS|DEF|PLAN-R56|definitions=1
+RISKNS|DEF|PLAN-R57|definitions=1
+RISKNS|ID|ERRATA-R1|count=5
+RISKNS|ID|ERRATA-R2|count=1
+RISKNS|ID|ERRATA-R3|count=2
+RISKNS|ID|ERRATA-R4|count=1
+RISKNS|ID|ERRATA-R5|count=3
+RISKNS|ID|ERRATA-R6|count=4
+RISKNS|ID|ERRATA-R7|count=1
+RISKNS|ID|ERRATA-R8|count=1
+RISKNS|ID|ERRATA-R9|count=1
+RISKNS|ID|ERRATA-R10|count=2
+RISKNS|ID|ERRATA-R11|count=2
+RISKNS|ID|ERRATA-R12|count=7
+RISKNS|ID|ERRATA-R13|count=14
+RISKNS|ID|ERRATA-R14|count=10
+RISKNS|ID|ERRATA-R15|count=9
+RISKNS|ID|ERRATA-R16|count=9
+RISKNS|ID|ERRATA-R17|count=19
+RISKNS|ID|ERRATA-R18|count=5
+RISKNS|ID|ERRATA-R19|count=5
+RISKNS|ID|ERRATA-R20|count=5
+RISKNS|ID|ERRATA-R21|count=10
+RISKNS|ID|PASS4-R12|count=7
+RISKNS|ID|PASS4-R13|count=1
+RISKNS|ID|PASS4-R14|count=5
+RISKNS|ID|PASS4-R15|count=2
+RISKNS|ID|PASS4-R16|count=5
+RISKNS|ID|PLAN-R1|count=7
+RISKNS|ID|PLAN-R2|count=1
+RISKNS|ID|PLAN-R3|count=1
+RISKNS|ID|PLAN-R4|count=1
+RISKNS|ID|PLAN-R5|count=1
+RISKNS|ID|PLAN-R6|count=1
+RISKNS|ID|PLAN-R7|count=1
+RISKNS|ID|PLAN-R8|count=1
+RISKNS|ID|PLAN-R9|count=1
+RISKNS|ID|PLAN-R10|count=1
+RISKNS|ID|PLAN-R11|count=1
+RISKNS|ID|PLAN-R12|count=1
+RISKNS|ID|PLAN-R13|count=1
+RISKNS|ID|PLAN-R14|count=1
+RISKNS|ID|PLAN-R15|count=1
+RISKNS|ID|PLAN-R16|count=1
+RISKNS|ID|PLAN-R17|count=1
+RISKNS|ID|PLAN-R18|count=1
+RISKNS|ID|PLAN-R19|count=1
+RISKNS|ID|PLAN-R20|count=1
+RISKNS|ID|PLAN-R21|count=1
+RISKNS|ID|PLAN-R22|count=1
+RISKNS|ID|PLAN-R23|count=1
+RISKNS|ID|PLAN-R24|count=1
+RISKNS|ID|PLAN-R25|count=1
+RISKNS|ID|PLAN-R26|count=2
+RISKNS|ID|PLAN-R27|count=1
+RISKNS|ID|PLAN-R28|count=1
+RISKNS|ID|PLAN-R29|count=1
+RISKNS|ID|PLAN-R30|count=1
+RISKNS|ID|PLAN-R31|count=1
+RISKNS|ID|PLAN-R32|count=1
+RISKNS|ID|PLAN-R33|count=1
+RISKNS|ID|PLAN-R34|count=1
+RISKNS|ID|PLAN-R35|count=1
+RISKNS|ID|PLAN-R36|count=2
+RISKNS|ID|PLAN-R37|count=1
+RISKNS|ID|PLAN-R38|count=1
+RISKNS|ID|PLAN-R39|count=1
+RISKNS|ID|PLAN-R40|count=1
+RISKNS|ID|PLAN-R41|count=1
+RISKNS|ID|PLAN-R42|count=1
+RISKNS|ID|PLAN-R43|count=1
+RISKNS|ID|PLAN-R44|count=1
+RISKNS|ID|PLAN-R45|count=1
+RISKNS|ID|PLAN-R46|count=1
+RISKNS|ID|PLAN-R47|count=1
+RISKNS|ID|PLAN-R48|count=1
+RISKNS|ID|PLAN-R49|count=1
+RISKNS|ID|PLAN-R50|count=1
+RISKNS|ID|PLAN-R51|count=1
+RISKNS|ID|PLAN-R52|count=1
+RISKNS|ID|PLAN-R53|count=1
+RISKNS|ID|PLAN-R54|count=1
+RISKNS|ID|PLAN-R55|count=1
+RISKNS|ID|PLAN-R56|count=1
+RISKNS|ID|PLAN-R57|count=5
+RISKNS|SUMMARY|definitions=83|references=205
+RISKNS|PASS|definitions=83/83|duplicate-definitions=0|missing-definitions=0|out-of-range=0|unqualified-definitions=0|frozen-region-untouched=yes
+CHECK-OK   |risk namespace verification (block-scoped؛ duplicates/missing/out-of-range/unqualified rejected)| rc=0
+مرحلهٔ ۱۳-ج-۲: mutation suite خصمانه روی همان validator تولیدی (testenv/risk_namespace_selftest.py؛ ۱۴ مورد؛ fail-closed)
+RISKNS-SELFTEST|CASE|01-original-valid|expected=PASS|rc=0|result=PASS
+RISKNS-SELFTEST|CASE|02-duplicate-plan-r1-native-format|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|03-duplicate-pass4-r14-native-format|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|04-duplicate-errata-r13-bullet|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|05-missing-plan-r57|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|06-missing-pass4-r16|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|07-missing-errata-r21|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|08a-out-of-range-plan-r58|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|08b-out-of-range-pass4-r17|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|08c-out-of-range-errata-r22|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|09-repeated-cross-references-outside-definitions|expected=PASS|rc=0|result=PASS
+RISKNS-SELFTEST|CASE|10-suite-r17-not-errata-r17|expected=PASS|rc=0|result=PASS
+RISKNS-SELFTEST|CASE|11-unqualified-risk-definition|expected=REJECT|rc=1|result=PASS
+RISKNS-SELFTEST|CASE|12-complete-valid-namespace-set|expected=PASS|rc=0|result=PASS
+RISKNS-SELFTEST|RESULT|cases=14|passed=14|failed=0
+CHECK-OK   |risk namespace mutation suite (production validator; 14/14 expected)| rc=0
+==========================================
+--- A.txt
+TOTAL pass=76 fail=0
+--- AC.txt
+ACCOUNTING-SELFTEST assertions=199 passed=199 fail=0
+--- ACCT.txt
+ACCT-PASS|all suites accounted; computed total consistent
+--- B.txt
+TOTAL pass=90 fail=0
+--- C1.txt
+NEGATIVE-GATE total=8 fails=0
+--- C2.txt
+C2 total pass=6 fail=0
+--- CP.txt
+CP-TOTAL pass=24 fail=0
+--- CRITICAL.txt
+CRITICAL-TOTAL pass=6 fail=0
+--- D.txt
+TOTAL pass=56 fail=0
+--- E.txt
+TOTAL pass=46 fail=0
+--- E2E.txt
+E2E total pass=14 fail=0
+--- F.txt
+FINAL-TOTAL pass=24 fail=0
+--- F15.txt
+F-SUITE-SUMMARY|pass=52|fail=0
+--- HEADER-SELFTEST.txt
+HEADER-SELFTEST assertions=15 passed=15 fail=0
+--- IT.txt
+IT-TOTAL pass=8 fail=0
+--- L.txt
+L-TOTAL pass=13 fail=0
+--- M.txt
+M-TOTAL pass=11 fail=0
+--- MANIFEST.txt
+MANIFEST|PASS|boundaries=exactly-one-begin-and-end|begin-before-end=yes|keys-unique=candidate-sha256,candidate-lines,candidate-bytes,region-sha256,region-lines,region-bytes,suites|candidate-sha256=6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3|candidate-lines=6237|candidate-bytes=1117322|region-sha256=46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106|region-lines=796|region-bytes=82001|total=714
+--- R.txt
+TOTAL pass=28 fail=0
+--- R17.txt
+R17-TOTAL pass=10 fail=0
+--- RAW.txt
+TOTAL pass=220 fail=0
+--- RD.txt
+RD-TOTAL pass=10 fail=0 (ns-rc=0)
+--- RISKNS-SELF.txt
+RISKNS-SELFTEST|RESULT|cases=14|passed=14|failed=0
+--- RISKNS.txt
+RISKNS|PASS|definitions=83/83|duplicate-definitions=0|missing-definitions=0|out-of-range=0|unqualified-definitions=0|frozen-region-untouched=yes
+--- VT.txt
+VT-TOTAL pass=12 fail=0
+--- build.txt
+build.sh: ALL artifacts built and verified static — provenance in /tmp/v521errata.XXXXXX/buildcheck/build-manifest.txt
+--- region1.txt
+esac
+--- region2.txt
+esac
+--- regions_extract.txt
+parity: byte-identical
+--- unit_bootstrap.txt
+UNIT-SUMMARY|bootstrap|total=25|pass=25|failures=0
+--- unit_bootstrap_shipped.txt
+UNIT-SUMMARY|bootstrap|total=25|pass=25|failures=0
+--- unit_launcher.txt
+UNIT-SUMMARY|launcher|total=77|pass=77|failures=0
+--- unit_launcher_shipped.txt
+UNIT-SUMMARY|launcher|total=77|pass=77|failures=0
+==========================================
+OVERALL: PASS — candidate 6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3 — 714 checks green (base 650: A76 B90 E46 RAW220 C1=8 C2=6 D56 R28 E2E14 CRITICAL6 F24 F15=52 CP=24; pass-2: L13 VT12 M11; pass-3: IT8 RD10; pass-4: R17=10) + parity/manifest/SHA256SUMS + unit tests (77+25) + build provenance + accounting self-test 199/199 (adversarial AC01-AC26; reported separately) + candidate-header metadata validation 15/15 (dynamic extraction + mutation self-test M1-M15)

@@ -1,0 +1,31 @@
+# verification-public-spelling.txt — PHASE_02_R8 (2026-12-25)
+# Static regression check (binding) enforcing the PostgreSQL-supported PUBLIC pseudo-role
+# user-name spelling in every has_*_privilege call in the spec: exactly 'public' (lower-case,
+# case-sensitive strcmp in get_role_oid_or_public -> ACL_ID_PUBLIC).
+# R8 (CRITICAL-01) note: the R7 check enforced the WRONG spelling ('PUBLIC'); PostgreSQL
+# does not recognize a role named 'PUBLIC' — at runtime it errors with
+#   role "PUBLIC" does not exist
+# This check was inverted accordingly. Positive AND negative runs below are REAL.
+#
+# Positive run (spec as committed):
+
+has_*_privilege quoted role literals checked: 19
+query lines checked: 49
+PUBLIC spelling regression check: OK (all spellings exactly 'public'; grantee = 0 integer form)
+exit=0
+
+# Negative runs (broken temp copies of the spec; each MUST exit 1):
+#   variant 'PUBLIC'  -> FAILED (19 violation(s))  exit=1
+#   variant 'Public'  -> FAILED (19 violation(s))  exit=1
+#   variant 'PUBlic'  -> FAILED (19 violation(s))  exit=1
+#   variant 'puBlic'  -> FAILED (19 violation(s))  exit=1
+#   variant 'PUB1IC'  -> FAILED (19 violation(s))  exit=1  ("unexpected quoted role literal")
+# Negative bare-word run (unquoted identifier argument, one occurrence injected):
+#   -> FAILED (1 violation(s): "bare 'public' pseudo-role argument (identifier, not literal)")
+#   exit=1
+#
+# Example verifier output for variant 'PUBLIC' (tail):
+#   FAIL invalid PUBLIC pseudo-role spelling 'PUBLIC' (must be exactly 'public', lower-case;
+#        PostgreSQL compares case-sensitively) in line: C4d | SELECT ...
+#   PUBLIC spelling regression check: FAILED (19 violation(s))
+#   exit=1

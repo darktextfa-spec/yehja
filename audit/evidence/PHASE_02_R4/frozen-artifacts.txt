@@ -1,0 +1,23 @@
+# HISTORICAL PROVENANCE (R4 cycle, 2026-12-23; carried over from the gitignored R4 .log file on 2026-12-24).
+# Content is verbatim historical evidence of the R4 delivery; counts (e.g. 32/32) describe the R4 query set,
+# superseded by R5/R6 (49 queries; see audit/evidence/PHASE_02_R5/verification-query-hashes.txt).
+# Not a current validity claim; kept for audit traceability only.
+
+# frozen-artifacts.log — PHASE_02_R4 (2026-12-23T22:45Z)
+# Frozen artifacts re-hashed in place; must match pre-R3/R2 pinned values.
+# Any drift here invalidates the package.
+6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3  PHASE_01_PLAN_v5.21-errata-CANDIDATE.md
+8b47d0383c4c24b8d31f8bbbb59e55e1f27fd547dd2184a50170104c42b88ee6  SHA256SUMS
+1cfe0cc0b8113fc0a2e632b899a81f4324acf55ec76565562d6909069d022e88  README.md
+5ab29d235de5ff27424d37c8ac5705f45df4abae1b1d1123c272cc1dd2b9bc6c  REPRODUCE.log
+46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106  region_v5.21-errata_backup.sh
+46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106  x_full_1.sh
+f968749693c920a9a466feab9e1e18ced61ae35953afcf1f95ebf61a3078c38d  /home/user/yehja/PHASE_01_PLAN_v5.21.md
+
+pinned expectations (2026-12-23 frozen):
+candidate 6607d788f33d9d02eb0596d87bf043fca8a71cb117df3e2307a49d987ff030b3
+region    46326e8ece1611c773a8a13dee1fa0c8c66f76ba4e8c25978a0847fc4d51b106
+v5.21     f968749693c920a9a466feab9e1e18ced61ae35953afcf1f95ebf61a3078c38d
+v5.21-errata SHA256SUMS 8b47d0383c4c24b8d31f8bbbb59e55e1f27fd547dd2184a50170104c42b88ee6
+README    1cfe0cc0b8113fc0a2e632b899a81f4324acf55ec76565562d6909069d022e88
+REPRODUCE 5ab29d235de5ff27424d37c8ac5705f45df4abae1b1d1123c272cc1dd2b9bc6c

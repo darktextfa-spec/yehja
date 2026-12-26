@@ -1,0 +1,13 @@
+# verification-manifest-check.txt — PHASE_02_R12 (2026-12-26)
+# Rebuilt AFTER the FINAL R12 content edits to PHASE_02 (spec query-level fix + R12 note insertion
+# in all six PHASE_02 docs). `cd PHASE_02 && sha256sum -c SHA256SUMS-PHASE_02.txt` (final bytes):
+BASELINE_VERIFICATION.md: OK
+CONTROLLED_T_EXECUTION_PLAN.md: OK
+N1_N145_READINESS_MATRIX.md: OK
+OWNER_DECISIONS_AND_RISK_REGISTER.md: OK
+PHASE_02_READINESS_REPORT.md: OK
+T_INDEPENDENT_GATE_SPEC.md: OK
+# exit=0
+# spec sha256: c5cb1e93bed0ecfc6f5a93bc9539687c6fe6ecc78cf7346641969c7a99d842e5
+# manifest sha256 (sha256sum SHA256SUMS-PHASE_02.txt): bcfbc14628206e0dcc3d2f441d0aaae2acff3d413f4b5c7371a1baf258d79988
+# (history: c24aade8.. R11 initial -> bdeddeaf.. S1/S2 reassessment -> fd6184d0.. R11 documentation-consistency -> 98c32681.. R12 first -> bcfbc146.. R12 final (binding-prose MIXED sync))

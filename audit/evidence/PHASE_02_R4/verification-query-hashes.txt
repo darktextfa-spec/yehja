@@ -1,0 +1,54 @@
+# HISTORICAL PROVENANCE (R4 cycle, 2026-12-23; carried over from the gitignored R4 .log file on 2026-12-24).
+# Content is verbatim historical evidence of the R4 delivery; counts (e.g. 32/32) describe the R4 query set,
+# superseded by R5/R6 (49 queries; see audit/evidence/PHASE_02_R5/verification-query-hashes.txt).
+# Not a current validity claim; kept for audit traceability only.
+
+# verification-query-hashes.log — PHASE_02_R4 (2026-12-23T22:40Z)
+# method: extract "<ID> | <SQL>" lines from fenced code blocks of §۰-ج;
+# sha256 of exact SQL text bytes; compare with recorded "ID <hex>" blocks.
+# NOTE (correctness): an earlier audit script undercounted with class [a-d]/[a-e],
+#   missing V4e, V4f, C1f (reported 29/29). Corrected class [a-f] finds 32/32.
+
+RQ   7200618e3f89c8fb8c6f8dbc187d1709fe056f6aadee9577cad1b02a1bb0476e  recorded=7200618e3f89c8fb8c6f8dbc187d1709fe056f6aadee9577cad1b02a1bb0476e  MATCH
+V1   0b35ed378958aa80a8aabcd9173713e9da98735e7040b672253c655629fda27b  recorded=0b35ed378958aa80a8aabcd9173713e9da98735e7040b672253c655629fda27b  MATCH
+V2   9ed67f8a685e17c236f1b908138a6e1b794bcf73b03a3866453699bdd2be9639  recorded=9ed67f8a685e17c236f1b908138a6e1b794bcf73b03a3866453699bdd2be9639  MATCH
+V3   1200cc77403283d40ae66ebec741370e3693d28f70b1d6a88ad45f3a5969f53f  recorded=1200cc77403283d40ae66ebec741370e3693d28f70b1d6a88ad45f3a5969f53f  MATCH
+V4a  a906cd9e9bbc07b89f1d285e32626c7bf374acf6f65d2d709ba8275b5c172c95  recorded=a906cd9e9bbc07b89f1d285e32626c7bf374acf6f65d2d709ba8275b5c172c95  MATCH
+V4b  040e210ad29bce1111f0a8769ab7304ee236cef629ff11b501b32992523689c9  recorded=040e210ad29bce1111f0a8769ab7304ee236cef629ff11b501b32992523689c9  MATCH
+V4c  fc482cd72266ec58578f1a5dd32dcce983a539d5cc6ab85fde263c0893fe4345  recorded=fc482cd72266ec58578f1a5dd32dcce983a539d5cc6ab85fde263c0893fe4345  MATCH
+V4d  41bab7c4db602ed598df3182c3840cbf7279afb90d36ba6d65791c8d38630ebd  recorded=41bab7c4db602ed598df3182c3840cbf7279afb90d36ba6d65791c8d38630ebd  MATCH
+V4e  c97a0b16ae54f3cb5ecaf17a3c1091afc1577e7cb530db30d6d7fa487b53984f  recorded=c97a0b16ae54f3cb5ecaf17a3c1091afc1577e7cb530db30d6d7fa487b53984f  MATCH
+V4f  ccdd41d8579e049d8078156198a353cd1716b17056fb3960a5d20bfa041830fe  recorded=ccdd41d8579e049d8078156198a353cd1716b17056fb3960a5d20bfa041830fe  MATCH
+V5   56cc767556e2d41ebb95661687934b2a2bb869f25a6080ebdbcfbe0caaac035c  recorded=56cc767556e2d41ebb95661687934b2a2bb869f25a6080ebdbcfbe0caaac035c  MATCH
+V6a  eb465049c8a7ffeb1d2f443c9c07cb9f7b316966379e532cd4a1dce74244feb2  recorded=eb465049c8a7ffeb1d2f443c9c07cb9f7b316966379e532cd4a1dce74244feb2  MATCH
+V6b  dc9e5763a5b996934637d5514b6fd34e300fd89c9bc123caecafdb471cd155ca  recorded=dc9e5763a5b996934637d5514b6fd34e300fd89c9bc123caecafdb471cd155ca  MATCH
+V7   47c120f3a7316ae79a7b320d68191cede515a981c5f7e975670413b72eaefbcd  recorded=47c120f3a7316ae79a7b320d68191cede515a981c5f7e975670413b72eaefbcd  MATCH
+V8   1c35f1896da86a8fa38b97167f5aadacfb6c04c1167d8866c4b571da0dd8e2ad  recorded=1c35f1896da86a8fa38b97167f5aadacfb6c04c1167d8866c4b571da0dd8e2ad  MATCH
+V9a  14fedf36e0bdcd045951949b214142c380a72d8e200861d83558535afe20c5ee  recorded=14fedf36e0bdcd045951949b214142c380a72d8e200861d83558535afe20c5ee  MATCH
+V9b  75ff32dec5b6fe3d917bcfc14118621ca3768cc8dd18b9646ec755f012d944e4  recorded=75ff32dec5b6fe3d917bcfc14118621ca3768cc8dd18b9646ec755f012d944e4  MATCH
+V9c  aa1ae4d40ecc14c8fd42ea34c0c4fe42a970397fa091784817917622749d99db  recorded=aa1ae4d40ecc14c8fd42ea34c0c4fe42a970397fa091784817917622749d99db  MATCH
+V9d  041c5a247fe386e5985f9c3c6a5102b681739ae91902ae33c8741bf56179fd90  recorded=041c5a247fe386e5985f9c3c6a5102b681739ae91902ae33c8741bf56179fd90  MATCH
+C1a  8032962ae5127655b8d40512c930cbbd51690aea0cd89933a978e75d9b7c07a4  recorded=8032962ae5127655b8d40512c930cbbd51690aea0cd89933a978e75d9b7c07a4  MATCH
+C1b  842b9735f0aa556faf044c20119d09de9ae78e14c20883f86f85efdfb638ed00  recorded=842b9735f0aa556faf044c20119d09de9ae78e14c20883f86f85efdfb638ed00  MATCH
+C1c  340f2e244a58e97f287e6908dbc65552d69465fdc1bdc4262072f760a4372e65  recorded=340f2e244a58e97f287e6908dbc65552d69465fdc1bdc4262072f760a4372e65  MATCH
+C1d  2cec3c54c00b167f24cc8233e1108d7e6d2a6d66b5614eba30ccddba572cc157  recorded=2cec3c54c00b167f24cc8233e1108d7e6d2a6d66b5614eba30ccddba572cc157  MATCH
+C1e  3c60be753f3c26769ba02d3474fa0b41425021da4fbffe4dd4346063c85b93da  recorded=3c60be753f3c26769ba02d3474fa0b41425021da4fbffe4dd4346063c85b93da  MATCH
+C1f  25f99f6e53e1eee6509c724413c1f03ed4e546978366da1cb9bcf03bdc6c7aee  recorded=25f99f6e53e1eee6509c724413c1f03ed4e546978366da1cb9bcf03bdc6c7aee  MATCH
+C2a  ea2099451326acb183623adf52e03592daed504c0c9f6807d99264a741656865  recorded=ea2099451326acb183623adf52e03592daed504c0c9f6807d99264a741656865  MATCH
+C2b  b86b5363df5e25ae36e4992096840c839a2c57376be6042cfbd02bf793eb8a5a  recorded=b86b5363df5e25ae36e4992096840c839a2c57376be6042cfbd02bf793eb8a5a  MATCH
+C3a  c717c2adf8dfda40ad8ae256879773c6a37dec57aee1946ca8550d44a2100632  recorded=c717c2adf8dfda40ad8ae256879773c6a37dec57aee1946ca8550d44a2100632  MATCH
+C4a  18acddd5b4127a66764a3d824be57c43677f0a6f1da15bfbe8169fdfccfe25e6  recorded=18acddd5b4127a66764a3d824be57c43677f0a6f1da15bfbe8169fdfccfe25e6  MATCH
+C4b  d6a13d00cbb0605127c18ceaf45f3e6c9bc58d7326428e418b92151ba2ad40ba  recorded=d6a13d00cbb0605127c18ceaf45f3e6c9bc58d7326428e418b92151ba2ad40ba  MATCH
+C4c  395d3aa238afc5517163b3712a184e977615e42ecd07f7fc8ca129958c910a1b  recorded=395d3aa238afc5517163b3712a184e977615e42ecd07f7fc8ca129958c910a1b  MATCH
+C4e  a2bc16621931b75430fdcafe5193255ca33733e5b7417b48477412715853bb2a  recorded=a2bc16621931b75430fdcafe5193255ca33733e5b7417b48477412715853bb2a  MATCH
+
+queries in code blocks: 32 | recorded hashes: 32 | MATCH 32/32
+GROUP A coverage: session_user/current_user, role attributes, recursive membership
+  (direct+inherited+recursive with INHERIT/SET), PUBLIC grants on
+  tables/sequences/schemas/databases/functions, effective INSERT/UPDATE/DELETE/
+  TRUNCATE, schema CREATE/USAGE, database CREATE/TEMP, sequence USAGE/UPDATE,
+  EXECUTE + SECURITY DEFINER, ownership — COMPLETE (documentation-level).
+GROUP B coverage: ACL snapshot 7 layers / chunked-hash (C2a,C2b) / bucket stats
+  (C3a) / config compare (C4a..C4e) — parameter schema, scope limits, timeouts,
+  output hashing, minimization, expected result, failure behavior recorded;
+  BLOCKED until Owner grants OAR-24 scope (never PASS by invention).

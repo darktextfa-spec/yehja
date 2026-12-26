@@ -1,0 +1,15 @@
+# verification-dependency-order.txt — PHASE_02_R10.1 (2026-12-26)
+# Re-run after the R10.1 V3 query-text change (no DAG change expected). Real output below.
+
+nodes: 12 | edges: 21
+topological order: raw_evidence -> M1 -> gate_report -> op_attest -> op_sig -> rev_attest -> rev_sig -> owner_attest -> owner_sig -> M2 -> gate_report_append -> AGGREGATE_MANIFEST(P9)
+INVARIANT PASS: M1 must not depend on any attestation/signature/M2
+INVARIANT PASS: gate_report must not depend on attestations/M2/append/aggregate
+INVARIANT PASS: attestations depend only on earlier artifacts (operator -> reviewer -> owner)
+INVARIANT PASS: M2 is generated after all six signoff files only
+INVARIANT PASS: gate_report_append is generated after M2 and changes no earlier byte
+INVARIANT PASS: AGGREGATE (P9) is terminal — nothing depends on it within a gate
+INVARIANT PASS: M1 carries no attestation bytes — M1 precedes attestation generation
+matches declared §۰-ز step order 1..11(+P9): YES
+
+RESULT: generation graph is acyclic, reproducible and executable — NO dependency cycle among M0/M1/gate_report/attestations/M2/append/AGGREGATE.

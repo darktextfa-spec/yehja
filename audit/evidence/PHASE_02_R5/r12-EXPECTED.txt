@@ -1,0 +1,228 @@
+# r12-EXPECTED.txt — PHASE_02_R12 (2026-12-26) — REGISTRATION (post-probe, pre-formal-run)
+# Author: remediation agent. Repository: darktextfa-spec/yehja · Branch: remediation/r4-phase02-evidence · PR #1 (DO NOT MERGE).
+#
+# ============================================================
+# PROBE DISCLOSURE (mandatory honesty)
+# ============================================================
+# Exploratory ENGINE PROBES were executed (throwaway local initdb clusters PG16.16 / PG17.12,
+# unix socket only, listen_addresses='') to learn real engine semantics BEFORE this
+# file was written. Probe clusters were discarded. The FORMAL evidence run is executed
+# against FRESH, re-created throwaway clusters AFTER this file is written.
+# A claim of blind pre-registration is EXPLICITLY NOT MADE for R12.
+#
+# Probe error (self-disclosed): the probe window executed `SELECT lo_unlink(710009)`
+# (test P7), which DELETED the fixture's mixed-owned large object inside the first probe
+# cluster; V9e/LO4 returning zero largeobject rows there was caused by that deletion and
+# NOT by the queries. Probe clusters were discarded and rebuilt. The formal runner does
+# NOT execute any destructive statement: ownership is demonstrated with lo_put/lo_get only.
+#
+# Probe window findings (both engines, r12probe16/17, fixture r12-fixture.sql):
+#   P1  r12_mix_login lo_put(710010) before SET ROLE            → ERROR permission denied (exit 1)
+#   P2  same after `SET ROLE r12_mix_set` + lo_put(710010)      → exit 0
+#   P3  same + lo_get(710010)                                   → exit 0  (\x61)
+#   P4  r12_mix_login2 (SET FALSE) `SET ROLE r12_mix_set`       → ERROR "permission denied to set role" (exit 1)
+#   P5  r12_mix_login lo_put(710009, owned by r12_mix_owner)    → ERROR (exit 1)
+#   P6  r12_mix_login; SET ROLE r12_mix_set; lo_put(710009)     → exit 0   (owner powers via membership)
+#   P7  same; lo_unlink(710009)                                 → exit 0, returns 1 (owner powers usable; LO deleted by probe — see disclosure)
+#   P8  r12_mix_set direct lo_put(710010)                       → exit 0
+#   P9  r12_mix_login; SET ROLE r12_mix_setinh_f (suffix both-disabled); lo_put(710010) → ERROR (exit 1)
+#   P10 GRANT ... TO PUBLIC WITH GRANT OPTION                   → ERROR "grant options can only be granted to roles" (exit 1)
+#   P11 r12_go2 (SET+ALTER SYSTEM GO holder) SET lo_compat_privileges=on → exit 0
+#   P12 r12_go2 GRANT SET ON PARAMETER lcp TO r12_plain2        → exit 0
+#   P13 r12_plain2 SET lcp=on (after P12)                       → exit 0
+#   P14 r12_go2 GRANT ALTER SYSTEM ON PARAMETER lcp TO r12_plain2 → exit 0
+#   P15 r12_go2_m (INHERIT TRUE member of r12_go2, NO direct option)
+#       GRANT SET ON PARAMETER lcp TO r12_plain2               → exit 0  (option IS engine-usable through INHERIT)
+#   P16 r12_go2_m GRANT ALTER SYSTEM ON PARAMETER lcp TO r12_plain2 → exit 0  (same)
+#   P17 has_parameter_privilege('r12_go2_m', 'lo_compat_privileges', 'SET') → t
+#   P18 r12_go (LO GO holder) GRANT SELECT ON LARGE OBJECT 710011 TO r12_plain2 → exit 0
+#   P19 r12_go_m  (INHERIT TRUE member of r12_go, NO direct option)
+#       GRANT SELECT ON LARGE OBJECT 710011 TO r12_plain2     → exit 0  (option IS engine-usable through INHERIT)
+#   P20 r12_mix_owner (direct GO on 710013) GRANT UPDATE ON LARGE OBJECT 710013 TO r12_plain2 → exit 0
+#   P21 r12_mix_login; SET ROLE r12_mix_set; GRANT UPDATE ON LARGE OBJECT 710013 TO r12_plain2 → exit 0  (MIXED chain carries the option)
+#   P22 r12_mix_set direct GRANT UPDATE ON LARGE OBJECT 710013 → exit 0
+#   P23 aclexplode emits (grantor, grantee, privilege_type, is_grantable) — all four columns stored
+#   P24 acldefault('L') owner ACEs carry is_grantable=f (owner implicit GO NOT marked in display)
+#   P25 stored ACLs: 710010 {postgres=rw/postgres,r12_mix_owner=rw/postgres} (f grantor postgres)
+#       710011 {postgres=rw/postgres,r12_go=r*w*/postgres} (GO on SELECT+UPDATE, is_grantable=t)
+#       710012 {postgres=rw/postgres,=rw/postgres}               (PUBLIC, is_grantable=f)
+#       710013 {postgres=rw/postgres,r12_mix_owner=r*w*/postgres}(GO on SELECT+UPDATE, is_grantable=t)
+#       710014 {postgres=rw/postgres,=w/postgres}                (PUBLIC UPDATE only, is_grantable=f)
+#       param  {postgres=sA/postgres,r12_go2=s*A*/postgres}      (s=SET A=ALTER SYSTEM, all with option for r12_go2)
+#       710009 has lomacl NULL (owner default applies → grantee=r12_mix_owner SELECT/UPDATE, is_grantable=f)
+#
+# ============================================================
+# BINDING ENGINE RULES (R12)
+# ============================================================
+# R12-R1  INV_WRITE implies IFS_RDLOCK: RW (SELECT+UPDATE) grants required for lo_put/lo_get on any LO.
+# R12-R2  MIXED path (SET-prefix + INHERIT-suffix): an object is reachable for a base role iff EVERY
+#         edge of the SET prefix has set_option=true AND EVERY edge of the suffix has
+#         inherit_option=true. Pure-INHERIT and pure-SET edges keep their pure classifications.
+#         A fully-disabled edge (inherit_option=false AND set_option=false) cannot be part of any
+#         decomposable path ⇒ ZERO rows (NEG controls).
+#         Path classification precedence (V3/V9e/LO4): INHERIT_ONLY > SET_ONLY > MIXED.
+# R12-R3  Owner powers flow through memberships (INHERIT memberships directly; MIXED via switch):
+#         r12_mix_login; SET ROLE r12_mix_set ⇒ lo_put/lo_get/lo_unlink on 710009 (owner r12_mix_owner) work.
+#         Verified on both engines (P2/P3/P6/P7). Ownership reachability reported by V9e as reach_class='MIXED'.
+# R12-R4  GRANT OPTION (is_grantable='t') is engine-usable THROUGH INHERIT memberships and THROUGH
+#         MIXED SET→INHERIT chains: members of an option holder MAY re-grant (P15/P16/P19/P21).
+#         aclexplode(is_grantable) is the authoritative display; engine does not stop the member.
+#         Therefore reporting a member role as "not able to grant" would be WRONG; R12 queries report
+#         the closure-derived grantability, not just the stored ACE grantee.
+# R12-R5  GRANT ... TO PUBLIC WITH GRANT OPTION is rejected by the engine ("grant options can only
+#         be granted to roles"). Stored PUBLIC ACEs therefore always carry is_grantable='f'.
+#         PUBLIC re-grant ability for parameters is reported as false accordingly.
+# R12-R6  has_table_privilege / has_sequence_privilege / has_function_privilege /
+#         has_parameter_privilege are ENGINE-EFFECTIVE predicates computed for the given role,
+#         including that role's INHERIT closure. V10a/V10b/V10c and LO5's VIA_SET/DIRECT_INHERIT
+#         "effective" values therefore already cover MIXED paths once the reach set is extended
+#         with via_mixed (LO5/closure is_grantable is computed from pg_parameter_acl + aclexplode).
+# R12-R7  acldefault('L')/acldefault('d') owner ACEs carry is_grantable='f'
+#         (owner implicit grant options are never marked in the display — DD§ privileges doc).
+# R12-R8  aclexplode on NULL ACL returns 0 rows (verified). COALESCE(paracl/'{}') guards are used.
+#
+# ============================================================
+# REGISTERED EXPECTATIONS — FORMAL RUN (fresh clusters), BOTH ENGINES (PG16.16, PG17.12)
+# ============================================================
+# Fixture: r12-fixture.sql (v4: includes r12_mix_t / r12_mix_s / r12_mix_f granted to r12_mix_owner
+# for the V10 mixed-path coverage). LO OIDs 710009..710014; table public.r12_mix_t; sequence
+# public.r12_mix_s; function public.r12_mix_f().
+#
+# --- M (mixed SET→INHERIT path) — engine behavior probes ---
+# M1  r12_mix_login: lo_put(710010)                     → exit=1 (permission denied)
+# M2  r12_mix_login; SET ROLE r12_mix_set; lo_put(710010)  → exit=0
+# M3  r12_mix_login; SET ROLE r12_mix_set; lo_get(710010)  → exit=0 (\x61)
+# M4  r12_mix_login; SET ROLE r12_mix_set; lo_put(710009)  → exit=0 (owner powers via mixed)
+# M5  r12_mix_login; SET ROLE r12_mix_set; lo_get(710009)  → exit=0 (owner powers via mixed)
+# M6  r12_mix_login2 `SET ROLE r12_mix_set`             → exit=1 (permission denied to set role)
+# M7  r12_mix_login; SET ROLE r12_mix_setinh_f; lo_put(710010) → exit=1
+# M8  r12_mix_login: lo_put(710009)                     → exit=1
+# M9  r12_mix_set (direct): lo_put(710010)              → exit=0
+# M10 r12_mix_setinh_f (suffix disabled for owner): SET ROLE works, lo_put(710010) → exit=1
+#
+# --- V3 (membership graph; new via_mixed column) ---
+# V3-AS-LOGIN   3 rows exactly:
+#   session_user|r12_mix_owner|f|f|f|f|f|via_inherit=f|set_path_only=f|via_mixed=t|admin_edge=f|admin_grant=f|admin_ddl=f|src_super=f|min_depth=2|paths_found=1
+#   session_user|r12_mix_set  |f|f|f|f|f|f|t|f|f|f|f|f|1|1   (set_path_only=t, via_mixed=f)
+#   session_user|r12_mix_setinh_f|f|f|f|f|f|f|t|f|f|f|f|f|1|1 (set_path_only=t, via_mixed=f)
+# V3-AS-LOGIN2  0 rows
+# V3-AS-MIXSET  1 row: r12_mix_owner via_inherit=t set_path_only=f via_mixed=f depth=1 paths=1
+# V3-AS-INH-SUFFIX-DISABLED (r12_mix_setinh_f) 0 rows
+# V3-AS-GO2M    1 row: r12_go2 via_inherit=t set_path_only=f depth=1
+# V3-AS-SELF    postgres (superuser, no memberships) 0 rows
+#
+# --- V9e (ownership reachability; MIXED class) ---
+# V9E-AS-LOGIN   exactly 1 row: session_user|r12_mix_owner|largeobject|lo:710009|MIXED
+# V9E-AS-SET     exactly 1 row: session_user|r12_mix_owner|largeobject|lo:710009|INHERIT_ONLY
+# V9E-AS-LOGIN2  0 rows
+# V9E-AS-SETINH_F (suffix disabled) 0 rows
+# V9E-AS-POSTGRES 0 rows
+#
+# --- V10a / V10b / V10c (engine-effective predicates over mixed reach) — as r12_mix_login ---
+# V10A-AS-LOGIN 1 row: session_user|public|r12_mix_t|r|t|t|t|f  (any_ins=t, any_upd=t, any_del=t, any_trunc=f)
+# V10B-AS-LOGIN 1 row: session_user|public|r12_mix_s|t|t|t      (usage/select/update=t)
+# V10C-AS-LOGIN 1 row: session_user|public|r12_mix_f|0|f|t      (any_secdef_exec=f, any_exec=t)
+# V10-AS-LOGIN2 / SETINH_F / MIXSET: 0 rows (no privilege to the listed objects)
+#
+# --- LO1 (PUBLIC; full aclexplode: grantor/is_grantable added) — grantee=0 only ---
+# LO1-ANY       exactly 3 rows (all engines, all invoked as r12_mix_login):
+#   710012|SELECT|stored_acl|postgres|f
+#   710012|UPDATE|stored_acl|postgres|f
+#   710014|UPDATE|stored_acl|postgres|f
+#   (builtin_default grantee=0 rows: 0 — acldefault('L') carries no PUBLIC)
+#
+# --- LO2 (self/superuser; full aclexplode cols) ---
+# LO2-AS-LOGIN    0 rows
+# LO2-AS-MIXOWNER 6 rows:
+#   710009|SELECT|f|r12_mix_owner|f   (acldefault owner row, is_grantable=f)
+#   710009|UPDATE|f|r12_mix_owner|f
+#   710010|SELECT|f|postgres|f        (granted to r12_mix_owner)
+#   710010|UPDATE|f|postgres|f
+#   710013|SELECT|f|postgres|t        (GO on SELECT)
+#   710013|UPDATE|f|postgres|t        (GO on UPDATE)
+# LO2-AS-MIXSET   0 rows  (mix_set itself holds no ACEs)
+# LO2-AS-POSTGRES 16 rows: 6× "ALL (superuser bypass)" (grantor/is_grantable NULL)
+#   + 10 stored-ACE rows (5 stored-acl LOs × SELECT/UPDATE, grantor=postgres, is_grantable=f).
+#   710009 has NULL acl (no direct rows, bypass row only).
+#
+# --- LO3 (INHERIT-reachable; full cols; grantor/is_grantable added) — as r12_mix_set ---
+# LO3-AS-MIXSET   6 rows via r12_mix_owner:
+#   710009|r12_mix_owner|SELECT|grantor=r12_mix_owner|f  (acldefault owner row)
+#   710009|r12_mix_owner|UPDATE|grantor=r12_mix_owner|f
+#   710010|r12_mix_owner|SELECT|grantor=postgres|f
+#   710010|r12_mix_owner|UPDATE|grantor=postgres|f
+#   710013|r12_mix_owner|SELECT|grantor=postgres|t   (stored GO on SELECT)
+#   710013|r12_mix_owner|UPDATE|grantor=postgres|t   (stored GO on UPDATE)
+# LO3-AS-LOGIN    0 rows (no pure-INHERIT path)
+# LO3-AS-LOGIN2   0 rows
+# LO3-AS-SETINH_F 0 rows (edge both-disabled)
+#
+# --- LO4 (SET-switch-reachable INCL. MIXED suffix; full cols incl. reach_class) — as r12_mix_login ---
+# LO4-AS-LOGIN    exactly 6 rows, all base=session_user, via_role=r12_mix_owner, reach_class='MIXED':
+#   710009|r12_mix_owner|SELECT|grantor=r12_mix_owner|f|MIXED  (acldefault owner row)
+#   710009|r12_mix_owner|UPDATE|grantor=r12_mix_owner|f|MIXED
+#   710010|r12_mix_owner|SELECT|grantor=postgres|f|MIXED
+#   710010|r12_mix_owner|UPDATE|grantor=postgres|f|MIXED
+#   710013|r12_mix_owner|SELECT|grantor=postgres|t|MIXED
+#   710013|r12_mix_owner|UPDATE|grantor=postgres|t|MIXED
+#   (NO rows for 710011/710012/710014 — not granted to the mixed-closure roles)
+#   (NO rows for 710009/710010/710013 with reach_class INHERIT_ONLY — suffix is behind SET)
+# LO4-AS-MIXSET   0 rows (switch-domain only; mix_set has no set-option outgoing edges)
+# LO4-AS-LOGIN2   0 rows
+# LO4-AS-SETINH_F 0 rows (suffix both-disabled ⇒ not decomposable)
+# LO4-CLASS       no row with reach_class NOT IN ('SET_ONLY','MIXED','COMBINED')
+# grant_observability: is_grantable=t is visible on 710013 rows ONLY (stored GO on pivot).
+#
+# --- LO5 (parameter ACL: GO visible via aclexplode; full closure) ---
+# LO5-AS-LOGIN    6 rows:
+#   DIRECT_INHERIT|session_user|ALTER SYSTEM|f|f
+#   DIRECT_INHERIT|session_user|SET|f|f
+#   VIA_SET|session_user|ALTER SYSTEM|f|f
+#   VIA_SET|session_user|SET|f|f
+#   public|public|ALTER SYSTEM|f|f
+#   public|public|SET|f|f
+# LO5-AS-PLAIN2   4 rows (DIRECT_INHERIT f,f ×2; public f,f ×2; no VIA_SET rows — no set-reach)
+# LO5-AS-GO2      4 rows: DIRECT_INHERIT t|t (SET) and t|t (ALTER SYSTEM)  [effective=t, is_grantable=t]
+#                          public f|f ×2 ; NO VIA_SET rows (no set-reach outgoing)
+# LO5-AS-GO2M     4 rows: DIRECT_INHERIT t|t and t|t — engine-effective via INHERIT member;
+#                          is_grantable=t (option visible through INHERIT closure of option holder r12_go2)
+#                          public f|f ×2 ; NO VIA_SET rows
+# LO5-AS-MIXSET   4 rows: DIRECT_INHERIT f|f ×2 ; public f|f ×2 ; NO VIA_SET rows
+# LO5-VIA         for roles with set-reach (mix_login) VIA_SET rows exist; effective=f, is_grantable=f
+# LO5-GRANT-CLAIR HONEST REPORTING: any row with is_grantable=t ⇒ that role CAN re-grant SET/ALTER
+#                 SYSTEM on lo_compat_privileges ⇒ NOT read-only ⇒ no PASS claim permitted.
+#                 Formal fixture state: exactly the r12_go2 family rows carry t (plus postgres's own);
+#                 r12_plain2 re-grants (below) create plain2 ACE grantee=r12_plain2 is_grantable=f (no option).
+#
+# --- LORQ — session read-only setting ---
+# LORQ-FRESH     fresh session ⇒ 'off' (fixture har logically)
+#
+# --- C4j (parameter ACL snapshot, raw text) ---
+# C4J-PAIR       parname='lo_compat_privileges' row exists; acl text contains 'r12_go2=s*A*/postgres'
+#                (s=SET, A=ALTER SYSTEM — both with grant option, grantor=postgres) and
+#                'postgres=sA/postgres'. ORDER BY parname ⇒ single row.
+#
+# --- NEG (negative controls — mandatory ZERO false positives) ---
+# NEG-1  r12_mix_login2 (first edge both-disabled): V3/V9e/LO4/LO3 emit 0 rows
+# NEG-2  r12_mix_setinh_f suffix both-disabled: LO4/V9e emit 0 rows for r12_mix_owner
+# NEG-3  PUBLIC cannot hold grant option (engine R12-R5); fixture contains NO public GO
+#        (P10 ERROR) ⇒ all public ACEs is_grantable=f everywhere
+# NEG-4  acldefault owner ACEs is_grantable=f (R12-R7) — 710009 rows show f
+#
+# ============================================================
+# METHOD & HONESTY
+# ============================================================
+# Every expectation is registered BEFORE the formal run with full knowledge of the probe
+# results (§PROBE DISCLOSURE). Any mismatch at formal runtime is a recorded CASE-FAIL
+# (never hidden, never retried until green). Engine mismatch ⇒ log actual next to expected.
+# Mechanical COUNT asserts run in both engines; CASE-OK/CASE-FAIL tallies are computed from
+# the logs themselves. No Production/Staging/Supabase contact; gates remain BLOCKED/FORBIDDEN.
+# lo_unlink/lo_create are NOT executed by the formal runner (destructive); ownership powers
+# are asserted via lo_put/lo_get + V9e/LO4 row checks only.
+#
+# ============================================================
+# SCOPE — R11 logs are UNTOUCHED history
+# ============================================================
+# verification-runtime-largeobject-pg16.txt / -pg17.txt are historical evidence and NOT edited.
+# New R12 runtime logs are written to NEW files: verification-runtime-r12-pg16.txt / -pg17.txt.
+# ============================================================
