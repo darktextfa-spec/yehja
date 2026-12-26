@@ -1,7 +1,8 @@
-# verification-manifest-check.txt — PHASE_02_R10.1 (2026-12-26)
-# Rebuilt AFTER the last PHASE_02 change (R10.1 spec edit: superuser-semantics V3 repair). sha256sum -c output:
-# spec sha256: 5c3b717165d8ba0f02c5d1f2a75e59775c135a8c55856d246565da620ef4326d
-# manifest sha256: 8216918d578fdd9facd45be4ce264468b685d981c6e3025bde95fe5d120ab124
+# verification-manifest-check.txt — PHASE_02_R11 (2026-12-26)
+# Rebuilt AFTER the last PHASE_02 change (R11: LO coverage — spec 60 queries, R11 notes in five docs, N1_N145 binding model refreshed).
+# sha256sum -c output:
+# spec sha256: afa17d452dd4d42f988c2ad9688d757f53be2ae953f7cc9ea411f5fb6a698bcb
+# manifest sha256: c24aade86bb1663ddf2fc3bb2d210b0fa0fa0f1aca32b5fe146a99df7e095108
 BASELINE_VERIFICATION.md: OK
 CONTROLLED_T_EXECUTION_PLAN.md: OK
 N1_N145_READINESS_MATRIX.md: OK

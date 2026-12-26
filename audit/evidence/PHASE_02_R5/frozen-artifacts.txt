@@ -31,3 +31,10 @@ R10.1 addendum (2026-12-26, fresh clone /tmp/r101-clone at f53f29d5ab48f4cc3dc7f
 sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK (all pins above);
 git diff --stat f8e742e..f53f29d -- PHASE_01 = empty; frozen preservation copies unchanged since tracked (46b8b7f);
 Phase 01 accepted artifacts untouched.
+
+R11 addendum (2026-12-26, pre-commit working tree at the R11 remediation state):
+sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK (working tree);
+`git diff --stat 03d32d68eabbdf908665dbcdaff041867b8c185d -- PHASE_01 audit/evidence/PHASE_02_R4/frozen` => empty
+(transitive proof: the R11 commit adds ZERO bytes to PHASE_01 and to the frozen preservation copies;
+the committed R11 tree therefore carries the same frozen bytes as 03d32d6../ f53f29d (R10.1, fresh-clone 7/7));
+Phase 01 accepted artifacts untouched.

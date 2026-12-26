@@ -27,7 +27,7 @@ print(f"parser: pglast {pglast.__version__} (libpg_query PostgreSQL {PG_VER[0]}.
 path = sys.argv[1] if len(sys.argv) > 1 else "PHASE_02/T_INDEPENDENT_GATE_SPEC.md"
 text = open(path, encoding="utf-8").read()
 
-ID = r"(?:RQ|V[0-9]+[a-z0-9]?|C[0-9]+[a-z0-9]?)"
+ID = r"(?:LORQ|LO[0-9]+[a-z0-9]?|RQ|V[0-9]+[a-z0-9]?|C[0-9]+[a-z0-9]?)"
 code_q, in_code, buf = {}, False, []
 for ln in text.splitlines():
     if ln.strip() == "```":

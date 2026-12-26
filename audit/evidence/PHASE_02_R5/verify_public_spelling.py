@@ -14,13 +14,13 @@ import re, sys
 
 path = sys.argv[1] if len(sys.argv) > 1 else "PHASE_02/T_INDEPENDENT_GATE_SPEC.md"
 text = open(path, encoding="utf-8").read()
-ID = r"(?:RQ|V[0-9]+[a-z0-9]?|C[0-9]+[a-z0-9]?)"
+ID = r"(?:LORQ|LO[0-9]+[a-z0-9]?|RQ|V[0-9]+[a-z0-9]?|C[0-9]+[a-z0-9]?)"
 
 query_lines = [ln for ln in text.splitlines() if re.match(rf"^{ID} \| ", ln)]
 failures = []
 checked_calls = 0
 
-priv_call = re.compile(r"has_(?:table|column|function|sequence|schema|database)_privilege\s*\(\s*'([^']*)'")
+priv_call = re.compile(r"has_(?:table|column|function|sequence|schema|database|parameter)_privilege\s*\(\s*'([^']*)'")
 for ln in text.splitlines():
     for m in priv_call.finditer(ln):
         arg = m.group(1)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# verify_query_hashes.py — PHASE_02 (R5/R6) evidence helper (documentation-only audit aid)
+# verify_query_hashes.py — PHASE_02 (R5/R6/R11) evidence helper (documentation-only audit aid)
+# R11 (2026-12-26): ID grammar extended with LORQ / LO1..LO6 / C1m / C1n / C4i / C4j (60 registered queries).
 # Recomputes sha256 of every fixed query embedded in T_INDEPENDENT_GATE_SPEC.md §۰-ج
 # and compares with the recorded SHA-256 blocks. HARDENED (R6):
 #   - detects MISSING query IDs (recorded hash with no code-block query)
@@ -15,13 +16,14 @@ from collections import Counter
 path = sys.argv[1] if len(sys.argv) > 1 else "PHASE_02/T_INDEPENDENT_GATE_SPEC.md"
 text = open(path, encoding="utf-8").read()
 lines = text.splitlines()
-ID = r"(?:RQ|V[0-9]+[a-z0-9]?|C[0-9]+[a-z0-9]?)"
+ID = r"(?:LORQ|LO[0-9]+[a-z0-9]?|RQ|V[0-9]+[a-z0-9]?|C[0-9]+[a-z0-9]?)"
 
-EXPECTED = (["RQ", "V1", "V2", "V3"] + [f"V4{c}" for c in "abcdefgh"]
+EXPECTED = (["RQ", "LORQ", "V1", "V2", "V3"] + [f"V4{c}" for c in "abcdefgh"]
             + ["V5", "V5m", "V5q", "V6a", "V6b", "V7", "V8"]
             + [f"V9{c}" for c in "abcde"] + [f"V10{c}" for c in "abc"]
-            + [f"C1{c}" for c in "abcdefghijkl"] + ["C2a", "C2b", "C3a"]
-            + ["C4a", "C4b", "C4c", "C4d", "C4e", "C4g", "C4h"])
+            + [f"LO{c}" for c in "123456"]
+            + [f"C1{c}" for c in "abcdefghijkl"] + ["C1m", "C1n"] + ["C2a", "C2b", "C3a"]
+            + ["C4a", "C4b", "C4c", "C4d", "C4e", "C4g", "C4h"] + ["C4i", "C4j"])
 EXPECTED_SET = set(EXPECTED)
 
 code_hits, in_code, buf = [], False, []

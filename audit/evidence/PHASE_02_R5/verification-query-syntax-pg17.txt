@@ -1,6 +1,6 @@
-# verification-query-syntax-pg17.txt — PHASE_02_R10.1 (2026-12-26)
+# verification-query-syntax-pg17.txt — PHASE_02_R11 (2026-12-26)
 # Environment: /tmp/venv-pg17 — pglast 7.25 (libpg_query PostgreSQL 17.7 grammar). NO database connected.
-# R10.1: re-run after the superuser-semantics V3 change. Real output below.
+# R11: re-run after the LO-coverage edit (60 registered queries). Real output below.
 
 parser: pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
 PASS RQ   parsed 1 stmt
@@ -22,6 +22,8 @@ PASS C1i  parsed 1 stmt
 PASS C1j  parsed 1 stmt
 PASS C1k  parsed 1 stmt
 PASS C1l  parsed 1 stmt
+PASS C1m  parsed 1 stmt
+PASS C1n  parsed 1 stmt
 PASS C2a  parsed 1 stmt
 PASS C2b  parsed 1 stmt
 PASS C3a  parsed 1 stmt
@@ -32,6 +34,14 @@ PASS C4d  parsed 1 stmt
 PASS C4e  parsed 1 stmt
 PASS C4g  parsed 1 stmt
 PASS C4h  parsed 1 stmt
+PASS C4i  parsed 1 stmt
+PASS C4j  parsed 1 stmt
+PASS LO1  parsed 1 stmt
+PASS LO2  parsed 1 stmt
+PASS LO3  parsed 1 stmt
+PASS LO4  parsed 1 stmt
+PASS LO5  parsed 1 stmt
+PASS LO6  parsed 1 stmt
 PASS V4a  parsed 1 stmt
 PASS V4b  parsed 1 stmt
 PASS V4c  parsed 1 stmt
@@ -49,8 +59,9 @@ PASS V9b  parsed 1 stmt
 PASS V9c  parsed 1 stmt
 PASS V9d  parsed 1 stmt
 PASS V9e  parsed 1 stmt
+PASS LORQ parsed 1 stmt
 PASS V10a parsed 1 stmt
 PASS V10b parsed 1 stmt
 PASS V10c parsed 1 stmt
 
-queries parsed: 49 | failures: 0 | pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
+queries parsed: 60 | failures: 0 | pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
