@@ -130,6 +130,7 @@ Spec (R10 note + title + 2 bullet + NEG-OWN-3 + V3 متن + recorded hash V3) ·
 ### ۹.۵ records/push consistency (بند ۵ مأموریت)
 - `R10_CHANGES.md` (همین فایل — بندهای superseded با ارجاع)، `UNRESOLVED_FINDINGS.md` (E⁶ اضافه شد؛ مدخل‌های E⁵ با برچسب R10.1-superseded باقی ماندند)، `PR_CHECKLIST.md` (بلاک R10.1)، `audit/INDEPENDENT_REVIEW_PACKET.md` (بخش R10.1 + History/Next Action + push status)، PR body/title (به head پوش‌شده تطبیق داده شد) — همگی وضعیت واقعی را نشان می‌دهند؛ **تاریخچه حذف نشد؛ فقط وضعیت‌های قدیمی با توضیح و ارجاع اصلاح شدند.**
 - Push این دور با دستور صریح Owner انجام می‌شود (همین تحویل): `903bfc2..be6f40c` قبلاً (R10)؛ این دور `db802a7` (push-record R10) + `f53f29d` (R10.1) + commit sync این دور.
+- **تصحیح 2026-12-26 (پس از پوش):** پوش R10.1 واقعاً انجام شد (`be6f40c..f53f29d` و سپس `f53f29d..b82d9b5` برای commit sync)؛ اما **PR #1 title/body فقط در R10 به `be6f40c…` تطبیق داده شد و برای راس‌های R10.1 باز-تطبیق نشد** — توکن پوش یک‌بار مصرف بلافاصله پس از پوش R10.1 طبق مأموریت خود نابود شد و جلوی باز-تطبیق را گرفت؛ دسترسی بدون احراز هویت به API rate-limited بود (HTTP 403). آن کار نیازمند credential مالک است.
 
 ### ۹.۶ محدودیت‌ها و DISCLOSEDها (مهم)
 - superuser power فراتر از membership-path (نقش‌های بدون مسیر عضویت) در V3 گزارش نمی‌شود — مرز دامنهٔ membership-path در برابر privilege (DISCLOSED؛ پروب ندارد).

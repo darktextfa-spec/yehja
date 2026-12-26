@@ -21,7 +21,9 @@
 **Date (UTC):** 2026-12-24 → 2026-12-26 (R8+R9: 2026-12-25; R10 and R10.1 delivered and pushed 2026-12-26) · **Type:** documentation-remediation delivery · **Cycles:** R5 → R6 → R7 → R8 → R9 → R10 → R10.1
 **Binding status:** **H1 = BLOCKED · T = BLOCKED · PRODUCTION FORBIDDEN · MERGE = NOT AUTHORIZED.** Nothing in this PR authorizes operational action.
 **Self-acceptance:** None. Final technical acceptance = independent auditor. Final operational authorization = Owner.
-**Push status:** commits up to **`f53f29d5ab48f4cc3dc7fb72c4fcc8eeee974070`** (**PR #1 head**) **PUSHED 2026-12-26 (UTC) by explicit Owner instruction ("پوش کن" + standing ruling: “وقتی میگم پوشکن یعنی دستور برای کل موضوعات هست”)** — the R10 cycle (`ab338fa…`+`be6f40c…`) was pushed earlier 2026-12-26; the R10.1 cycle (`db802a7…` push-record + `f53f29d…` remediation) was pushed and verified (remote refs re-read: branch and `refs/pull/1/head` both = `f53f29d…`); this R10.1 evidence-sync commit is pushed in the same flow. Earlier cycles: R7 push-record `e7f38b8…`, R8 tip `9c850c5f…` (2026-12-25), R9 tip `903bfc2…` (2026-12-25). All PATs in play (2026-12-24 pair + 2026-12-25 push token + R9 push token + R10 push token) were exposed in chat, and are destroyed locally post-use; **rotation remains overdue — Owner action.** MERGE remains NOT AUTHORIZED.
+**Push status:** commits up to **`b82d9b5f0e1c97fdf801b9232b956f509034e614`** (**PR #1 head**; evidence-only sync) **PUSHED 2026-12-26 (UTC) by explicit Owner instruction ("پوش کن" + standing ruling: “وقتی میگم پوشکن یعنی دستور برای کل موضوعات هست”)** — the R10 cycle (`ab338fa…`+`be6f40c…`) was pushed earlier 2026-12-26; the R10.1 cycle (`db802a7…` push-record + `f53f29d…` remediation) was pushed and verified via `git ls-remote` before the evidence-sync commit was created; the sync commit `b82d9b5…` was then pushed and verified (`f53f29d..b82d9b5`). Earlier cycles: R7 push-record `e7f38b8…`, R8 tip `9c850c5f…` (2026-12-25), R9 tip `903bfc2…` (2026-12-25). All PATs in play (2026-12-24 pair + 2026-12-25 push token + R9 push token + R10 push token) were exposed in chat, and are destroyed locally post-use (`gh-token.txt` removed after the R10.1 push); **rotation remains overdue — Owner action.** MERGE remains NOT AUTHORIZED.
+
+**Discrepancy disclosed (2026-12-26):** this packet (in `b82d9b5…`) contains the line “the PR #1 title/body were re-synced to the pushed tip on 2026-12-26” and a History row saying `PR #1 head = be6f40c` — both describe the R10-time state. **PR #1 title/body were synced on 2026-12-26 to `be6f40c…` (R10) only; they have NOT been re-synced to the R10.1 tips (`f53f29d…` / `b82d9b5…`).** The one-time push token was destroyed immediately after the R10.1 push (per its one-time mandate) before the PR API re-sync could be executed, and unauthenticated API access is rate-limited (observed HTTP 403). Re-syncing PR #1 text to the current tip requires a credential (Owner action).
 
 ---
 
@@ -159,6 +161,8 @@ See `audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md` — R4 items carried (re
 | Action | Authorization needed |
 |---|---|
 | **Push** of this branch to origin (**PUSHED 2026-12-26** by explicit Owner instruction: `ab338fa…` + `be6f40c…`; PR #1 head = `be6f40c…`) | Owner (done — explicit instruction given and executed) |
+| **Push** of R10.1 cycle (`db802a7…` + `f53f29d…` + `b82d9b5…` evidence-sync; PR #1 head = `b82d9b5…`) | Owner (done — explicit instruction “پوش کن” + standing ruling; executed and verified by `git ls-remote`) |
+| **PR #1 title/body re-sync to R10.1 tip** | **NOT DONE** — token destroyed post-push; unauthenticated API rate-limited (403). Needs Owner credential/action |
 | **Merge** of PR #1 | Owner decision — only after independent auditor verdict; agent never merges |
 | Any T/H1/Production step | Explicit Owner authorization per gate (OAR-01/15/18/20/21… list); OAR-21 reviewer designation mandatory |
 | Prod read-only verification | Owner license for Group A (OAR-15) and/or Group B (OAR-24; scope must name the new query set + SHA-256 comparison rule) |
@@ -184,7 +188,7 @@ See `audit/evidence/PHASE_02_R5/UNRESOLVED_FINDINGS.md` — R4 items carried (re
 
 ## ۱۰) Next recommended action
 
-1. **Owner**: rotate the exposed PATs (2026-12-24 pair + 2026-12-25 push token + R9 push token + R10 push token). **R10 and R10.1 are both on origin** (PR #1 head = `f53f29d…`); the PR #1 title/body were re-synced to the pushed tip on 2026-12-26. Remaining Owner actions: credential rotation; **PR #1 awaits independent re-verdict — MERGE remains NOT AUTHORIZED.**
+1. **Owner**: rotate the exposed PATs (2026-12-24 pair + 2026-12-25 push token + R9 push token + R10 push token). **R10 and R10.1 are both on origin** (PR #1 head = `b82d9b5…`; evidence-only sync — touches no PHASE_02 bytes). The PR #1 title/body were synced earlier 2026-12-26 to `be6f40c…` (R10) but **NOT re-synced to the R10.1 tips** — the one-time push token was destroyed post-push before the re-sync could run (see the disclosed discrepancy above). Remaining Owner actions: credential rotation; **re-sync PR #1 title/body to `b82d9b5…` (or re-issue a push token)**; **PR #1 awaits independent re-verdict — MERGE remains NOT AUTHORIZED.**
 2. **Independent auditor**: review the actual PR #1 diff + `audit/evidence/PHASE_02_R5/**` (not this summary) and issue a re-verdict.
 3. Only after a non-blocking verdict may the Owner rule on merge; gate-specific OAR steps begin only thereafter.
 
