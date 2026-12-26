@@ -4,3 +4,6 @@ dist
 .DS_Store
 yehja-dist.zip
 yehja-deploy.zip
+
+# Supabase CLI local temp/cache (contains project ref — never commit)
+supabase/.temp/

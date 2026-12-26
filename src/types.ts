@@ -18,7 +18,6 @@ export interface User {
   name: string
   email: string
   mobile: string
-  password: string
   wallet: number
   blocked: boolean
   createdAt: number

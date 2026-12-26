@@ -131,7 +131,8 @@ export function trackBeginCheckout(
   if (items.length) track('begin_checkout', { currency: 'IRR', value, items })
 }
 
-export type AnalyticsEvent = 'view_item' | 'add_to_cart' | 'begin_checkout' | 'purchase' | 'login' | 'sign_up' | 'search'
+// رویداد «سفارش ثبت‌شده (پرداخت‌نشده)»: سفارش COD همیشه pending است؛ purchase واقعی فقط پس از تأیید پرداخت رخ می‌دهد
+export type AnalyticsEvent = 'view_item' | 'add_to_cart' | 'begin_checkout' | 'order_placed' | 'purchase' | 'login' | 'sign_up' | 'search'
 
 interface ItemParam { item_id?: string; item_name?: string; price?: number; quantity?: number; item_category?: string }
 

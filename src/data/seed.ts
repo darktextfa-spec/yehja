@@ -119,11 +119,11 @@ export const PROVINCES: Record<string, string[]> = {
 export const USERS: User[] = DEV_MODE ? [
   {
     id: 'u-admin', role: 'admin', name: 'مدیر فروشگاه', email: 'admin@yehja.ir', mobile: '09120000001',
-    password: DEV_MODE ? 'admin1234' : '', wallet: 0, blocked: false, createdAt: now - 400 * DAY, addresses: [],
+    wallet: 0, blocked: false, createdAt: now - 400 * DAY, addresses: [],
   },
   {
     id: 'u-demo', role: 'customer', name: 'سارا محمدی', email: 'user@yehja.ir', mobile: '09121234567',
-    password: DEV_MODE ? 'user1234' : '', wallet: 500000, blocked: false, createdAt: now - 200 * DAY,
+    wallet: 500000, blocked: false, createdAt: now - 200 * DAY,
     addresses: [
       { id: 'ad-1', title: 'خانه', province: 'تهران', city: 'تهران', line: 'خیابان ولیعصر، کوچه بهار، پلاک ۱۲، واحد ۳', postal: '1433714161', receiver: 'سارا محمدی', phone: '09121234567', isDefault: true },
     ],

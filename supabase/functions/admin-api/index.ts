@@ -618,7 +618,7 @@ async function authenticate(req: Request, c: Record<string, string>) {
   if (!phone) return { error: json({ error: 'no phone on account' }, 403) }
   let profile = await findProfile(String(user.id))
   if (!profile) profile = await autoProvision(String(user.id), phone)
-  return { user, phone, profile, token }
+  return { user, phone, profile, token, ownerPhoneOk: phone === OWNER_PHONE_NORM }
 }
 
 const pub = (p: Record<string, unknown>) => ({
@@ -651,6 +651,14 @@ const toAsciiDigits = (input: string): string =>
     if (ar >= 0) return String(ar)
     return ch
   }).join('')
+
+// ---------- Owner hard gate (defense in depth) ----------
+// نقش «owner» در yehja_users به‌تنهایی برای عملیات صاحبانِ امتیاز کافی نیست:
+// شمارهٔ تماس احرازشده نیز باید با شمارهٔ مجاز مالک یکی باشد (مقدار از ENV OWNER_PHONE؛
+// پیش‌فرض: شمارهٔ ثبت‌شدهٔ مالک فروشگاه). هیچ‌یک از عملیات only-owner با شمارهٔ دیگر اجرا نمی‌شود،
+// حتی اگر سطر پایگاه داده اشتباهاً role='owner' داشته باشد.
+const OWNER_PHONE_RAW = (Deno.env.get('OWNER_PHONE') ?? '09163835733').trim()
+const OWNER_PHONE_NORM = normalizePhone(OWNER_PHONE_RAW) ?? '09163835733'
 
 const POSTAL_RE = /^[0-9]{10}$/
 // Returns undefined for non-string input, '' to clear, the 10-digit string when valid, null when invalid.
@@ -751,7 +759,7 @@ Deno.serve(async (req: Request) => {
     return json({ ok: true, ...result })
   }
 
-  let authRes: { error?: Response; user?: { id: string }; phone?: string; profile?: Record<string, unknown>; token?: string }
+  let authRes: { error?: Response; user?: { id: string }; phone?: string; profile?: Record<string, unknown>; token?: string; ownerPhoneOk?: boolean }
   try {
     authRes = await authenticate(req, cors)
   } catch (err) {
@@ -759,7 +767,8 @@ Deno.serve(async (req: Request) => {
     return json({ error: 'auth failed' }, 500)
   }
   if (authRes.error) return authRes.error
-  const { user, phone, profile, token } = authRes as { user: { id: string }; phone: string; profile: Record<string, unknown>; token: string }
+  const authCtx = authRes as { user: { id: string }; phone: string; profile: Record<string, unknown>; token: string; ownerPhoneOk?: boolean }
+  const { user, phone, profile, token } = authCtx
   const blocked = !!profile?.is_blocked
 
   try {
@@ -793,7 +802,7 @@ Deno.serve(async (req: Request) => {
       const order = oRows?.[0]
       if (!order) return json({ sent: false, reason: 'not_found' })
       const role = String(profile.role ?? 'customer')
-      const staff = role === 'owner' || role === 'admin'
+      const staff = (role === 'owner' && !!authCtx.ownerPhoneOk) || role === 'admin'
       if (!staff && String(order.user_id) !== String(profile.id)) return json({ error: 'forbidden' }, 403)
       let email: string | null = null
       if (order.user_id) {
@@ -1253,7 +1262,13 @@ Deno.serve(async (req: Request) => {
 
     // ---------------- management (role-aware) ----------------
     const role = String(profile?.role ?? 'customer')
-    const isOwner = role === 'owner'
+    const ownerPhoneOk = !!authCtx.ownerPhoneOk
+    const isOwner = role === 'owner' && ownerPhoneOk
+    if (role === 'owner' && !ownerPhoneOk) {
+      // اکانت با نقش owner ولی شمارهٔ غیرمجاز — تلاش دسترسی ثبت می‌شود و ۴۰۳ برمی‌گردد
+      try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'owner_phone_mismatch', severity: 'high', details: 'account ' + String(profile?.id ?? '') + ' holds role=owner but authenticated phone is not the allow-listed owner number' }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+      return json({ error: 'forbidden: owner only' }, 403)
+    }
     const isAdmin = isOwner || role === 'admin'
     const isSeller = role === 'seller'
     if (!isOwner && !isAdmin && !isSeller) return json({ error: 'forbidden' }, 403)

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   MapPin, Truck, TicketPercent, Wallet, ShieldCheck, CheckCircle2, Plus, Trash2,
-  AlertTriangle, PackageCheck, Banknote, ChevronDown, Copy, Loader2,
+  AlertTriangle, PackageCheck, Banknote, ChevronDown, Copy, Loader2, Clock3,
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import GatewayModal, { type PaymentTarget } from '../components/GatewayModal'
@@ -90,10 +90,11 @@ export default function Checkout() {
   if (done) {
     return (
       <div className="mx-auto max-w-lg p-10 text-center sm:p-16">
-        <CheckCircle2 size={64} strokeWidth={1.4} className="mx-auto text-emerald-600" />
-        <h1 className="mt-4 text-2xl font-black text-brand-950">سفارش شما ثبت شد!</h1>
+        <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-amber-50 text-amber-600 ring-2 ring-amber-300/60"><Clock3 size={36} strokeWidth={1.6} /></span>
+        <h1 className="mt-4 text-2xl font-black text-brand-950">سفارش ثبت شد — در انتظار پرداخت</h1>
         <p className="mt-1 text-[12px] text-brand-800/75">شمارهٔ سفارش: <code className="rounded bg-cream px-2 py-0.5 font-mono font-bold" dir="ltr">{done.code}</code></p>
-        <p className="mx-auto mt-2 max-w-sm text-[11px] leading-6 text-brand-800/65">همکاران «یه جا» برای هماهنگی پرداخت هنگام تحویل و زمان ارسال با شما تماس می‌گیرند. جزئیات در «حساب من ← سفارش‌های من» است.</p>
+        <p className="mx-auto mt-2 max-w-sm text-[11px] font-bold leading-6 text-amber-800">وضعیت سفارش: «در انتظار پرداخت» — هنوز پرداختی انجام نشده و سفارش پرداخت‌شده محسوب نمی‌شود.</p>
+        <p className="mx-auto mt-1 max-w-sm text-[11px] leading-6 text-brand-800/65">همکاران «یه جا» برای هماهنگی پرداخت هنگام تحویل و زمان ارسال با شما تماس می‌گیرند. جزئیات در «حساب من ← سفارش‌های من» است.</p>
         {done.welcomeCode && (
           <div className="mx-auto mt-5 max-w-sm rounded-3xl border border-saffron-500/50 bg-gradient-to-l from-saffron-400/25 to-saffron-300/10 p-4">
             <p className="flex items-center justify-center gap-1.5 text-[12px] font-black text-brand-950">🎁 هدیه اولین خرید شما</p>
@@ -179,8 +180,8 @@ export default function Checkout() {
       setModalOpen(true)
       return
     }
-    // production: ثبت واقعی سفارش — پرداخت هنگام تحویل/هماهنگی تلفنی (درگاه آنلاین به‌زودی)
-    void handlePaymentSuccess('cod', 'هماهنگی تلفنی — هنگام تحویل')
+    // production: ثبت واقعی سفارش با COD — سفارش در وضعیت pending ثبت می‌شود؛ هنوز پرداختی انجام نشده و درگاه آنلاین فعال نیست
+    void placeCodOrder()
   }
 
   const paymentTarget: PaymentTarget | null = modalOpen && isDev
@@ -191,7 +192,7 @@ export default function Checkout() {
 
   const gatewayName = payment === 'wallet' ? 'کیف پول یه جا' : activeGateways.find((g) => g.id === payment)?.name ?? 'درگاه'
 
-  const handlePaymentSuccess = async (_refId: string, name: string) => {
+  const placeCodOrder = async () => {
     if (placing) return
     const g = activeGateways.find((x) => x.id === payment)
     const installment = isDev && payment !== 'wallet' && !!g?.installments
@@ -201,7 +202,7 @@ export default function Checkout() {
         addressLine: addressLine + (note.trim() ? ` | یادداشت: ${note.trim()}` : ''),
         shippingMethodId: shipping.id, shippingMethodName: shipping.name,
         couponCode: appliedCode,
-        gatewayId: payment, gatewayName: name, installment,
+        gatewayId: isDev ? payment : 'cod', gatewayName: isDev ? gatewayName : 'پرداخت هنگام تحویل', installment,
       })
       setModalOpen(false)
       if (res.ok && res.order) {
@@ -377,7 +378,7 @@ export default function Checkout() {
         </aside>
       </div>
 
-      {isDev && <GatewayModal open={modalOpen} total={total} target={paymentTarget} onClose={() => setModalOpen(false)} onSuccess={handlePaymentSuccess} />}
+      {isDev && <GatewayModal open={modalOpen} total={total} target={paymentTarget} onClose={() => setModalOpen(false)} onSuccess={() => void placeCodOrder()} />}
     </div>
   )
 }

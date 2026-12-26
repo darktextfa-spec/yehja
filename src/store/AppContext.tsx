@@ -7,7 +7,7 @@ import type {
 } from '../types'
 // دادهٔ ثابتِ توسعهٔ محلی (۹۶۵KB) فقط در محیط DEV لود می‌شود و در بیلد تولید حذف می‌شود
 import { uid } from '../lib/format'
-import { supabase, OWNER_PHONE } from '../lib/supabase'
+import { supabase } from '../lib/supabase'
 import { profileApi, emailApi, orderApi, cartSyncApi } from '../lib/adminApi'
 import { track } from '../lib/analytics'
 import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
@@ -95,7 +95,12 @@ function loadState(): SiteState {
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return JSON.parse(raw) as SiteState
+    if (raw) {
+      const st = JSON.parse(raw) as SiteState
+      // پاک‌سازی یک‌باره: اگر از نسخه‌های قدیمی رمزی در localStorage مانده، همین‌جا حذف شود
+      if (Array.isArray(st?.users)) st.users = st.users.map((u) => { const { password: _drop, ...rest } = u as User & { password?: string }; return rest as User })
+      return st
+    }
   } catch { /* ignore */ }
   return emptySiteState()
 }
@@ -122,8 +127,6 @@ interface AppContextValue extends SiteState {
   openCart: () => void
   closeCart: () => void
   toast: (text: string, kind?: Toast['kind']) => void
-  login: (identifier: string, password: string) => { ok: boolean; error?: string }
-  register: (name: string, email: string, mobile: string, password: string) => { ok: boolean; error?: string }
   logout: () => void
   addToCart: (productId: string, qty?: number) => void
   removeFromCart: (productId: string) => void
@@ -264,7 +267,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             name: profile.name || `کاربر ${localMobile.slice(-4) || ''}`.trim(),
             firstName: profile.first_name, lastName: profile.last_name,
             email: profile.email || `${localMobile || authUid.slice(0, 8)}@otp.yehja.ir`,
-            mobile: localMobile, password: '', wallet: 0, blocked: profile.is_blocked,
+            mobile: localMobile, wallet: 0, blocked: profile.is_blocked,
             createdAt: Date.now(), addresses: [],
             province: profile.province, city: profile.city, address: profile.address, postalCode: profile.postal_code,
           }
@@ -295,18 +298,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch { /* آفلاین یا توکن نامعتبر — پروفایل محلی بماند */ }
   }, [toast])
 
-  // نشست پیامکی: اگر توکن Supabase دیگر معتبر نیست یا کاربر از همه‌جا signOut شد، نشست محلی هم پاک شود
+  // نشست Supabase: اگر توکن دیگر معتبر نیست یا کاربر از همه‌جا signOut شد، نشانهٔ محلی هم پاک شود
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       if (data.session) { void syncRemoteProfile(); return }
-      const sid = localStorage.getItem('yehja-session')
-      if (!sid) return
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY)
-        const st = raw ? (JSON.parse(raw) as { users?: { id: string; email?: string }[] }) : null
-        const u = st?.users?.find((x) => x.id === sid)
-        if (u && (u.email ?? '').endsWith('@otp.yehja.ir')) setSessionId(null)
-      } catch { /* ignore */ }
+      // اگر خود Supabase نشستی ندارد، نشانهٔ محلی هم باید پاک شود (بدون شرط ایمیل)
+      if (localStorage.getItem('yehja-session')) setSessionId(null)
     }).catch(() => undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -314,13 +311,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
       if (event !== 'SIGNED_OUT') return
-      const sid = localStorage.getItem('yehja-session')
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY)
-        const st = raw ? (JSON.parse(raw) as { users?: { id: string; email?: string }[] }) : null
-        const u = st?.users?.find((x) => x.id === sid)
-        if (u && (u.email ?? '').endsWith('@otp.yehja.ir')) setSessionId(null)
-      } catch { /* ignore */ }
+      // هر خروجی واقعی Supabase باید نشانهٔ محلی نشست را هم پاک کند (بدون شرط ایمیل)
+      setSessionId(null)
     })
     return () => sub.subscription.unsubscribe()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -346,30 +338,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       gitCommits: [{ id: uid('gc'), at: Date.now(), message, author: 'yehja-bot' }, ...s.gitCommits].slice(0, 100),
     }
   }, [])
-
-  const login: AppContextValue['login'] = (identifier, password) => {
-    const id = identifier.trim()
-    const u = state.users.find((x) => x.email === id || x.mobile === id)
-    if (!u) return { ok: false, error: 'کاربری با این ایمیل/موبایل پیدا نشد.' }
-    if (u.blocked) return { ok: false, error: 'این حساب مسدود شده است. با پشتیبانی تماس بگیرید.' }
-    if (u.password !== password) return { ok: false, error: 'رمز عبور اشتباه است.' }
-    setSessionId(u.id)
-    toast(`خوش آمدید، ${u.name}`)
-    return { ok: true }
-  }
-
-  const register: AppContextValue['register'] = (name, email, mobile, password) => {
-    if (state.users.some((u) => u.email === email.trim())) return { ok: false, error: 'این ایمیل قبلاً ثبت شده است.' }
-    if (state.users.some((u) => u.mobile === mobile.trim())) return { ok: false, error: 'این شماره موبایل قبلاً ثبت شده است.' }
-    const u: User = {
-      id: uid('u'), role: 'customer', name: name.trim(), email: email.trim(), mobile: mobile.trim(),
-      password, wallet: 0, blocked: false, createdAt: Date.now(), addresses: [],
-    }
-    setState((s) => maybeAutoCommit({ ...s, users: [...s.users, u] }, `feat: ثبت‌نام کاربر ${u.name}`))
-    setSessionId(u.id)
-    toast('حساب شما ساخته شد. خوش آمدید!')
-    return { ok: true }
-  }
 
   const loginOtpSend: AppContextValue['loginOtpSend'] = async (phone) => {
     const digits = phone.trim().replace(/\D/g, '')
@@ -397,9 +365,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return { ok: true }
     }
     const u: User = {
-      id: data.session?.user.id ?? uid('u'), role: digits === OWNER_PHONE ? 'admin' : 'customer',
+      id: data.session?.user.id ?? uid('u'), role: 'customer',
       name: `کاربر ${digits.slice(-4)}`, email: `${digits}@otp.yehja.ir`, mobile: digits,
-      password: '', wallet: 0, blocked: false, createdAt: Date.now(), addresses: [],
+      wallet: 0, blocked: false, createdAt: Date.now(), addresses: [],
     }
     setState((s) => ({ ...s, users: [...s.users, u] }))
     setSessionId(u.id)
@@ -546,7 +514,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : s.walletTxs
       const txns: Txn[] = isDev ? [{
         id: uid('t'), orderId, orderCode: code, gateway: gatewayName, amount: placed.total, refId,
-        status: 'success' as const, createdAt: Date.now(),
+        status: 'pending' as const, createdAt: Date.now(), // DEV فقط: رسیدگیِ شبیه‌سازی؛ در واقع pending
       }, ...s.txns] : s.txns
       return maybeAutoCommit({
         ...s, products, users, coupons, orders: [order, ...s.orders], walletTxs, txns,
@@ -555,8 +523,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     })
     setCart([])
     try {
-      track('purchase', {
+      track('order_placed', {
         transaction_id: code, currency: 'IRR', value: placed.total, shipping: placed.shippingCost,
+        payment_status: 'pending',
         items: placed.items.map((i) => ({ item_id: i.id, item_name: i.title, price: i.unitPrice, quantity: i.qty })),
       })
     } catch { /* noop */ }
@@ -775,7 +744,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     cart, currentUser, cartOpen, toasts, isAdmin, catalogState, reloadCatalog,
     openCart: () => setCartOpen(true),
     closeCart: () => setCartOpen(false),
-    toast, login, register, logout, loginOtpSend, loginOtpVerify, loginPassword,
+    toast, logout, loginOtpSend, loginOtpVerify, loginPassword,
     addToCart, removeFromCart, setQty, clearCart, toggleFavorite,
     validateCoupon, completeOrder, walletCharge,
     saveProduct, deleteProduct, updateOrder, refundOrder, saveCoupon, deleteCoupon,
