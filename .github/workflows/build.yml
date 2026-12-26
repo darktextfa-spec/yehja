@@ -17,3 +17,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Build production Docker image
+        run: docker build --file deploy/Dockerfile --tag yehja-store:test .

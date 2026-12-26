@@ -26,7 +26,25 @@ export default function Checkout() {
   const [couponBusy, setCouponBusy] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [note, setNote] = useState('')
-  const idempotencyKey = useRef(uid('order'))
+  const cartFingerprint = JSON.stringify({
+    userId: currentUser?.id ?? '',
+    items: cart.map((line) => ({ id: line.productId, qty: line.qty })).sort((a, b) => a.id.localeCompare(b.id)),
+  })
+  const idempotencyKey = useRef<{ fingerprint: string; key: string } | null>(null)
+  if (idempotencyKey.current?.fingerprint !== cartFingerprint) {
+    const storageKey = 'yehja:checkout:idempotency:' + encodeURIComponent(cartFingerprint)
+    let key = ''
+    try {
+      const saved = sessionStorage.getItem(storageKey)
+      const parsed = saved ? JSON.parse(saved) as { key?: string } : null
+      if (typeof parsed?.key === 'string' && parsed.key.length > 0) key = parsed.key
+    } catch { /* session storage may be unavailable */ }
+    if (!key) {
+      key = uid('order')
+      try { sessionStorage.setItem(storageKey, JSON.stringify({ key })) } catch { /* best effort; server still validates order */ }
+    }
+    idempotencyKey.current = { fingerprint: cartFingerprint, key }
+  }
 
   const lines = useMemo(() => cart.map((l) => ({ l, p: products.find((x) => x.id === l.productId)! })).filter((x) => x.p), [cart, products])
   const subtotal = lines.reduce((s, { p, l }) => s + (p.salePrice ?? p.price) * l.qty, 0)
@@ -113,10 +131,12 @@ export default function Checkout() {
         shippingMethodId: '',
         couponCode: appliedCode,
         note: note.trim(),
-        idempotencyKey: idempotencyKey.current,
+        idempotencyKey: idempotencyKey.current.key,
       })
       if (result.ok && result.order) {
-        idempotencyKey.current = uid('order')
+        try {
+          sessionStorage.removeItem('yehja:checkout:idempotency:' + encodeURIComponent(cartFingerprint))
+        } catch { /* no-op */ }
         toast(`سفارش ${result.order.code} ثبت شد؛ پرداخت هنگام تحویل انجام می‌شود.`)
         navigate('/account?tab=orders')
       } else {
