@@ -1,3 +1,9 @@
+# !!! AMENDMENT (2026-12-26, disclosure): The S1/S2 expectations in this file (UPDATE-only ⇒ lo_put OK) were
+#     CONTRADICTED by the engine on both PG16.16 and PG17.12 (INV_WRITE implies IFS_RDLOCK — see inv_api.c;
+#     probed live 2026-12-26). This file is preserved AS PRE-REGISTERED and is NOT rewritten.
+#     Re-registered expectations, new fixture matrix and re-run evidence:
+#     audit/evidence/PHASE_02_R5/r11-s1s2-reassessment-EXPECTED.txt
+#     The "write-capable" positive path now uses GRANT SELECT, UPDATE (710006/710007/RW grants on 710003).
 # r11-EXPECTED.txt — PHASE_02_R11 (2026-12-26) — PRE-REGISTERED EXPECTATIONS
 # Author: remediation agent. Written BEFORE the R11 fixture run and BEFORE the spec edit.
 #

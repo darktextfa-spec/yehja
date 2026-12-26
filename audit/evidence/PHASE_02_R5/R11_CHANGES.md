@@ -32,11 +32,13 @@
 `r11-fixture.sql` (commit این دور): roles `r11_a/r11_inh/r11_inh2/r11_inh_f/r11_set/r11_set2/r11_plain/r11_own/r11_own_inh/r11_own_set/r11_p/r11_p_inh/r11_p_set/r11_p_inh_f/r11_pub` و LOهای ثابت‌OID: **710001** (UPDATE→r11_a)، **710002** (UPDATE→PUBLIC)، **710003** (UPDATE→r11_a؛ probes INHERIT/SET)، **710004** (owner `r11_own`، بدون ACE)، **710005** (owner `postgres`، بدون ACE). پارامتر `lo_compat_privileges`: `GRANT SET … TO r11_p`.
 Expectations **پیش از اجرا** در `r11-EXPECTED.txt` ثبت شد (شامل amendments A6 — پایین‌تگ LO5 به `public` برای اسکن zero-tolerance).
 
-نتایج (هر دو engine): **۳۲/۳۲ assert ⇒ NO-CASE-FAIL** (`verification-runtime-largeobject-pg16.txt` / `-pg17.txt`):
-- direct UPDATE (S1): `lo_put` OK؛ `lo_get` (ضد-UPDATE) ERROR؛ LO2 row `(710001, UPDATE)` ✓
-- PUBLIC UPDATE (S2): `r11_plain` نوشت OK؛ خواند ERROR؛ LO1 ⇒ فقط `(710002, UPDATE, stored_acl)`؛ صفر `builtin_default` row ✓
-- INHERIT (S3): تک‌قفزه/چندقفزه OK؛ INHERIT-FALSE control ERROR؛ LO3 rows درست؛ صفر برای r11_inh_f/r11_plain ✓
-- SET-reachable (S4): بدون `SET ROLE` ERROR؛ با `SET ROLE r11_a` OK؛ چندقفزه SET OK؛ LO4 rows جداگانهٔ r11_a ✓ (ACE `r11_set` وجود ندارد ⇒ صفر row برای او)
+> **اصلاح شواهد S1/S2 (۲۰۲۶-۱۲-۲۶؛ تصمیم بازرسی مستقلانه‌ی تناقض):** خروجی‌های log اصلی با انتظارهای pre-registered در `r11-EXPECTED.txt` متناقض بودند — انتظارِ «UPDATE-only ⇒ `lo_put` موفق» روی هر دو engine نقض شد. علت ریشه‌ای از راه probe روی کلاسترهای دورریختنی + مطالعه‌ی کد منبع (`inv_api.c`؛ `inv_open()`: **`INV_WRITE ⇒ IFS_WRLOCK|IFS_RDLOCK`** ⇒ باز کردن با `INV_WRITE` هم `ACL_SELECT` و هم `ACL_UPDATE` می‌خواهد) تأیید شد: **UPDATE-only به‌هیچ‌وجه نوشتن را مجاز نمی‌کند**. Fixture اصلاح شد (v2: `710006`/`710007` با `SELECT,UPDATE` برای مسیر مثبت؛ `710001`/`710002` برای quirk کنترلی؛ `710003` به `SELECT,UPDATE` تبدیل شد و `710008` به‌عنوان quirk کنترلی افزوده شد)؛ انتظارها در فایل مستقل `r11-s1s2-reassessment-EXPECTED.txt` ثبت شد؛ هر دو log بازتولید شد. جزئیات کامل: §۶ همین سند.
+
+نتایج (هر دو engine، بازتولیدشده‌ی v2): **۵۴/۵۴ assert ⇒ NO-CASE-FAIL** (`verification-runtime-largeobject-pg16.txt` / `-pg17.txt`):
+- direct grant (S1): (a) با `SELECT,UPDATE` روی `710006` ⇒ `lo_put`/`lo_get` موفق؛ (b) با UPDATE-only روی `710001` ⇒ هر دو `permission denied` (کنترل quirk) ✓
+- PUBLIC grant (S2): (a) با `SELECT,UPDATE` PUBLIC روی `710007` ⇒ `r11_plain` بدون هیچ حق شخصی نوشت/خواند ✓؛ (b) با PUBLIC UPDATE-only روی `710002` ⇒ هر دو `permission denied` ✓؛ LO1 ⇒ `grantee=0` stored_acl **۳ row** (`710002` UPDATE + `710007` SELECT,UPDATE)؛ صفر `builtin_default` row ✓
+- INHERIT (S3): (a) RW `710003`: تک‌قفزه/چندقفزه OK؛ INHERIT-FALSE control ERROR؛ LO3 rows درست ✓؛ (b) `710008` UPDATE-only ⇒ `lo_put` ERROR حتی با INHERIT ✓
+- SET-reachable (S4): (a) RW `710003`: بدون `SET ROLE` ERROR؛ با `SET ROLE r11_a` OK؛ چندقفزه SET OK ✓؛ (b) `710008` با `SET ROLE r11_a` ⇒ ERROR ✓؛ LO4 rows جداگانهٔ r11_a ✓
 - ownership از طریق INHERIT/SET (S5): `r11_own_inh` write OK؛ `r11_own_set` بدون SET ROLE ERROR؛ با SET ROLE OK؛ **V9e**: `domain=largeobject obj=lo:710004 reach_class=INHERIT_ONLY` (r11_own_inh) و `SET_ONLY` (r11_own_set)؛ برای مالک مستقیم صفر row (V9e فقط membership-reachable را پوشش می‌دهد)؛ **LO6** مالک مستقیم را گزارش می‌کند ✓
 - NULL-ACL + owner default (S6): `lomacl IS NULL` برای 710004/710005؛ `acldefault('L')` ⇒ فقط owner (`rw`)؛ صفر grantee=0؛ `r11_plain` denied؛ `postgres` OK ✓
 - `lo_compat_privileges=on` (S7): fresh sessions `off`؛ `r11_plain` SET ⇒ ERROR؛ `r11_p` SET OK؛ با flag روی همان session، `lo_put`/`lo_get` روی LO بدون هیچ ACE ⇒ OK (bypass)؛ session تازه دوباره `off` ✓
@@ -48,11 +50,29 @@ Expectations **پیش از اجرا** در `r11-EXPECTED.txt` ثبت شد (شا�
 
 - **V9e:** `52ffdf68…` (R10) → **`753210f3476569e8613b6d3cdef04b91b4da90fafb123778926070ad3f5167e3`** (افزودن دامنهٔ largeobject). **LO5:** `b8b31496cd4f55eb86314de2e0555c25b06a1306881a2d573453f5619b7fd45c` (پس از پایین‌تگ شدن). بقیهٔ hashهای قبلی بدون تغییر؛ verifier hardened ⇒ **60/60 MATCH، integrity OK**.
 - **spec:** `5c3b717165d8ba0f02c5d1f2a75e59775c135a8c55856d246565da620ef4326d` (R10.1) → **`afa17d452dd4d42f988c2ad9688d757f53be2ae953f7cc9ea411f5fb6a698bcb`** (R11).
-- **manifest SHA256SUMS-PHASE_02.txt:** بازساخته پس از آخرین تغییر PHASE_02 → **`c24aade86bb1663ddf2fc3bb2d210b0fa0fa0f1aca32b5fe146a99df7e095108`** (**6/6 OK**؛ `verification-manifest-check.txt`).
+- **manifest SHA256SUMS-PHASE_02.txt:** بازساخته پس از آخرین تغییر PHASE_02 → **`bdeddeafa6b99c3a2a5210495350965bf31b5959d7915fedf8115ee335c0f76e`** (**6/6 OK**؛ `verification-manifest-check.txt`).
+  (مقدار پیشین `c24aade8…` متعلق به تحویل اولیهٔ R11؛ پس از دور اصلاح S1/S2 — که شش سند PHASE_02 را تغییر داد — manifest بار دیگر بازساخته شد؛ مقدار نهایی این دور: `bdeddeaf…`.)
 - دو پارسر: pglast 6.17 (PG16.1 grammar) و 7.25 (PG17.7 grammar) ⇒ **60/60، 0 failures**؛ spell-check (`'public'` only؛ `has_parameter_privilege` افزوده شد) OK؛ forbidden-scan query lines clean (بدون md5/string_agg/`PUBLIC` uppercase؛ `has_largeobject_privilege` فقط در متن مستندات به‌عنوان «استفاده نشده» ذکر شده، نه در query lines)؛ dependency-order PASS بدون تغییر؛ frozen pins 7/7 (working tree؛ `git diff … PHASE_01` خالی).
 - شش سند PHASE_02 هماهنگ شدند: شمارش‌ها ۲۷→**۳۴** (A) و ۴۹→**۶۰** (کل)؛ لینک‌های state زنده (branch + PR #1) به‌جای SHA مشخص؛ `N1_N145` binding model (خط ۴۱) هم LORQ/LOها را می‌شناسد؛ REPRODUCE/pinها بدون تغییر.
 - verifierها به‌روز شدند: `verify_query_hashes.py` و `verify_query_syntax.py` و `verify_public_spelling.py` (grammarهای ID با `LORQ|LO\d+` و `has_parameter_privilege` برای spelling).
 
+
+## ۶) اصلاح شواهد S1/S2 — تناقض log با pre-registration (۲۰۲۶-۱۲-۲۶؛ مأموریت «بررسی و رفع تناقض شواهد»)
+
+- **تناقض (یافته‌ی Owner):** در log اصلی هر دو engine، دستورهای شماره‌دارِ S1 و S2 — که یکی موفق و دیگری «expected ERROR» بود — **هر دو** با `permission denied for large object` ثبت شده بودند؛ اما `R11_CHANGES.md` نسخه‌ی اول (و متن‌های همراه) ادعا می‌کرد «`lo_put` با مجوز UPDATE موفق است». assertهای مکانیکی آن دور (۳۲/۳۲) هیچ‌کدام lo_put/lo_get را اجرا نمی‌کردند؛ تناقض از هر دو طرف واقعی بود.
+- **جست‌وجوی علت (probe روی کلاسترهای تازه‌ی دورریختنی؛ سپس از بین رفتند):**
+  - ACL ذخیره‌شده صحیح است: `aclexplode(lomacl)` ⇒ `privilege_type='UPDATE'`, `grantee=<oid(r11_a/public)>`؛ `acldefault('L', lomowner)` ⇒ فقط `{owner=rw}`، صفر grantee=0 برای builtin_default.
+  - PG16.16 (cluster probe) و PG17.12 (cluster probe) رفتار کاملاً یکسان: `lo_put` با UPDATE-only روی 710001/710002/710012 ⇒ `permission denied`؛ `lo_put` با SELECT+UPDATE ⇒ موفق؛ `SELECT`-only ⇒ `lo_put` ERROR؛ `lo_get` با UPDATE-only ⇒ ERROR؛ `lo_open(INV_WRITE)` صریح ⇒ ERROR؛ مالک/superuser ⇒ همیشه موفق.
+  - منبع موتور (خوانده‌شده به‌عنوان دادهٔ غیرقابل‌اعتماد): `inv_api.c` → `inv_open()` ⇒ `if (flags & INV_WRITE) descflags |= IFS_WRLOCK | IFS_RDLOCK;` ⇒ باز کردن برای نوشتن، بررسی **هر دو** `ACL_UPDATE` و `ACL_SELECT` را الزامی می‌کند. مستندات عمومی PG («UPDATE privileges required to write») یک ساده‌سازی نارساست.
+- **ریشه در Fixture نبود (ACL‌ها درست materialize می‌شدند)؛ اشکال در **انتظارِ ثبت‌شده در r11-EXPECTED.txt** بود** («UPDATE-only ⇒ lo_put OK» — خلاف موتور). مطابق مأموریت: علت اصلاح شد (انتظار v2 + fixture v2 راهنماگونه)، نه فقط متن log.
+- **Fixture v2** (همان OIDها + افزوده‌ها): `710001` UPDATE-only (quirk)؛ `710006` SELECT,UPDATE (مثبت direct)؛ `710002` PUBLIC UPDATE-only (quirk)؛ `710007` PUBLIC SELECT,UPDATE (مثبت PUBLIC)؛ `710003` به SELECT,UPDATE تبدیل شد؛ `710008` UPDATE-only برای INHERIT/SET quirk افزوده شد؛ بقیه بدون تغییر.
+- **هر دو log از سر گرفته شد** (fresh initdb؛ socket-only) با driver اصلاح‌شده (S1a/S1b, S2a/S2b, S3a/S3b, S4a/S4b؛ annotations؛ assert مکانیکی exit-code با `-v ON_ERROR_STOP=1`): **۵۴/۵۴ CASE-OK، صفر CASE-FAIL روی هر دو engine**.
+- **سازگاری باقی سناریورها بررسی شد:** S5 (ownership)، S6 (NULL-ACL/owner)، S7 (`lo_compat_privileges=on` bypass — مطابق قانون R-LO-6 موتور همچنان معتبر است)، S8 (پارامتر)، S9، S10 (as-written) — همه بدون تغییر و همچنان سبز؛ S7/S10 با قانون موتور سازگار ماندند.
+- **r11-EXPECTED.txt** دست‌نخورده حفظ و فقط یادداشت راهنمای amendment در ابتدای آن اضافه شد (تاریخچهٔ پیش‌ثبت‌شده محفوظ)؛ انتظارهای v2 در `r11-s1s2-reassessment-EXPECTED.txt` ثبت شد — **بعد از** probe و **قبل از** اجرای دوباره (با این محدودیت صادقانه اعلام‌شده که رسیدن به یافته‌ی موتور، پیش از ثبت انتظار، ممکن بود).
+- **شمارنده حافظهٔ دائمی نیست:** اگر re-run آینده (روی کلاستر/نسخهٔ دیگر) CASE-FAIL ببیند، شمارش و این سند باید به‌روز شوند. ۵۴/۵۴ فقط برای این دو log معتبر است.
+- **محدودیت صادقانه:** assertهای exit-code اکنون مکانیکی‌اند، اما «خواناییِ خطای permission denied» همچنان انسانی تفسیر می‌شود؛ هیچ Gate اجرا نشده؛ R11-F1 OPEN می‌ماند تا verdict مستقل + حکم Owner.
+
+## ۷) محدودیت‌ها / غیرادعاها
 ## ۵) محدودیت‌ها / غیرادعاها
 
 - هیچ Gate/Drill/restore/comparison اجرا نشد؛ **هیچ Prod/Staging/Supabase لمس نشد**؛ هیچ PASS/پذیرشی صادر نشد؛ R11-F1 OPEN تا verdict مستقل + تصمیم Owner.

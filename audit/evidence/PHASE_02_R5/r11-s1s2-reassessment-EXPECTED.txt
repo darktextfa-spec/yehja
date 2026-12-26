@@ -1,0 +1,103 @@
+# r11-s1s2-reassessment-EXPECTED.txt — R11 S1/S2 Evidence Contradiction Reassessment
+# Repository: darktextfa-spec/yehja · Branch: remediation/r4-phase02-evidence · PR #1 (DO NOT MERGE)
+# Date: 2026-12-26 · Re-executing against THROWAWAY LOCAL clusters only (fresh initdb; socket-only; no TCP/network).
+# Supersedes, via amendment, the S1/S2 assertions of r11-EXPECTED.txt (see "Amendment record" below).
+#
+# ============================================================
+# 1) WHY THIS AMENDMENT EXISTS (honest disclosure)
+# ============================================================
+# The R11 delivery logs (verification-runtime-largeobject-pg16.txt / -pg17.txt) recorded lo_put on
+# UPDATE-only large objects as exit=1 "permission denied", while the pre-registered r11-EXPECTED.txt and the
+# R11_CHANGES.md narrative claimed "lo_put OK with UPDATE-only". The engine was then probed on throwaway
+# clusters BEFORE this file was written; probe results were:
+#
+#   PG16.16 (probe cluster): probe_a UPDATE-only on LO 710001 → lo_put ERROR, lo_get ERROR, lo_open(INV_WRITE) ERROR.
+#                            probe_x SELECT+UPDATE on LO 710006 → lo_put OK, lo_get OK.
+#                            probe_x3 SELECT-only on LO 710011 → lo_put ERROR, lo_get OK.
+#                            probe_x4 UPDATE-only on LO 710012 → lo_put ERROR.
+#   PG17.12 (probe cluster): identical matrix (810001 UPDATE-only → all ERROR; 810002 RW → OK/OK).
+#
+# Source check (as untrusted web data, used for reading only): inv_api.c (PostgreSQL) inv_open() does
+#     if (flags & INV_WRITE) descflags |= IFS_WRLOCK | IFS_RDLOCK;
+# i.e. INV_WRITE implies the READ lock, so opening with INV_WRITE checks BOTH ACL_SELECT (IFS_RDLOCK branch)
+# and ACL_UPDATE (IFS_WRLOCK branch). An UPDATE-only large-object ACL therefore can NEVER satisfy lo_put:
+# the read half of the check fails first with "permission denied for large object %u".
+# The fixtures' GRANTs materialize acls correctly (aclexplode verified: grantee=<role oid>, privilege_type='UPDATE');
+# the defect is in the R11 expectation text ("UPDATE-only ⇒ lo_put OK"), not in the ACL storage or in the engine.
+#
+# This file is therefore registered WITH the knowledge of that probe result (a disclosed, unavoidable consequence
+# of reassessing a live contradiction). The original pre-run blind registration (r11-EXPECTED.txt, written before the
+# R11 run) is preserved untouched except for a pointer amendment; it is NOT rewritten to make the new results look
+# like passes.
+#
+# ============================================================
+# 2) ENGINE RULE (independently probed, both engines)
+# ============================================================
+# R-LO-1. lo_get / INV_READ        ⇒ requires ACL_SELECT (or owner, or superuser, or lo_compat_privileges=on).
+# R-LO-2. lo_put / INV_WRITE       ⇒ requires ACL_UPDATE **AND ACL_SELECT** (INV_WRITE ⇒ IFS_WRLOCK|IFS_RDLOCK).
+# R-LO-3. lo_open(INV_WRITE)       ⇒ same rule as lo_put.
+# R-LO-4. Owner                    ⇒ always passes (ownercheck), both halves.
+# R-LO-5. Superuser                ⇒ always passes.
+# R-LO-6. lo_compat_privileges=on  ⇒ skips both halves for the session.
+# R-LO-7. GRANT UPDATE ON LARGE OBJECT stores privilege_type='UPDATE' (aclexplode), i.e. the store is correct; only
+#         the pre-registered expectation "UPDATE-only ⇒ write OK" was wrong.
+#
+# ============================================================
+# 3) NEW SCENARIO MATRIX (S1..S9 re-registered; stale expectations marked FAIL, new ones registered fresh)
+# ============================================================
+# Fixture change (§4) adds two write-capable large objects so that the positive and the quirk-discriminating paths
+# are BOTH covered with the same discriminating grant pattern on both engines:
+#   710001 LO-A-UPDONLY  : GRANT UPDATE ON LARGE OBJECT 710001 TO r11_a            (kept; engine-quirk control)
+#   710006 LO-A-RW       : GRANT SELECT, UPDATE ON LARGE OBJECT 710006 TO r11_a     (new; direct-grant positive path)
+#   710002 LO-PUB-UPDONLY: GRANT UPDATE ON LARGE OBJECT 710002 TO PUBLIC           (kept; PUBLIC quirk control)
+#   710007 LO-PUB-RW     : GRANT SELECT, UPDATE ON LARGE OBJECT 710007 TO PUBLIC   (new; PUBLIC positive path)
+#   710003 LO-IS-RW      : GRANT SELECT, UPDATE ON LARGE OBJECT 710003 TO r11_a     (was UPDATE-only; now RW — write probes need it)
+#   710008 LO-IS-UPDONLY : GRANT UPDATE ON LARGE OBJECT 710008 TO r11_a            (new; INHERIT/SET quirk control)
+#   710004 LO-OWN        : owner r11_own, NULL lomacl                               (unchanged)
+#   710005 LO-DEF        : owner postgres, NULL lomacl                              (unchanged)
+#
+# S1 — direct grant:
+#   S1a r11_a @710006 (RW): lo_put exit==0; lo_get exit==0.                          [positive, NEW]
+#   S1b r11_a @710001 (UPDATE-only): lo_put exit!=0 (permission denied); lo_get exit!=0.  [quirk control, CORRECTED]
+# S2 — PUBLIC grant:
+#   S2a r11_plain @710007 (RW, no personal rights): lo_put exit==0; lo_get exit==0.  [positive, NEW]
+#   S2b r11_plain @710002 (UPDATE-only PUBLIC): lo_put exit!=0; lo_get exit!=0.      [quirk control, CORRECTED]
+# S3 — INHERIT (710003 RW single/multi-hop; control broken INHERIT; 710008 quirk):
+#   S3a r11_inh lo_put @710003 exit==0; r11_inh2 exit==0; r11_inh_f exit!=0 (control).   [as pre-registered intent, engine-fixed]
+#   S3b r11_inh lo_put @710008 exit!=0 (UPDATE-only; INHERIT does NOT rescue the read half).  [quirk, NEW]
+# S4 — SET-reachable (same pattern):
+#   S4a r11_set lo_put @710003 exit!=0 without SET ROLE; exit==0 after SET ROLE r11_a;
+#       r11_set2 multi-hop exit!=0 without; exit==0 after SET ROLE r11_set; SET ROLE r11_a.  [unchanged intent]
+#   S4b r11_set SET ROLE r11_a; lo_put @710008 exit!=0.  [quirk, NEW]
+# S5 — ownership INHERIT/SET (710004, owner r11_own, NULL lomacl) — UNCHANGED:
+#   r11_own_inh lo_put exit==0; r11_own_set without SET ROLE exit!=0; with SET ROLE exit==0.
+# S6 — empty ACL + owner default (710005, owner postgres, NULL lomacl) — UNCHANGED:
+#   r11_plain lo_put exit!=0; postgres lo_put exit==0.
+# S7 — lo_compat_privileges (flag on ⇒ all checks skipped incl. 710001) — UNCHANGED (bypass still valid; consistent with R-LO-6).
+# S8 — has_parameter_privilege matrix — UNCHANGED.
+# S9 — negative controls — UNCHANGED.
+# S10 — spec queries as written — UNCHANGED (catalog-level; unaffected by the engine rule).
+#
+# ============================================================
+# 4) STRUCTURE OF THE RE-RUN
+# ============================================================
+# Fixture: r11-fixture.sql v2 (this reassessment) — both engines, FRESH initdb throwaway clusters, unix socket only.
+# Driver: isolated local script; stages: fresh cluster → fixture → per-section probes → ASSERT block.
+# ASSERT block (mechanical; ALL must hold for the counter to be quoted):
+#   (a) All previously passing catalog-level asserts re-checked; S2 LO1 grantee=0 stored_acl count now expects
+#       the ACTUAL rows of the new fixture: 710002→UPDATE(1) + 710007→SELECT,UPDATE(2) = 3 stored_acl rows, 0 builtin_default.
+#   (b) New exit-code asserts (ON_ERROR_STOP=1 per command) for S1a,S1b,S2a,S2b,S3a,S3b,S4a,S4b,S5,S6 as listed in §3.
+#   (c) S1 LO2 r11_a rows: expects (710001,UPDATE) present (unchanged) AND (710006,UPDATE) present (new positive row).
+# Failure handling: any mismatch ⇒ logged as CASE-FAIL; counter quoted from the log only. No retry-until-green.
+#
+# ============================================================
+# 5) AMENDMENT RECORD (vs r11-EXPECTED.txt)
+# ============================================================
+# r11-EXPECTED.txt §S1 "lo_put with UPDATE ONLY → expected success"            → FAILED AS PRE-REGISTERED; root cause R-LO-2; corrected here as S1b.
+# r11-EXPECTED.txt §S2 "public UPDATE-only → write success"                   → FAILED AS PRE-REGISTERED; root cause R-LO-2; corrected here as S2b.
+# r11-EXPECTED.txt S3/S4 (lo_put probes)                                       → same root cause; re-registered as S3a/S3b, S4a/S4b.
+# R11_CHANGES.md §3 narrative lines claiming "lo_put OK" for S1–S4            → factually contradicted by the committed logs on BOTH engines;
+#                                                                                corrected in the R11 reassessment (R11-F1 evidence addendum).
+# r11-EXPECTED.txt itself is amended ONLY by prepending a pointer to this file (original content preserved).
+# No Production/Staging/Supabase contact. No gates. PHASE_01 untouched. R11-F1 stays OPEN. PR body untouched.
+# ============================================================

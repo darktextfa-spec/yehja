@@ -3,7 +3,8 @@
 # Isolated LOCAL throwaway cluster (fresh initdb in /tmp), unix socket only, listen_addresses='', NO TCP,
 # NO Production/Staging/Supabase, NO network. Superuser 'postgres'.
 # Fixture: r11-fixture.sql (S1..S9 scenario matrix; LO OIDs 710001..710005) | Driver: /tmp/run-runtime-r11.sh
-# Pre-registered expectations: r11-EXPECTED.txt (written BEFORE this run; amendment A6 disclosed there).
+# Expectations: r11-s1s2-reassessment-EXPECTED.txt (v2; probe-discovered engine rule R-LO-2 disclosed).
+# r11-EXPECTED.txt preserved as pre-registered historical record (pointer amendment prepended).
 # Spec queries executed AS WRITTEN (extracted byte-identical from the edited spec; see per-section commands).
 # PostgreSQL 16/17 only — has_largeobject_privilege (PG18-only) is NOT used anywhere.
 
@@ -60,6 +61,21 @@ GRANT ROLE
     710003
 (1 row)
 
+ lo_create 
+-----------
+    710006
+(1 row)
+
+ lo_create 
+-----------
+    710007
+(1 row)
+
+ lo_create 
+-----------
+    710008
+(1 row)
+
 SET
  lo_create 
 -----------
@@ -76,19 +92,25 @@ RESET
 GRANT
 GRANT
 GRANT
+GRANT
+GRANT
+GRANT
 === r11-fixture: done ===
 [exit=0]
 
---- S6/S1 setup-state: largeobject_metadata ACLs (fixture expects 710001/710003 r11_a=w materialized, 710002 PUBLIC, 710004/710005 NULL) ---
+--- S6/S1 setup-state: largeobject_metadata ACLs (fixture v2 expects: 710001 r11_a=w, 710006 r11_a=rw, 710002 PUBLIC=w, 710007 PUBLIC=rw, 710003 r11_a=rw, 710008 r11_a=w, 710004/710005 NULL) ---
 $ PSQL -c SELECT oid, pg_get_userbyid(lomowner) AS owner, COALESCE(lomacl::text,'<NULL>') FROM pg_largeobject_metadata ORDER BY 1;
-  oid   |  owner   |                coalesce                 
---------+----------+-----------------------------------------
+  oid   |  owner   |                 coalesce                 
+--------+----------+------------------------------------------
  710001 | postgres | {postgres=rw/postgres,r11_a=w/postgres}
  710002 | postgres | {postgres=rw/postgres,=w/postgres}
- 710003 | postgres | {postgres=rw/postgres,r11_a=w/postgres}
+ 710003 | postgres | {postgres=rw/postgres,r11_a=rw/postgres}
  710004 | r11_own  | <NULL>
  710005 | postgres | <NULL>
-(5 rows)
+ 710006 | postgres | {postgres=rw/postgres,r11_a=rw/postgres}
+ 710007 | postgres | {postgres=rw/postgres,=rw/postgres}
+ 710008 | postgres | {postgres=rw/postgres,r11_a=w/postgres}
+(8 rows)
 
 [exit=0]
 
@@ -127,56 +149,113 @@ $ PSQL -c SELECT oid, lomacl IS NULL AS acl_is_null FROM pg_largeobject_metadata
 
 [exit=0]
 
---- S1 — direct UPDATE grant (r11_a on LO-710001): write OK; read must FAIL (UPDATE-only) ---
+--- S1 — direct grant: (a) RW 710006 positive path (lo_put/lo_get OK); (b) 710001 UPDATE-only quirk control (INV_WRITE implies IFS_RDLOCK ⇒ read half fails ⇒ DENIED) ---
 SET
-ERROR:  permission denied for large object 710001
-[exit=1]
+ lo_put 
+--------
+ 
+(1 row)
+
+[exit=0]  (expect exit=0: r11_a holds SELECT+UPDATE on 710006)
+
+SET
+ lo_get 
+--------
+ \x78
+(1 row)
+
+[exit=0]  (expect exit=0)
 
 SET
 ERROR:  permission denied for large object 710001
-[exit=1]  (expect ERROR: UPDATE-only grant)
+[exit=1]  (expect ERROR: UPDATE-only — INV_WRITE implies read lock)
 
---- S2 — UPDATE to PUBLIC (LO-710002): r11_plain (no personal rights) writes OK; reads FAIL ---
+SET
+ERROR:  permission denied for large object 710001
+[exit=1]  (expect ERROR: UPDATE-only — no SELECT)
+
+--- S2 — PUBLIC grant: (a) RW 710007 positive path (r11_plain, no personal rights); (b) 710002 UPDATE-only PUBLIC quirk control ---
+SET
+ lo_put 
+--------
+ 
+(1 row)
+
+[exit=0]  (expect exit=0: PUBLIC holds SELECT+UPDATE on 710007)
+
+SET
+ lo_get 
+--------
+ \x78
+(1 row)
+
+[exit=0]  (expect exit=0)
+
 SET
 ERROR:  permission denied for large object 710002
-[exit=1]
+[exit=1]  (expect ERROR: PUBLIC UPDATE-only — INV_WRITE implies read lock)
 
 SET
 ERROR:  permission denied for large object 710002
-[exit=1]  (expect ERROR)
+[exit=1]  (expect ERROR: PUBLIC UPDATE-only — no SELECT)
 
---- S3 — INHERIT UPDATE (LO-710003): single-hop OK, multi-hop OK, INHERIT FALSE control FAIL ---
+--- S3 — INHERIT (710003 RW positive: single-hop OK, multi-hop OK, INHERIT FALSE control FAIL; 710008 UPDATE-only quirk control) ---
 SET
-ERROR:  permission denied for large object 710003
-[exit=1]
+ lo_put 
+--------
+ 
+(1 row)
 
-SET
-ERROR:  permission denied for large object 710003
-[exit=1]
-
-SET
-ERROR:  permission denied for large object 710003
-[exit=1]  (expect ERROR)
-
---- S4 — SET-reachable UPDATE (LO-710003): no SET ROLE FAIL; after SET ROLE OK; multi-hop OK ---
-SET
-ERROR:  permission denied for large object 710003
-[exit=1]  (expect ERROR)
+[exit=0]  (expect exit=0: r11_inh INHERIT-reachable SELECT+UPDATE)
 
 SET
-SET
-ERROR:  permission denied for large object 710003
-[exit=1]
+ lo_put 
+--------
+ 
+(1 row)
+
+[exit=0]  (expect exit=0: two-hop INHERIT)
 
 SET
 ERROR:  permission denied for large object 710003
-[exit=1]  (expect ERROR)
+[exit=1]  (expect ERROR: INHERIT FALSE control)
+
+SET
+ERROR:  permission denied for large object 710008
+[exit=1]  (expect ERROR: 710008 is UPDATE-only)
+
+--- S4 — SET-reachable (710003 RW positive: no SET ROLE FAIL; after SET ROLE OK; multi-hop OK; 710008 quirk) ---
+SET
+ERROR:  permission denied for large object 710003
+[exit=1]  (expect ERROR: no SET ROLE)
+
+SET
+SET
+ lo_put 
+--------
+ 
+(1 row)
+
+[exit=0]  (expect exit=0)
+
+SET
+ERROR:  permission denied for large object 710003
+[exit=1]  (expect ERROR: no SET ROLE)
 
 SET
 SET
 SET
-ERROR:  permission denied for large object 710003
-[exit=1]
+ lo_put 
+--------
+ 
+(1 row)
+
+[exit=0]  (expect exit=0: two-hop SET)
+
+SET
+SET
+ERROR:  permission denied for large object 710008
+[exit=1]  (expect ERROR: 710008 is UPDATE-only)
 
 --- S5 — LO ownership via INHERIT (710004, owner r11_own): member writes OK; SET-member denied w/o SET ROLE; OK after ---
 SET
@@ -346,7 +425,9 @@ $ PSQL -c SELECT has_parameter_privilege('r11_p', 'lo_compat_privileges', 'ALTER
   loid  | privilege_type | acl_source 
 --------+----------------+------------
  710002 | UPDATE         | stored_acl
-(1 row)
+ 710007 | SELECT         | stored_acl
+ 710007 | UPDATE         | stored_acl
+(3 rows)
 
 [exit=0]
 
@@ -355,8 +436,12 @@ SET
      base     |  loid  |  owner   | privilege_type | src_super 
 --------------+--------+----------+----------------+-----------
  session_user | 710001 | postgres | UPDATE         | f
+ session_user | 710003 | postgres | SELECT         | f
  session_user | 710003 | postgres | UPDATE         | f
-(2 rows)
+ session_user | 710006 | postgres | SELECT         | f
+ session_user | 710006 | postgres | UPDATE         | f
+ session_user | 710008 | postgres | UPDATE         | f
+(6 rows)
 
 [exit=0]
 
@@ -365,8 +450,12 @@ SET
      base     |  loid  |  owner   | via_role | privilege_type 
 --------------+--------+----------+----------+----------------
  session_user | 710001 | postgres | r11_a    | UPDATE
+ session_user | 710003 | postgres | r11_a    | SELECT
  session_user | 710003 | postgres | r11_a    | UPDATE
-(2 rows)
+ session_user | 710006 | postgres | r11_a    | SELECT
+ session_user | 710006 | postgres | r11_a    | UPDATE
+ session_user | 710008 | postgres | r11_a    | UPDATE
+(6 rows)
 
 [exit=0]
 
@@ -389,8 +478,12 @@ SET
      base     |  loid  |  owner   | via_role | privilege_type 
 --------------+--------+----------+----------+----------------
  session_user | 710001 | postgres | r11_a    | UPDATE
+ session_user | 710003 | postgres | r11_a    | SELECT
  session_user | 710003 | postgres | r11_a    | UPDATE
-(2 rows)
+ session_user | 710006 | postgres | r11_a    | SELECT
+ session_user | 710006 | postgres | r11_a    | UPDATE
+ session_user | 710008 | postgres | r11_a    | UPDATE
+(6 rows)
 
 [exit=0]
 
@@ -398,8 +491,12 @@ SET
      base     |  loid  |  owner   | via_role | privilege_type 
 --------------+--------+----------+----------+----------------
  session_user | 710001 | postgres | r11_a    | UPDATE
+ session_user | 710003 | postgres | r11_a    | SELECT
  session_user | 710003 | postgres | r11_a    | UPDATE
-(2 rows)
+ session_user | 710006 | postgres | r11_a    | SELECT
+ session_user | 710006 | postgres | r11_a    | UPDATE
+ session_user | 710008 | postgres | r11_a    | UPDATE
+(6 rows)
 
 [exit=0]
 
@@ -475,12 +572,13 @@ SET
 CASE-OK S6 710004 lomacl IS NULL
 CASE-OK S6 710005 lomacl IS NULL
 CASE-OK E1 builtin default grantee=0 row count
-CASE-OK S2 LO1 grantee=0 stored_acl rows = 1 (710002)
+CASE-OK S2 LO1 grantee=0 stored_acl rows = 3 (710002 UPDATE + 710007 SELECT,UPDATE)
 CASE-OK S2 LO1 builtin_default rows = 0
-CASE-OK S1 LO2 as r11_a: 710001 UPDATE row (rows=1)
+CASE-OK S1 LO2 as r11_a: 710001 UPDATE row (UPDATE-only LO) (rows=1)
+CASE-OK S1 LO2 as r11_a: 710006 UPDATE row (RW LO, positive) (rows=1)
 CASE-OK S3 LO3 as r11_inh_f: 0 rows
 CASE-OK S3 LO3 as r11_plain: 0 rows
-CASE-OK S3 LO3 as r11_inh: 710001+710003 UPDATE via r11_a (>=2) (rows=2)
+CASE-OK S3 LO3 as r11_inh: 710003+710006+710008 UPDATE via r11_a (>=2) (rows=4)
 CASE-OK S4 LO4 as r11_plain: 0 rows
 CASE-OK S4 LO4 as r11_set2: 710003 UPDATE via r11_a (rows=1)
 CASE-OK S4 LO4 as r11_set2: rows via r11_set = 0 (no ACE granted to r11_set)
@@ -504,6 +602,27 @@ CASE-OK S8 LO5 as r11_plain: VIA_SET rows = 0
 CASE-OK S9 LO2 as r11_plain: rows = 0
 CASE-OK S9 LO4 as r11_plain: rows = 0
 CASE-OK S9 has_parameter_privilege(r11_plain, ALTER SYSTEM) = f
+CASE-OK S1a lo_put 710006 (r11_a) (exit=0)
+CASE-OK S1a lo_get 710006 (r11_a) (exit=0)
+CASE-OK S1b lo_put 710001 (r11_a, UPDATE-only) (exit=1)
+CASE-OK S1b lo_get 710001 (r11_a, UPDATE-only) (exit=1)
+CASE-OK S2a lo_put 710007 (r11_plain) (exit=0)
+CASE-OK S2a lo_get 710007 (r11_plain) (exit=0)
+CASE-OK S2b lo_put 710002 (r11_plain, PUBLIC UPDATE-only) (exit=1)
+CASE-OK S2b lo_get 710002 (r11_plain, PUBLIC UPDATE-only) (exit=1)
+CASE-OK S3a lo_put 710003 r11_inh (exit=0)
+CASE-OK S3a lo_put 710003 r11_inh2 (two-hop) (exit=0)
+CASE-OK S3a control lo_put 710003 r11_inh_f (exit=1)
+CASE-OK S3b lo_put 710008 r11_inh (UPDATE-only) (exit=1)
+CASE-OK S4a lo_put 710003 r11_set (no SET ROLE) (exit=1)
+CASE-OK S4a lo_put 710003 r11_set (SET ROLE r11_a) (exit=0)
+CASE-OK S4a lo_put 710003 r11_set2 (two-hop) (exit=0)
+CASE-OK S4b lo_put 710008 r11_set (SET ROLE r11_a; UPDATE-only) (exit=1)
+CASE-OK S5 lo_put 710004 r11_own_inh (exit=0)
+CASE-OK S5 lo_put 710004 r11_own_set (no SET ROLE) (exit=1)
+CASE-OK S5 lo_put 710004 r11_own_set (SET ROLE r11_own) (exit=0)
+CASE-OK S6 lo_put 710005 r11_plain (denied) (exit=1)
+CASE-OK S6 lo_put 710005 postgres (exit=0)
 --- sanity: server alive ---
 $ PSQL -c SELECT 1 AS alive;
  alive 

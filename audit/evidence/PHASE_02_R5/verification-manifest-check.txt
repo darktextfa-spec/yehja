@@ -1,12 +1,15 @@
-# verification-manifest-check.txt — PHASE_02_R11 (2026-12-26)
-# Rebuilt AFTER the last PHASE_02 change (R11: LO coverage — spec 60 queries, R11 notes in five docs, N1_N145 binding model refreshed).
-# sha256sum -c output:
+# verification-manifest-check.txt — PHASE_02_R11 (evidence reassessment S1/S2) — 2026-12-26
+# Rebuilt AFTER the reassessment round edited the six PHASE_02 docs (R11 runtime bullet: 32/32 -> 54/54;
+# S1/S2 repair disclosure; fixture v2; new file r11-s1s2-reassessment-EXPECTED.txt).
+# sha256sum -c output (final bytes):
 # spec sha256: afa17d452dd4d42f988c2ad9688d757f53be2ae953f7cc9ea411f5fb6a698bcb
-# manifest sha256: c24aade86bb1663ddf2fc3bb2d210b0fa0fa0f1aca32b5fe146a99df7e095108
+# manifest sha256 (sha256sum SHA256SUMS-PHASE_02.txt): bdeddeafa6b99c3a2a5210495350965bf31b5959d7915fedf8115ee335c0f76e
 BASELINE_VERIFICATION.md: OK
 CONTROLLED_T_EXECUTION_PLAN.md: OK
 N1_N145_READINESS_MATRIX.md: OK
 OWNER_DECISIONS_AND_RISK_REGISTER.md: OK
 PHASE_02_READINESS_REPORT.md: OK
 T_INDEPENDENT_GATE_SPEC.md: OK
-6/6 OK, exit=0
+# exit=0
+# (Previous manifest value c24aade86bb1663ddf2fc3bb2d210b0fa0fa0f1aca32b5fe146a99df7e095108
+#  was current at the initial R11 delivery; superseded by the reassessment round — docs changed.)
