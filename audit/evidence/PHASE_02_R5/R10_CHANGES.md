@@ -88,12 +88,53 @@ Spec (R10 note + title + 2 bullet + NEG-OWN-3 + V3 متن + recorded hash V3) ·
 ## ۸) محدودیت‌ها و مرزهای اثبات (مهم)
 
 - **`is_admin_of_role()` (مدل ALTER/DROP/RENAME + CREATEROLE):** معنا از منبع PG16/17 (`is_admin_of_role`، `ROLERECURSE_MEMBERS`) و از مستندات استخراج و در ستون `via_admin_ddl` تجسم یافته است؛ **end-to-end اجرایی (ALTER ROLE واقعی به‌عنوان کاربر fixture) این دور اجرا نشد** — نیازمند تغییر fixture (CREATEROLE روی نقش probe) و جهیدن فراتر از دامنهٔ حداقلی مأموریت بود؛ صریحاً اعلام می‌شود و فقط یک claimِ منبع‌بنیاد است، نه اثبات موتور. ممیزی DDL ADMIN باید با دسترسی CREATEROLE مجزا و زیر fixture اختیاری دنبال شود.
-- **`via_admin_grant` روی کاربر منبع superuser:** در منابع، superuser همیشه از این قید معاف است؛ V3 به‌صورت آگاهانه رفتار گروه‌برداری/usable را (هر دو پایه session_user و current_user) همراه با `via_admin_grant=true` استخراج می‌کند؛ اما superuser معمولاً در نقش‌های هدف ظاهر نمی‌شود (کافی است: نتیجه همچنان صحیح است).
+- **`via_admin_grant` روی کاربر منبع superuser:** **[R10.1-superseded 2026-12-26 — متن این بند در R10 اشتباه بود: متن V3 در R10 هیچ عبارت superuserی نداشت و این بند آن را نادرست ادعا می‌کرد. اصلاح قطعی: بند ۹ (R10.1) — CTE `src`, ستون `src_is_superuser`, پروب‌های P10–P15.]**
 - **`via_admin_grant`/`ddl` is_path-derived:** استنتاج از لیست تمام مسیرهای سادهٔ usable مطابق enumeration بازگشتی؛ برای هر (N, edge N→R) با simple path به N، موتور به‌طور کامل پوشش داده می‌شود (چرخهٔ واقعی قابل‌ساخت نیست — GRANT رد می‌شود).
 - fixture این دور فقط ماتریس ten-ish سناریوی R10 را کالیبره می‌کند؛ **gate/drill انجام نشد**؛ fixture جایگزین Production نیست.
 - V9e بدون تغییر (هیچ ADMIN در آن نیست) و عیناً re-verify شد؛ V5m binding روی PG16 پایدار است.
 - **Phase 01 و Frozen Artifacts دست‌نخورده** (`git diff --stat f8e742e..ab338fa -- PHASE_01` خالی؛ بررسی fresh-clone این دور **اجرا نشد** — آخرین fresh-clone verify در R9a `fe87ca4` انجام شد).
-- **PR description:** بدون دسترسی/مجوز این دور قابل بازخوانی/تغییر نیست؛ هر مغایرتی باید در تحویل نهایی توسط Owner اصلاح شود؛ متن پیشنهادی در گزارش نهایی ارائه شده است.
+- **PR description:** **[R10.1-superseded 2026-12-26 — PR body/title در ۲۰۲۶-۱۲-۲۶ به head پوش‌شدهٔ R10 (`be6f40c…`) تطبیق داده شد و عنوان به «R4–R10 — …» تغییر یافت؛ پس از پوش R10.1 دوباره با head جدید تطبیق داده خواهد شد.]**
 - **closure یافتهٔ R10:** نیازمند re-verdict مستقل و حکم Owner؛ تا آن زمان Bindings بدون تغییر.
 
 **Nothing pushed. H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED.**
+
+**[R10.1-superseded 2026-12-26 — همان این فایل، بند ۹: R10 در ۲۰۲۶-۱۲-۲۶ با دستور صریح Owner («پوش کن» و حکم «وقتی میگم پوشکن یعنی دستور برای کل موضوعات هست») پوش شد (`903bfc2…` ← `be6f40c…`).]**
+
+---
+
+## ۹) R10.1 — superuser semantics + DDL ADMIN engine test + evidence/records consistency (2026-12-26)
+
+**یافته (R10-4؛ residual of R10-F1):** مشخصهٔ R10 (spec R10 note + این فایل §۸ bullet ۲ + `UNRESOLVED_FINDINGS.md` E⁵ R10-3) ادعا می‌کرد برای superuser مبدأ `via_admin_grant=true` است؛ **متن واقعی V3 هیچ عبارت superuserی نداشت** — ادعا با کد متناقض بود. طبق دستور صریح مالک (R10.1) اصلاح شد.
+
+### ۹.۱ اصلاح (query-level؛ حداقلی و دقیق)
+- CTE مستقل و قابل‌ردیابی **`src(base, src_super)`** (rolsuper از pg_roles برای session_user و current_user) در هر دو پایهٔ membership؛ حمل در تمام سطوح بازگشتی؛ ستون خروجی صریح **`src_is_superuser`** (bool_or؛ ثابت per base).
+- **`via_admin_grant = bool_or(admin_grant_path) OR bool_or(src_super)`** و **`via_admin_ddl = bool_or(admin_ddl_path) OR bool_or(src_super)`** — در **تمام** سطوح مسیر (نه فقط یال اول).
+- `via_admin_edge_in_path` بدون تغییر (حضور خام ADMIN)؛ INHERIT/SET/`usable`/چرخه‌شکنی/`paths_found`/`min_depth` بدون تغییر؛ **NEG-OWN-9 = 0** (r9_none و r10fu→r10fa؛ هر دو موتور؛ هر دو لاگ بازتولیدشده).
+- **دامنهٔ membership-path در برابر privilege جدا و روشن ماند:** superuser فقط ستون‌های مؤثر ADMIN را روی ردیف‌های گزارش‌شده true می‌کند؛ V3 به گزارش تمام نقش‌های دیتابیس تبدیل نشد. مرز ثبت‌شده (DISCLOSED): مسیر both-disabled حتی برای superuser در `usable` نیست (NEG-OWN-9 یکنواخت) — V3 ردیفی گزارش نمی‌کند؛ رفتار موتور (مجازبودن GRANT/ALTER) برقرار است؛ قدرت superuser روی نقش‌های بی‌مسیر هم گزارش نمی‌شود.
+
+### ۹.۲ اثبات (قبل از اجرا در `r101-EXPECTED.txt` پیش‌ثبت شد؛ اصلاحات اجرا/انتظار من با [A1]–[A5] جدا ثبت شد)
+- **منبع موتور (PG16.16 + PG17.12) تأیید شد:** `is_admin_of_role()` — `superuser_arg(member) ⇒ true`؛ `member == role ⇒ false`؛ پیمایش `ROLERECURSE_MEMBERS` (recurse unconditionally) + یال ورودی به target با `admin_option`؛ `has_admin_privs_of_role()` — `superuser_arg(member) ⇒ true`؛ پیمایش `ROLERECURSE_PRIVS` (فقط یال‌های `inherit_option=true`) + یال ورودی به target؛ ALTER/DROP/RENAME در user.c: `CREATEROLE` + `is_admin_of_role()` لازم است؛ PG17 region عیناً یکسان.
+- **پروب‌های engine-executed** (SET SESSION AUTHORIZATION روی کلاسترهای دورریختنی؛ هیچ تغییری پایدار نکرد): P10 (superuser GRANT بدون ADMIN) **OK**؛ P11 (زنجیرهٔ ۲مرحله‌ای INHERIT) **OK**؛ P12 (non-super CREATEROLE، ADMIN مستقیم) **OK**؛ P13 (prefix غیراِرث‌بری) **ERROR**؛ **P14 (ALTER ROLE — is_admin_of_role prefix را نادیده می‌گیرد؛ admin-into-target + CREATEROLE کافی است) OK**؛ P15 (superuser ALTER بدون هیچ ADMIN) **OK**؛ **P16 OK / P17 ERROR / P18 ERROR** (کنترل‌های CREATEROLE). تغییر `work_mem` با `RESET` بلافاصله برگردانده شد.
+- **R10-2 ترفیع یافت:** شاخهٔ `is_admin_of_role` اکنون **engine-executed** است (محدود به probeهای آزمون‌شده؛ تعمیم نمی‌یابد). قبل از این دور صرفاً source-derived بود.
+- لاگ‌های V3 از ابتدا روی PG16.16/PG17.12 از initdb تازه تولید شدند؛ **همهٔ CASE-OKها سبز** (re r10a2/r10b2/SUP-01/02/03/04/E3)؛ لاگ‌ها به‌جز بنر/پورت بایت‌به‌بایت یکسان؛ exit tallies هر لاگ: `197×exit=0` و `25×exit=1` (شامل ۷ خطای مستند `'PUBLIC'` + ۱ ردّ cyclic GRANT + پروب‌های ردشدهٔ مستند).
+- **دو انتظار pre-registration من نادرست بودند** (`set_path_only` برای t101d با AND-accumulation یال‌های SET؛ کنترل ر10_dlt2 که اساساً ردیف تولید نمی‌کند) — با [A4]/[A5] در `r101-EXPECTED.txt` ثبت و اصلاح شدند؛ Query بدون تغییر ماند؛ خطاها از آنِ انتظار من بود نه رفتار موتور/Query.
+- **R8/R9 regression** (همان لاگ‌ها): 7/7 خطای `'PUBLIC'`؛ 7/7 سلامت `'public'`؛ V4d/V4f/V6b as-written OK؛ NEG-OWN-9 = 0؛ cyclic-GRANT رد شد؛ dependency-order PASS؛ forbidden-scan clean؛ spelling check OK.
+- مقایسهٔ SUP-05: همهٔ پروب‌ها با خروجی V3 منطبق (در غیر این‌صورت FAIL ثبت می‌شد).
+
+### ۹.۳ hashها و manifest
+- تنها Query تغییرکرده از ۴۹ تا: **V3**؛ hash V3 = **`82dec018b8b6c9f96b2dac6fee1076a90a35c94da87327c7c52eb8fcc40d3e5e`** (قبلی `31b27741…`)؛ 49/49 MATCH؛ parse 49/49 روی pglast 6.17/7.25/8.9؛ manifest بازساخته **پس از آخرین تغییر PHASE_02** به sha256 **`8216918d578fdd9facd45be4ce264468b685d981c6e3025bde95fe5d120ab124`**؛ spec sha256 **`5c3b717165d8ba0f02c5d1f2a75e59775c135a8c55856d246565da620ef4326d`**؛ `sha256sum -c` ⇒ 6/6 OK.
+
+### ۹.۴ Frozen / Phase 01
+- **Frozen pins از fresh clone (f53f29d) بررسی شد ⇒ 7/7 OK** (addendum در `frozen-artifacts.txt`)؛ `git diff --stat f8e742e..f53f29d -- PHASE_01` خالی؛ frozen preservation copies از زمان 46b8b7f دست‌نخورده.
+
+### ۹.۵ records/push consistency (بند ۵ مأموریت)
+- `R10_CHANGES.md` (همین فایل — بندهای superseded با ارجاع)، `UNRESOLVED_FINDINGS.md` (E⁶ اضافه شد؛ مدخل‌های E⁵ با برچسب R10.1-superseded باقی ماندند)، `PR_CHECKLIST.md` (بلاک R10.1)، `audit/INDEPENDENT_REVIEW_PACKET.md` (بخش R10.1 + History/Next Action + push status)، PR body/title (به head پوش‌شده تطبیق داده شد) — همگی وضعیت واقعی را نشان می‌دهند؛ **تاریخچه حذف نشد؛ فقط وضعیت‌های قدیمی با توضیح و ارجاع اصلاح شدند.**
+- Push این دور با دستور صریح Owner انجام می‌شود (همین تحویل): `903bfc2..be6f40c` قبلاً (R10)؛ این دور `db802a7` (push-record R10) + `f53f29d` (R10.1) + commit sync این دور.
+
+### ۹.۶ محدودیت‌ها و DISCLOSEDها (مهم)
+- superuser power فراتر از membership-path (نقش‌های بدون مسیر عضویت) در V3 گزارش نمی‌شود — مرز دامنهٔ membership-path در برابر privilege (DISCLOSED؛ پروب ندارد).
+- مسیرهای both-disabled برای superuser ردیف V3 تولید نمی‌کنند (NEG-OWN-9 یکنواخت) در حالی‌که موتور GRANT را مجاز می‌کند — مرز `usable` (DISCLOSED؛ [A3] در `r101-EXPECTED.txt`).
+- closure یافته‌ها همچنان نیازمند re-verdict مستقل و حکم Owner است؛ ERRATA-R14/R15/R16 OPEN؛ D1–D13 UNDECIDED؛ OARs PENDING_OWNER.
+- V5m binding روی PG16؛ gate/drill انجام نشد؛ fixture کالیبراسیون است نه Production.
+
+**R10.1 pushed 2026-12-26 (Owner instruction). H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED.**
