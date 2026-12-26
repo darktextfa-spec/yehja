@@ -1061,7 +1061,7 @@ Deno.serve(async (req: Request) => {
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       const idem = cleanStr(body?.idempotencyKey, 80) ?? ''
       if (idem) {
-        const ex = await rest(`yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&limit=1`)
+        const ex = await rest(`yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`)
         const exRows = ex.ok ? await ex.json() : []
         const o = exRows?.[0]
         if (o) return json({ ok: true, deduplicated: true, order: placedOrderFromRow(o) })
@@ -1166,7 +1166,7 @@ Deno.serve(async (req: Request) => {
       const iRows = iRes.ok ? await iRes.json() : []
       if (!iRes.ok || iRows.length !== 1) {
         if (idem) {
-          const ex = await rest(`yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&limit=1`)
+          const ex = await rest(`yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`)
           const exRows = ex.ok ? await ex.json() : []
           const o = exRows?.[0]
           if (o) {

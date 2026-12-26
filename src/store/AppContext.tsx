@@ -86,6 +86,22 @@ async function devFixtureState(): Promise<Partial<SiteState>> {
   }
 }
 
+// هش قطعی و کوتاه (cyrb53) برای کلید sessionStorage؛ اثرانگشت سبد ممکن است شامل متن نشانی باشد و نباید عیناً در کلید ذخیره شود
+const cyrb53 = (str: string, seed = 0): number => {
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed
+  for (let i = 0, ch; i < str.length; i++) {
+    ch = str.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507)
+  h1 = Math.imul(h1 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507)
+  h2 = Math.imul(h2 ^ (h1 >>> 13), 3266489909)
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0)
+}
+const idemStorageKey = (fingerprint: string): string => 'yehja:order-idem:' + cyrb53(fingerprint).toString(16)
+
 function loadState(): SiteState {
   if (import.meta.env.PROD) {
     // بیلد تولید: هیچ وضعیتی از LocalStorage خوانده نمی‌شود (قیمت/کیف پول/سفارش‌ها غیرقابل‌اعتمادند)
@@ -460,14 +476,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     // کلید ناشناسیٔ پرداخت: تلاشِ دوباره با همان سبد/آدرس/کوپن همان کلید را می‌فرستد تا سرور سفارش تکراری نسازد
     const fingerprint = JSON.stringify([
+      u.id,
       lines.map(({ line }) => [line.productId, line.qty]),
       input.addressLine,
       input.shippingMethodId ?? '',
       (input.couponCode ?? '').trim().toUpperCase(),
     ])
     if (!checkoutIdemRef.current || checkoutIdemRef.current.fingerprint !== fingerprint) {
-      const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-      checkoutIdemRef.current = { key: `idem-${rand}`, fingerprint }
+      const storageKey = idemStorageKey(fingerprint)
+      // پس از رفرش/بستن تب، کلید همان تلاش بازیابی می‌شود؛ در غیر این صورت سفارش تکراری ساخته می‌شد
+      let cachedKey: string | null = null
+      try { cachedKey = sessionStorage.getItem(storageKey) } catch { /* sessionStorage در دسترس نیست — فقط حافظه */ }
+      if (cachedKey) {
+        checkoutIdemRef.current = { key: cachedKey, fingerprint }
+      } else {
+        const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+        checkoutIdemRef.current = { key: `idem-${rand}`, fingerprint }
+        try { sessionStorage.setItem(storageKey, checkoutIdemRef.current.key) } catch { /* بهترین تلاش؛ سرور هم چک می‌کند */ }
+      }
     }
     const idempotencyKey = checkoutIdemRef.current.key
     let placed: Awaited<ReturnType<typeof orderApi.place>>['order']
@@ -484,6 +510,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       placed = res.order
       welcomeCode = res.welcomeCode ?? null
       checkoutIdemRef.current = null
+      try { sessionStorage.removeItem(idemStorageKey(fingerprint)) } catch { /* ignore */ }
     } catch (e) {
       return { ok: false, error: (e as Error).message }
     }
