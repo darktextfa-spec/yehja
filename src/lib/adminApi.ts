@@ -10,7 +10,7 @@ async function accessToken(): Promise<string | null> {
 
 async function call<T>(action: string, params?: Record<string, string>, body?: unknown): Promise<T> {
   const token = await accessToken()
-  if (!token) throw new Error('برای دیدن سفارش‌های واقعی، با «ورود با کد پیامک» به‌عنوان مدیر وارد شوید.')
+  if (!token) throw new Error('برای ثبت سفارش واقعی و دیدن تاریخچهٔ سفارش‌ها، با کد یک‌بارمصرف پیامکی وارد حساب شوید.')
   const qs = new URLSearchParams({ action, ...(params ?? {}) })
   const res = await fetch(`${FN_URL}?${qs.toString()}`, {
     method: body ? 'POST' : 'GET',
@@ -80,4 +80,48 @@ export const adminApi = {
   updateOrderData: (id: string, patch: { trackingCode?: string; note?: string }) => call<{ ok: boolean }>('update_order_data', undefined, { id, ...patch }),
   products: (q?: string) => call<{ products: RemoteProduct[] }>('products', q ? { q } : {}),
   updateProduct: (patch: Partial<RemoteProduct> & { id: string }) => call<{ ok: boolean }>('update_product', undefined, patch),
+}
+
+export interface CustomerOrderSummary {
+  id: string
+  order_number: string
+  total_amount: number
+  status: string
+  payment_status: string
+  created_at: string
+  items: { title: string; qty: number }[]
+}
+
+export interface CheckoutOrderItem {
+  id: string
+  title: string
+  qty: number
+  unitPrice: number
+}
+
+export interface CheckoutOrder {
+  id: string
+  code: string
+  subtotal: number
+  shippingCost: number
+  shippingMethod: string
+  discount: number
+  total: number
+  paymentProvider: 'cod'
+  status: 'pending'
+  items: CheckoutOrderItem[]
+}
+
+export const checkoutApi = {
+  placeOrder: (body: {
+    idempotencyKey: string
+    addressLine: string
+    shippingMethodId: string
+    couponCode: string
+    note: string
+    items: { id: string; qty: number }[]
+  }) => call<{ ok: boolean; deduplicated?: boolean; order: CheckoutOrder }>('place_order', undefined, body),
+  checkCoupon: (body: { code: string; subtotal: number }) =>
+    call<{ ok: boolean; code: string; discount: number }>('coupon_check', undefined, body),
+  myOrders: () => call<{ orders: CustomerOrderSummary[] }>('my_orders'),
 }

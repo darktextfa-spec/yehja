@@ -7,6 +7,7 @@ import {
 import { useApp } from '../store/AppContext'
 import ProductCard from '../components/ProductCard'
 import { PROVINCES } from '../data/seed'
+import { checkoutApi, type CustomerOrderSummary } from '../lib/adminApi'
 import { cx, formatToman, formatNumberFa, toFaDigits, shamsi, shamsiTime, uid } from '../lib/format'
 import type { Address, Order, OrderStatus } from '../types'
 
@@ -21,7 +22,7 @@ const TABS = [
 ] as const
 
 const STATUS_META: Record<OrderStatus, { label: string; cls: string; step: number }> = {
-  pending: { label: 'در انتظار پرداخت', cls: 'bg-amber-100 text-amber-800', step: 0 },
+  pending: { label: 'ثبت شد — پرداخت هنگام تحویل', cls: 'bg-amber-100 text-amber-800', step: 0 },
   paid: { label: 'پرداخت شد', cls: 'bg-blue-100 text-blue-800', step: 1 },
   processing: { label: 'در حال آماده‌سازی', cls: 'bg-indigo-100 text-indigo-800', step: 2 },
   shipped: { label: 'ارسال شد', cls: 'bg-violet-100 text-violet-800', step: 3 },
@@ -29,7 +30,7 @@ const STATUS_META: Record<OrderStatus, { label: string; cls: string; step: numbe
   cancelled: { label: 'لغو شد', cls: 'bg-red-100 text-red-700', step: -1 },
   refunded: { label: 'مرجوع شد / وجه برگشت', cls: 'bg-rose-100 text-rose-800', step: -1 },
 }
-const FLOW = ['ثبت سفارش', 'پرداخت', 'آماده‌سازی', 'ارسال', 'تحویل']
+const FLOW = ['ثبت سفارش', 'تأیید فروشگاه', 'آماده‌سازی', 'ارسال', 'تحویل']
 
 export default function Account() {
   const {
@@ -42,17 +43,38 @@ export default function Account() {
   const tab = params.get('tab') ?? 'overview'
   const [printOrder, setPrintOrder] = useState<Order | null>(null)
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null)
+  const [remoteOrders, setRemoteOrders] = useState<CustomerOrderSummary[]>([])
+  const [remoteOrdersLoading, setRemoteOrdersLoading] = useState(false)
+  const [remoteOrdersError, setRemoteOrdersError] = useState('')
 
   useEffect(() => { if (!currentUser) navigate('/login?next=/account', { replace: true }) }, [currentUser, navigate])
   useEffect(() => {
     if (printOrder) { window.setTimeout(() => { window.print(); }, 60) }
   }, [printOrder])
 
+  useEffect(() => {
+    let alive = true
+    if (!currentUser) {
+      setRemoteOrders([])
+      return () => { alive = false }
+    }
+    setRemoteOrdersLoading(true)
+    setRemoteOrdersError('')
+    checkoutApi.myOrders()
+      .then((result) => { if (alive) setRemoteOrders(result.orders ?? []) })
+      .catch((error) => { if (alive) setRemoteOrdersError(error instanceof Error ? error.message : 'دریافت سفارش‌ها ناموفق بود.') })
+      .finally(() => { if (alive) setRemoteOrdersLoading(false) })
+    return () => { alive = false }
+  }, [currentUser?.id])
+
   const myOrders = useMemo(() => (currentUser ? orders.filter((o) => o.userId === currentUser.id) : []), [orders, currentUser])
+  const myOrderIds = useMemo(() => new Set(myOrders.map((o) => o.id)), [myOrders])
+  const remoteOnlyOrders = useMemo(() => remoteOrders.filter((o) => !myOrderIds.has(o.id)), [remoteOrders, myOrderIds])
+  const orderCount = myOrders.length + remoteOnlyOrders.length
+  const totalSpent = myOrders.filter((o) => o.status !== 'cancelled' && o.status !== 'refunded').reduce((s, o) => s + o.total, 0)
+    + remoteOnlyOrders.filter((o) => o.status !== 'cancelled' && o.status !== 'refunded').reduce((s, o) => s + o.total_amount, 0)
   const myTickets = useMemo(() => (currentUser ? tickets.filter((t) => t.userId === currentUser.id) : []), [tickets, currentUser])
   const myFavorites = useMemo(() => (currentUser ? (favorites[currentUser.id] ?? []).map((id) => products.find((p) => p.id === id)).filter(Boolean) : []), [favorites, currentUser, products])
-  const totalSpent = myOrders.filter((o) => o.status !== 'cancelled' && o.status !== 'refunded').reduce((s, o) => s + o.total, 0)
-
   if (!currentUser) return null
 
   return (
@@ -84,7 +106,7 @@ export default function Account() {
         <section className="min-w-0 lg:col-span-3">
           {tab === 'overview' && (
             <Overview
-              name={currentUser.name} orderCount={myOrders.length} totalSpent={totalSpent}
+              name={currentUser.name} orderCount={orderCount} totalSpent={totalSpent}
               wallet={currentUser.wallet} favCount={myFavorites.length} lastOrder={myOrders[0]}
               onGoOrders={() => setParams({ tab: 'orders' }, { replace: true })}
               onGoWallet={() => setParams({ tab: 'wallet' }, { replace: true })}
@@ -93,8 +115,30 @@ export default function Account() {
 
           {tab === 'orders' && (
             <div className="space-y-3">
-              <h1 className="text-base font-black text-brand-950">سفارش‌های من ({toFaDigits(myOrders.length)})</h1>
-              {myOrders.length === 0 && <EmptyBox text="هنوز سفارشی ثبت نکرده‌اید." action={<Link to="/shop" className="rounded-2xl bg-brand-900 px-6 py-2.5 text-[11px] font-black text-saffron-300">شروع خرید</Link>} />}
+              <h1 className="text-base font-black text-brand-950">سفارش‌های من ({toFaDigits(orderCount)})</h1>
+              {remoteOrdersLoading && <p className="rounded-2xl bg-brand-50 p-3 text-[10px] font-bold text-brand-800">در حال دریافت سفارش‌های ثبت‌شده از سرور…</p>}
+              {remoteOrdersError && <p role="status" className="rounded-2xl bg-amber-50 p-3 text-[10px] font-bold text-amber-800">دریافت تاریخچهٔ سرور ناموفق بود؛ سفارش‌های همین دستگاه همچنان نمایش داده می‌شوند.</p>}
+              {!remoteOrdersLoading && myOrders.length === 0 && remoteOnlyOrders.length === 0 && !remoteOrdersError && <EmptyBox text="هنوز سفارشی ثبت نکرده‌اید." action={<Link to="/shop" className="rounded-2xl bg-brand-900 px-6 py-2.5 text-[11px] font-black text-saffron-300">شروع خرید</Link>} />}
+              {remoteOnlyOrders.map((o) => {
+                const status = (o.status in STATUS_META ? o.status : 'pending') as OrderStatus
+                return (
+                  <article key={o.id} className="overflow-hidden rounded-3xl border border-brand-900/10 bg-white shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-cream px-4 py-2.5">
+                      <div className="text-[10.5px]"><span className="font-mono font-black text-brand-950" dir="ltr">{o.order_number}</span><span className="mx-2 text-brand-800/40">·</span><span className="text-brand-800/70">{shamsi(new Date(o.created_at).getTime())}</span></div>
+                      <span className={cx('rounded-full px-3 py-1 text-[9.5px] font-black', STATUS_META[status].cls)}>{STATUS_META[status].label}</span>
+                    </div>
+                    <div className="p-4">
+                      <ul className="space-y-1.5 text-[11px]">
+                        {o.items.map((it, i) => <li key={i} className="flex justify-between gap-2"><span>{it.title} × {toFaDigits(it.qty)}</span></li>)}
+                      </ul>
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-brand-900/15 pt-3">
+                        <p className="text-[12px] font-black text-brand-950">مبلغ کل: {formatToman(o.total_amount)}</p>
+                        <span className="text-[9.5px] font-bold text-brand-800/60">{o.payment_status === 'pending' ? 'پرداخت هنوز تأیید نشده است' : 'وضعیت پرداخت: ' + o.payment_status}</span>
+                      </div>
+                    </div>
+                  </article>
+                )
+              })}
               {myOrders.map((o) => (
                 <article key={o.id} className="overflow-hidden rounded-3xl border border-brand-900/10 bg-white shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-cream px-4 py-2.5">
