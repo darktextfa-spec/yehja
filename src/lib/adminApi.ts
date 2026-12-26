@@ -10,7 +10,7 @@ async function accessToken(): Promise<string | null> {
 
 async function call<T>(action: string, params?: Record<string, string>, body?: unknown): Promise<T> {
   const token = await accessToken()
-  if (!token) throw new Error('برای دیدن سفارش‌های واقعی، با «ورود با کد پیامک» به‌عنوان مدیر وارد شوید.')
+  if (!token) throw new Error('برای ثبت سفارش واقعی و دیدن تاریخچهٔ سفارش‌ها، با کد یک‌بارمصرف پیامکی وارد حساب شوید.')
   const qs = new URLSearchParams({ action, ...(params ?? {}) })
   const res = await fetch(`${FN_URL}?${qs.toString()}`, {
     method: body ? 'POST' : 'GET',
