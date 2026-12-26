@@ -139,3 +139,5 @@ Spec (R10 note + title + 2 bullet + NEG-OWN-3 + V3 متن + recorded hash V3) ·
 - V5m binding روی PG16؛ gate/drill انجام نشد؛ fixture کالیبراسیون است نه Production.
 
 **R10.1 pushed 2026-12-26 (Owner instruction). H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED.**
+
+- **2026-12-26:** طبق اعلام مالک، تمام PATهای افشاشده (۲۰۲۶-۱۲-۲۴ جفت، توکن ۲۰۲۶-۱۲-۲۵، توکن R9، توکن R10 و توکن یک‌بارمصرف ۲۰۲۶-۱۲-۲۶) باطل شدند؛ این ادعا به‌صورت مستقل توسط عامل تأیید نشده است؛ هیچ secret در این مستودع ذخیره نیست.
