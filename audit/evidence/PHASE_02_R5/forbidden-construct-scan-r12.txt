@@ -1,0 +1,12 @@
+# forbidden-construct-scan-r12.txt — PHASE_02_R12 (2026-12-26)
+# Forbidden-construct scan of every §۰-ج query in T_INDEPENDENT_GATE_SPEC.md AFTER the R12 query-level fix.
+# Same bindings as the historical scan: no has_largeobject_privilege (PG18-only), no md5(, no string_agg,
+# no 'PUBLIC' pseudo-role literal in query texts (only 'public'), no role_*_grants-style views.
+# Real case-sensitive recount over the 60 registered queries:
+#   has_largeobject_privilege : 0
+#   md5(                       : 0
+#   string_agg                 : 0
+#   'PUBLIC' (uppercase)       : 0
+#   'public' (lowercase)       : 24  (expected; the only allowed pseudo-role literal)
+#   role_table_grants / role_column_grants / role_routine_grants / role_usage_grants / applicable_roles : 0
+# exit=0

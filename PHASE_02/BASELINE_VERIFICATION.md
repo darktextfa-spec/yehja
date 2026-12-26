@@ -7,6 +7,9 @@
 
 ---
 
+> **بازنگری Remediation R12 (رفع دو defect ممیزی مستقل؛ ۲۰۲۶-۱۲-۲۶ (محتوای spec در ۱۲-۲۶)؛ همان PR #1):** بستهٔ PHASE_02 دو defect واقعی (نه مستنداتی) را با اصلاح query-level رفع کرد: (۱) مدل membership اکنون مسیرهای **MIXED** (پیشاوند all-SET + پسوند all-INHERIT؛ `via_mixed`) را می‌شناسد و reach کلاس‌های V3/V9e/V10a..c/LO4/LO5 به‌روز شد (`reach_class` اکنون شامل `MIXED`؛ PUBLIC/ineligible edges همچنان صفر ردیف)؛ (۲) همهٔ سایت‌های `aclexplode` در LO1..LO4 ستون‌های **`grantor`/`is_grantable`** دارند و LO5 قابلیت re-grant `SET`/`ALTER SYSTEM` روی `lo_compat_privileges` را صریحاً از `pg_parameter_acl` + closure (DIRECT_INHERIT/VIA_SET) گزارش می‌کند (`is_grantable=true` ⇒ **NOT read-only ⇒ BLOCKED**). اجرای واقعی روی کلاسترهای دورریختنی **PG16.16 و PG17.12** (socket-only؛ ۶۴/۶۴ CASE-OK هر دو موتور؛ دو engine-log جدید `verification-runtime-r12-pg16/17.txt`؛ R11 logs دست‌نخورده)؛ fixture/expectations/hashes/syntax/manifest بازساخته شد (۶۰/۶۰ hash؛ ۶۰/۶۰ parser ×۲؛ manifest 6/6). **محدودیت‌ها بدون تغییر: H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED · Independent Review PENDING · R11-F1 OPEN.**
+
+
 ## ۰) روش راستی‌آزمایی (این جلسه؛ ۲۰۲۶-۱۲-۲۳) — Provenance: PHASE 02 read-only inspection
 
 این گزارش بر پایهٔ **بازرسی مستقیم فایل‌ها و اجرای دستورهای فقط-خواندنی** روی همین میزبان تهیه شده است — **نه** بر پایهٔ اعتماد به گزارش‌های مأمور قبلی؛ و **نه به‌معنی اجرای مجدد Suiteها در این جلسه**. هیچ تستی/Suite‌ای در PHASE 02 اجرا نشد؛ هیچ اسکریپت Backup/Restore اجرا نشد؛ هیچ SQL اجرا نشد؛ هیچ دسترسی/تغییری به Supabase یا سیستم واقعی انجام نشد. تمام بررسی‌های این جلسه از نوع `sha256sum`/`cmp`/`find`/`gzip -t`/`tar -tzf`/`grep`/`sed` بودند.

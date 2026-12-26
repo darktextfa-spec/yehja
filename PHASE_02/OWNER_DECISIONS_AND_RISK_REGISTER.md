@@ -7,6 +7,9 @@
 
 ---
 
+> **بازنگری Remediation R12 (رفع دو defect ممیزی مستقل؛ ۲۰۲۶-۱۲-۲۶ (محتوای spec در ۱۲-۲۶)؛ همان PR #1):** بستهٔ PHASE_02 دو defect واقعی (نه مستنداتی) را با اصلاح query-level رفع کرد: (۱) مدل membership اکنون مسیرهای **MIXED** (پیشاوند all-SET + پسوند all-INHERIT؛ `via_mixed`) را می‌شناسد و reach کلاس‌های V3/V9e/V10a..c/LO4/LO5 به‌روز شد (`reach_class` اکنون شامل `MIXED`؛ PUBLIC/ineligible edges همچنان صفر ردیف)؛ (۲) همهٔ سایت‌های `aclexplode` در LO1..LO4 ستون‌های **`grantor`/`is_grantable`** دارند و LO5 قابلیت re-grant `SET`/`ALTER SYSTEM` روی `lo_compat_privileges` را صریحاً از `pg_parameter_acl` + closure (DIRECT_INHERIT/VIA_SET) گزارش می‌کند (`is_grantable=true` ⇒ **NOT read-only ⇒ BLOCKED**). اجرای واقعی روی کلاسترهای دورریختنی **PG16.16 و PG17.12** (socket-only؛ ۶۴/۶۴ CASE-OK هر دو موتور؛ دو engine-log جدید `verification-runtime-r12-pg16/17.txt`؛ R11 logs دست‌نخورده)؛ fixture/expectations/hashes/syntax/manifest بازساخته شد (۶۰/۶۰ hash؛ ۶۰/۶۰ parser ×۲؛ manifest 6/6). **محدودیت‌ها بدون تغییر: H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED · Independent Review PENDING · R11-F1 OPEN.**
+
+
 ## الف) ERRATA-R14 — شمارش‌های تاریخی «۲۹»/۱۸۷ (OPEN)
 
 **متن Candidate (سرخط §۳۹-۱۱):** شمارش‌های متنی «۲۹» در §۳۹-۱۳ و ردیف PASS 4 به‌عنوان سابقهٔ تاریخی حفظ شده‌اند؛ شمارش‌های جاری (README/manifest/log) به **۱۹۹/۷۱۴** به‌روزرسانی شده‌اند؛ مقدار ۱۸۷/۱۸۷ فقط سابقهٔ Pass 5 است؛ هرجا تعارض باقی بماند، اعداد جاری (۱۹۹/۷۱۴) مرجح‌اند؛ verdict با بازبین مستقل است.

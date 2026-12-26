@@ -80,3 +80,9 @@ Expectations **پیش از اجرای دور اولیهٔ v1** در `r11-EXPECTE
 - `lo_compat_privileges` و `ALTER SYSTEM` این دور روی هیچ کلاستر پایدار نشد (فقط REVOKE پس از GRANT روی دورریختنی؛ zero-artifact).
 - frozen pinها: working tree 7/7 OK؛ vs `03d32d6…` هیچ بایت PHASE_01/frozen تفاوت نکرد؛ PHASE_01 accepted artifacts دست‌نخورده.
 - **H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED** بدون تغییر.
+
+---
+
+## R12 pointer (2026-12-26) — two query-level defects from the independent audit repaired
+
+The independent R5–R11 audit subsequently found: **(1)** the membership machinery (all-inherit / all-SET recursion) dropped **MIXED SET-prefix→INHERIT-suffix** paths entirely (V3/V9e/V10a–c/LO4/LO5), and **(2)** `aclexplode` was used without `grantor`/`is_grantable` (LO1..LO4) and LO5 could not see the parameter grant option at all. R12 repairs both at query level, with fresh throwaway PG16.16/PG17.12 evidence (→ `verification-runtime-r12-pg16.txt` / `-pg17.txt`, **64/64 CASE-OK each**), `r12-fixture.sql`, `r12-EXPECTED.txt`, `R12_CHANGES.md`. **R11 logs are untouched history.** R11-F1 remains **OPEN** pending the independent verdict + Owner ruling; R12 claims no acceptance and changes no gate.

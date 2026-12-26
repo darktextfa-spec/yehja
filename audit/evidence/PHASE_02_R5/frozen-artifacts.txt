@@ -43,3 +43,11 @@ R11 S1/S2 evidence-reassessment addendum (2026-12-26):
 `git diff --stat 42e0bf18310e56d2391d57301b9562cf8b9fc9dd -- PHASE_01 audit/evidence/PHASE_02_R4/frozen` => empty;
 in-worktree frozen pins 7/7 OK (SHA256SUMS of the seven pinned hashes unchanged);
 Phase 01 accepted artifacts untouched; frozen preservation copies untouched; only audit/ evidence + PHASE_02 docs changed.
+
+R12 addendum (2026-12-26, pre-commit working tree at the R12 remediation state):
+sha256sum -c FROZEN_PINS.sha256 -> 7/7 OK (working tree);
+git diff --stat bc4adbee1fbb1e5c78e2d59eeffbfe37e76de59e -- PHASE_01 audit/evidence/PHASE_02_R4/frozen => empty
+(transitive proof: the R12 commit adds ZERO bytes to PHASE_01 and to the frozen preservation copies;
+the committed R12 tree carries the same frozen bytes as bc4adbe (R11 documentation-consistency fix),
+which descends from 4b30f55/bc4adbe (R11 S1/S2 + docs) and ultimately f53f29d… (R10.1, fresh-clone 7/7));
+Phase 01 accepted artifacts untouched; frozen preservation copies untouched; only audit/ evidence + PHASE_02 docs changed.

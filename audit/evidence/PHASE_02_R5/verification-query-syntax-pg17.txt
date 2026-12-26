@@ -1,6 +1,6 @@
-# verification-query-syntax-pg17.txt — PHASE_02_R11 (2026-12-26)
+# verification-query-syntax-pg17.txt — PHASE_02_R12 (2026-12-26)
 # Environment: /tmp/venv-pg17 — pglast 7.25 (libpg_query PostgreSQL 17.7 grammar). NO database connected.
-# R11: re-run after the LO-coverage edit (60 registered queries). Real output below.
+# R12: re-run after the MIXED membership model + aclexplode grantor/is_grantable edits (60 registered queries; 10 changed: V3,V9e,V10a-c,LO1-5). Real output below.
 
 parser: pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
 PASS RQ   parsed 1 stmt
