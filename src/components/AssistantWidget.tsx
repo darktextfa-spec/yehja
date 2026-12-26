@@ -99,7 +99,7 @@ export default function AssistantWidget() {
                     {m.products.map((p) => (
                       <div key={p.id} className="flex flex-col overflow-hidden rounded-2xl border border-brand-900/10 bg-white shadow-sm">
                         <Link to={`/product/${p.id}`} className="block h-20 overflow-hidden bg-brand-50" aria-label={p.title}>
-                          <ProductArt model={p.model} className="mx-auto h-full w-auto" />
+                          <ProductArt model={p.model} imageUrl={p.imageUrl} alt={p.title} className="mx-auto h-full w-auto" />
                         </Link>
                         <div className="flex flex-1 flex-col gap-1 p-2">
                           <p className="line-clamp-2 text-[9px] font-bold leading-4 text-brand-950">{p.title}</p>

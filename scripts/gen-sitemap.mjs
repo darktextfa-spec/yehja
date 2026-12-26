@@ -15,10 +15,10 @@ const urls = [
   { loc: '/terms', priority: '0.3', changefreq: 'yearly' },
 ]
 
+const headers = { apikey: ANON, Authorization: `Bearer ${ANON}` }
 try {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/yehja_products?select=id&is_active=eq.true`, {
-    headers: { apikey: ANON, Authorization: `Bearer ${ANON}` },
-    signal: AbortSignal.timeout(8000),
+    headers, signal: AbortSignal.timeout(8000),
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const rows = await res.json()
@@ -28,6 +28,21 @@ try {
   console.log(`[sitemap] ${rows.length} product urls`)
 } catch (e) {
   console.warn('[sitemap] product fetch failed, static-only sitemap:', e?.message ?? e)
+}
+
+try {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/yehja_categories?select=slug&is_active=eq.true`, {
+    headers, signal: AbortSignal.timeout(8000),
+  })
+  if (res.ok) {
+    const rows = await res.json()
+    for (const r of rows) {
+      if (r?.slug) urls.push({ loc: `/category/${encodeURIComponent(r.slug)}`, priority: '0.7', changefreq: 'daily' })
+    }
+    console.log(`[sitemap] ${rows.length} category urls`)
+  }
+} catch (e) {
+  console.warn('[sitemap] category fetch failed:', e?.message ?? e)
 }
 
 const body = `<?xml version="1.0" encoding="UTF-8"?>

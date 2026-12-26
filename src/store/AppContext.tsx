@@ -5,13 +5,12 @@ import type {
   Address, AuditLog, CartLine, Category, Coupon, GatewaySetting, Order, OrderStatus, Product,
   Review, SiteContent, Ticket, Txn, User, WalletTx,
 } from '../types'
-import {
-  CATEGORIES, COUPONS, GATEWAYS, ORDERS, PRODUCTS, REVIEWS, TICKETS, TXNS, USERS, WALLET_TXS,
-} from '../data/seed'
-import { orderCode, uid } from '../lib/format'
+// دادهٔ ثابتِ توسعهٔ محلی (۹۶۵KB) فقط در محیط DEV لود می‌شود و در بیلد تولید حذف می‌شود
+import { uid } from '../lib/format'
 import { supabase, OWNER_PHONE } from '../lib/supabase'
-import { profileApi, emailApi } from '../lib/adminApi'
-import { fetchRemoteCatalog, pushRemoteOrder } from '../lib/supabaseCatalog'
+import { profileApi, emailApi, orderApi, cartSyncApi } from '../lib/adminApi'
+import { track } from '../lib/analytics'
+import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
 export interface GitCommit { id: string; at: number; message: string; author: string }
@@ -57,53 +56,56 @@ const seedGitCommits: GitCommit[] = import.meta.env.DEV ? [
   { id: 'gc-3', at: Date.now() - 12 * 864e5, message: 'feat: پنل مدیریت، کیف پول و درگاه‌های پرداخت', author: 'yehja-bot' },
 ] : []
 
-function seedState(): SiteState {
+const emptySiteState = (): SiteState => ({
+  users: [], products: [], categories: [], coupons: [], orders: [], walletTxs: [],
+  reviews: [], tickets: [], txns: [], gateways: [],
+  content: structuredClone(defaultContent),
+  favorites: {},
+  auditLog: [],
+  gitCommits: seedGitCommits,
+  autoCommit: import.meta.env.DEV,
+})
+
+/** فقط DEV: فیکسچرهای بسته‌بندی‌شده را به‌صورت async وارد می‌کند (در تولید حذف می‌شود) */
+async function devFixtureState(): Promise<Partial<SiteState>> {
+  if (!import.meta.env.DEV) return {}
+  const m = await import('../data/seed')
   return {
-    users: structuredClone(USERS),
-    products: structuredClone(PRODUCTS),
-    categories: structuredClone(CATEGORIES),
-    coupons: structuredClone(COUPONS),
-    orders: structuredClone(ORDERS),
-    walletTxs: structuredClone(WALLET_TXS),
-    reviews: structuredClone(REVIEWS),
-    tickets: structuredClone(TICKETS),
-    txns: structuredClone(TXNS),
-    gateways: structuredClone(GATEWAYS),
-    content: structuredClone(defaultContent),
-    favorites: import.meta.env.DEV ? { 'u-demo': ['p-watch'] } : {},
-    auditLog: import.meta.env.DEV
-      ? [{ id: uid('al'), at: Date.now() - 2 * 864e5, actor: 'admin@yehja.ir', action: 'ورود به پنل مدیریت' }]
-      : [],
-    gitCommits: seedGitCommits,
-    autoCommit: import.meta.env.DEV,
+    users: structuredClone(m.USERS),
+    products: structuredClone(m.PRODUCTS),
+    categories: structuredClone(m.CATEGORIES),
+    coupons: structuredClone(m.COUPONS),
+    orders: structuredClone(m.ORDERS),
+    walletTxs: structuredClone(m.WALLET_TXS),
+    reviews: structuredClone(m.REVIEWS),
+    tickets: structuredClone(m.TICKETS),
+    txns: structuredClone(m.TXNS),
+    gateways: structuredClone(m.GATEWAYS),
+    favorites: { 'u-demo': ['p-watch'] },
+    auditLog: [{ id: uid('al'), at: Date.now() - 2 * 864e5, actor: 'admin@yehja.ir', action: 'ورود به پنل مدیریت' }],
   }
 }
 
 function loadState(): SiteState {
+  if (import.meta.env.PROD) {
+    // بیلد تولید: هیچ وضعیتی از LocalStorage خوانده نمی‌شود (قیمت/کیف پول/سفارش‌ها غیرقابل‌اعتمادند)
+    try { localStorage.removeItem(STORAGE_KEY) } catch { /* ignore */ }
+    // کاتالوگ مرجع فقط از Supabase می‌آید؛ داده‌های بسته‌بندی‌شده در تولید هرگز نمایش داده نمی‌شوند
+    return emptySiteState()
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as SiteState
-      // مهاجرت: محصولات/دسته‌بندی‌های جدید «بازار کیف» را بدون دست‌زدن به ویرایش‌های کاربر اضافه کن
-      const haveIds = new Set(parsed.products.map((p) => p.id))
-      const missingProducts = PRODUCTS.filter((p) => !haveIds.has(p.id))
-      if (missingProducts.length) parsed.products = [...parsed.products, ...missingProducts]
-      const haveSlugs = new Set(parsed.categories.map((c) => c.slug))
-      const missingCategories = CATEGORIES.filter((c) => !haveSlugs.has(c.slug))
-      if (missingCategories.length) parsed.categories = [...parsed.categories, ...missingCategories]
-      return parsed
-    }
+    if (raw) return JSON.parse(raw) as SiteState
   } catch { /* ignore */ }
-  return seedState()
+  return emptySiteState()
 }
 
 export interface PlaceOrderInput {
   addressLine: string
   shippingMethodId: string
   shippingMethodName: string
-  shippingCost: number
-  discount: number
   couponCode: string
+  // فقط در محیط توسعه اثر دارد؛ در بیلد تولید همیشه «پرداخت هنگام تحویل» (COD) ثبت می‌شود
   gatewayId: string // 'wallet' یا id یکی از درگاه‌ها
   gatewayName: string
   installment: boolean
@@ -115,6 +117,8 @@ interface AppContextValue extends SiteState {
   cartOpen: boolean
   toasts: Toast[]
   isAdmin: boolean
+  catalogState: 'loading' | 'ready' | 'error'
+  reloadCatalog: () => void
   openCart: () => void
   closeCart: () => void
   toast: (text: string, kind?: Toast['kind']) => void
@@ -127,7 +131,7 @@ interface AppContextValue extends SiteState {
   clearCart: () => void
   toggleFavorite: (productId: string) => void
   validateCoupon: (code: string, subtotal: number) => { ok: boolean; error?: string; discount: number }
-  completeOrder: (input: PlaceOrderInput) => { ok: boolean; order?: Order; error?: string }
+  completeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; order?: Order; error?: string; welcomeCode?: string | null }>
   walletCharge: (userId: string, amount: number, title: string) => void
   // ادمین
   saveCategory: (c: Category) => void
@@ -168,31 +172,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   })
   const [sessionId, setSessionId] = useState<string | null>(() => localStorage.getItem('yehja-session'))
   const [cartOpen, setCartOpen] = useState(false)
+  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>(import.meta.env.DEV ? 'ready' : 'loading')
   const [toasts, setToasts] = useState<Toast[]>([])
   const toastId = useRef(0)
+  const checkoutIdemRef = useRef<{ key: string; fingerprint: string } | null>(null)
 
   useEffect(() => {
+    if (import.meta.env.PROD) return // فقط سبد و نشست در مرورگر نگه داشته می‌شود؛ بقیه سمت سرور است
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* quota */ }
   }, [state])
   useEffect(() => {
     try { localStorage.setItem('yehja-cart', JSON.stringify(cart)) } catch { /* ignore */ }
   }, [cart])
+
+  // همگام‌سازی سبد با سرور برای کاربر واردشده (برای بازیابی سبد رهاشده؛ debounce و بی‌صدا در صورت خطا)
+  const cartSyncTimer = useRef<number | null>(null)
+  const cartRef = useRef(cart)
+  cartRef.current = cart
+  useEffect(() => {
+    if (!sessionId) return
+    if (cartSyncTimer.current) window.clearTimeout(cartSyncTimer.current)
+    cartSyncTimer.current = window.setTimeout(() => {
+      cartSyncApi.sync(cartRef.current.map((l) => ({ id: l.productId, qty: l.qty }))).catch(() => undefined)
+    }, 1500)
+    return () => { if (cartSyncTimer.current) window.clearTimeout(cartSyncTimer.current) }
+  }, [cart, sessionId])
   useEffect(() => {
     if (sessionId) localStorage.setItem('yehja-session', sessionId)
     else localStorage.removeItem('yehja-session')
   }, [sessionId])
 
-  // همگام‌سازی کاتالوگ با Supabase (در نبود آن، داده‌های داخل بستهٔ سایت استفاده می‌شود)
+  // کاتالوگ: مرجع یکتای محصولات و دسته‌ها فقط Supabase است.
+  // در تولید اگر ارتباط برقرار نشود، به‌جای نمایش داده‌های قدیمیِ بسته‌بندی‌شده، فروشگاه با خطای صریح متوقف می‌شود (fail-closed).
+  const applyRemoteCatalog = useCallback((products: Product[], categories: Category[]) => {
+    setState((s) => ({ ...s, products, categories }))
+    setCatalogState('ready')
+  }, [])
+  const applyCatalogFailure = useCallback((e: unknown) => {
+    if (import.meta.env.DEV) {
+      console.warn('[yehja] remote catalog unavailable, using bundled data (DEV only):', (e as Error)?.message ?? e)
+      void devFixtureState().then((fx) => setState((s) => ({ ...s, products: fx.products ?? [], categories: fx.categories ?? [] })))
+      setCatalogState('ready')
+      return
+    }
+    console.error('[yehja] remote catalog unavailable — storefront halted (production):', (e as Error)?.message ?? e)
+    setState((s) => ({ ...s, products: [], categories: [] }))
+    setCatalogState('error')
+  }, [])
+  const reloadCatalog = useCallback(() => {
+    if (import.meta.env.PROD) setCatalogState('loading')
+    fetchRemoteCatalog().then(({ products, categories }) => applyRemoteCatalog(products, categories)).catch(applyCatalogFailure)
+  }, [applyRemoteCatalog, applyCatalogFailure])
+
+  // DEV: فیکسچرهای محلی (کاربران/سفارش‌های نمونه) را یک‌بار وارد می‌کند؛ در تولید حذف می‌شود
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    void devFixtureState().then((fx) => setState((s) => (s.users.length > 0 ? s : { ...s, ...fx })))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   useEffect(() => {
     let alive = true
     fetchRemoteCatalog()
-      .then(({ products, categories }) => {
-        if (!alive) return
-        setState((s) => ({ ...s, products, categories }))
-      })
-      .catch((e) => console.warn('[yehja] remote catalog unavailable, using bundled data:', (e as Error)?.message ?? e))
+      .then(({ products, categories }) => { if (alive) applyRemoteCatalog(products, categories) })
+      .catch((e) => { if (alive) applyCatalogFailure(e) })
     return () => { alive = false }
-  }, [])
+  }, [applyRemoteCatalog, applyCatalogFailure])
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'ok') => {
     const id = `t-${++toastId.current}`
@@ -244,6 +289,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await supabase.auth.signOut().catch(() => undefined)
         setSessionId(null)
         toast('حساب شما مسدود شده است.', 'warn')
+      } else {
+        setSessionId(authUid)
       }
     } catch { /* آفلاین یا توکن نامعتبر — پروفایل محلی بماند */ }
   }, [toast])
@@ -346,6 +393,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toast(`خوش آمدید، ${existing.name}`)
       void syncRemoteProfile()
       void emailApi.welcome().catch(() => undefined)
+      track('login', { method: 'otp' })
       return { ok: true }
     }
     const u: User = {
@@ -358,6 +406,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toast('ورود با موفقیت انجام شد.')
     void syncRemoteProfile()
     void emailApi.welcome().catch(() => undefined)
+    track('sign_up', { method: 'otp' })
     return { ok: true }
   }
 
@@ -379,12 +428,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     void syncRemoteProfile()
     void emailApi.welcome().catch(() => undefined)
+    track('login', { method: 'password' })
     return { ok: true }
   }
 
   const logout = () => { supabase.auth.signOut().catch(() => undefined); setSessionId(null); toast('از حساب خارج شدید.') }
 
   const addToCart = (productId: string, qty = 1) => {
+    try {
+      const p = state.products.find((x) => x.id === productId)
+      if (p) track('add_to_cart', {
+        currency: 'IRR', value: (p.salePrice ?? p.price) * qty,
+        items: [{ item_id: p.id, item_name: p.title, item_category: p.categorySlug, price: p.salePrice ?? p.price, quantity: qty }],
+      })
+    } catch { /* noop */ }
     setCart((c) => {
       const line = c.find((l) => l.productId === productId)
       if (line) return c.map((l) => (l.productId === productId ? { ...l, qty: Math.min(l.qty + qty, 99) } : l))
@@ -417,64 +474,93 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: true, discount: Math.min(discount, subtotal) }
   }
 
-  const completeOrder: AppContextValue['completeOrder'] = (input) => {
+  const completeOrder: AppContextValue['completeOrder'] = async (input) => {
     const u = currentUser
     if (!u) return { ok: false, error: 'برای ثبت سفارش وارد حساب شوید.' }
     const lines = cart.map((l) => ({ line: l, product: state.products.find((p) => p.id === l.productId)! })).filter((x) => x.product)
     if (lines.length === 0) return { ok: false, error: 'سبد خرید خالی است.' }
+    // پیش‌بررسی سریع برای UX؛ قیمت/موجودی/کوپن/ارسال قطعیِ سمت سرور است
     for (const { product, line } of lines) {
       if (product.stock < line.qty) return { ok: false, error: `موجودی «${product.title}» کافی نیست.` }
     }
-    const subtotal = lines.reduce((sum, { product, line }) => sum + (product.salePrice ?? product.price) * line.qty, 0)
-    const total = Math.max(0, subtotal + input.shippingCost - input.discount)
-    if (input.gatewayId === 'wallet' && u.wallet < total) {
-      return { ok: false, error: 'موجودی کیف پول کافی نیست.' }
+    const isDev = import.meta.env.DEV
+    const gatewayId = isDev ? input.gatewayId : 'cod'
+    const gatewayName = isDev ? input.gatewayName : 'پرداخت هنگام تحویل'
+    if (isDev && gatewayId === 'wallet') {
+      const roughTotal = lines.reduce((sum, { product, line }) => sum + (product.salePrice ?? product.price) * line.qty, 0)
+      if (u.wallet < roughTotal) return { ok: false, error: 'موجودی کیف پول کافی نیست.' }
     }
-    const orderId = uid('o')
-    const code = orderCode()
+    // کلید ناشناسیٔ پرداخت: تلاشِ دوباره با همان سبد/آدرس/کوپن همان کلید را می‌فرستد تا سرور سفارش تکراری نسازد
+    const fingerprint = JSON.stringify([
+      lines.map(({ line }) => [line.productId, line.qty]),
+      input.addressLine,
+      input.shippingMethodId ?? '',
+      (input.couponCode ?? '').trim().toUpperCase(),
+    ])
+    if (!checkoutIdemRef.current || checkoutIdemRef.current.fingerprint !== fingerprint) {
+      const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+      checkoutIdemRef.current = { key: `idem-${rand}`, fingerprint }
+    }
+    const idempotencyKey = checkoutIdemRef.current.key
+    let placed: Awaited<ReturnType<typeof orderApi.place>>['order']
+    let welcomeCode: string | null | undefined = null
+    try {
+      const res = await orderApi.place({
+        items: lines.map(({ line }) => ({ id: line.productId, qty: line.qty })),
+        addressLine: input.addressLine,
+        shippingMethodId: input.shippingMethodId,
+        shippingMethodName: input.shippingMethodName,
+        couponCode: input.couponCode || undefined,
+        idempotencyKey,
+      })
+      placed = res.order
+      welcomeCode = res.welcomeCode ?? null
+      checkoutIdemRef.current = null
+    } catch (e) {
+      return { ok: false, error: (e as Error).message }
+    }
+    const orderId = placed.id
+    const code = placed.code
     const order: Order = {
       id: orderId, code, userId: u.id,
-      items: lines.map(({ product, line }) => ({ productId: product.id, title: product.title, qty: line.qty, unitPrice: product.salePrice ?? product.price })),
-      subtotal, shippingCost: input.shippingCost, shippingMethod: input.shippingMethodName,
-      discount: input.discount, total, paymentMethod: input.gatewayName, installment: input.installment,
+      items: placed.items.map((i) => ({ productId: i.id, title: i.title, qty: i.qty, unitPrice: i.unitPrice })),
+      subtotal: placed.subtotal, shippingCost: placed.shippingCost, shippingMethod: placed.shippingMethod,
+      discount: placed.discount, total: placed.total, paymentMethod: gatewayName, installment: input.installment,
       addressLine: input.addressLine, status: 'pending', trackingCode: '', note: '', createdAt: Date.now(),
     }
-    const refId = input.gatewayId === 'wallet' ? 'WALLET-' + Date.now().toString().slice(-8) : `${input.gatewayId.slice(3).toUpperCase()}-${Math.floor(1e8 + Math.random() * 9e8)}`
-    void pushRemoteOrder({
-      id: order.id, code, userId: u.id, customerName: u.name, customerPhone: u.mobile,
-      total, paymentProvider: input.gatewayName,
-      payload: {
-        items: order.items, subtotal, shippingCost: input.shippingCost, shippingMethod: input.shippingMethodName,
-        discount: input.discount, couponCode: input.couponCode, installment: input.installment,
-        addressLine: input.addressLine, trackingCode: order.trackingCode, note: order.note, createdAt: order.createdAt,
-        note_local: 'وضعیت در دیتابیس: pending (گیت‌وی پرداخت واقعی هنوز وصل نشده است)',
-      },
-    }).then((ok) => { if (ok) void emailApi.orderReceived(order.id).catch(() => undefined) })
+    const refId = isDev ? (gatewayId === 'wallet' ? 'WALLET-' + Date.now().toString().slice(-8) : `${gatewayId.slice(3).toUpperCase()}-${Math.floor(1e8 + Math.random() * 9e8)}`) : `COD-${Date.now().toString().slice(-8)}`
+    void emailApi.orderReceived(order.id).catch(() => undefined)
     setState((s) => {
       const products = s.products.map((p) => {
         const line = cart.find((l) => l.productId === p.id)
         return line ? { ...p, stock: Math.max(0, p.stock - line.qty), sales: p.sales + line.qty } : p
       })
       const users = s.users.map((x) =>
-        input.gatewayId === 'wallet' && x.id === u.id ? { ...x, wallet: x.wallet - total } : x,
+        gatewayId === 'wallet' && x.id === u.id ? { ...x, wallet: Math.max(0, x.wallet - placed.total) } : x,
       )
       const coupons = s.coupons.map((c) =>
         input.couponCode && c.code.toUpperCase() === input.couponCode.toUpperCase() ? { ...c, used: c.used + 1 } : c,
       )
-      const walletTxs: WalletTx[] = input.gatewayId === 'wallet'
-        ? [{ id: uid('wt'), userId: u.id, type: 'purchase' as const, amount: -total, title: `خرید سفارش ${code}`, createdAt: Date.now() }, ...s.walletTxs]
+      const walletTxs: WalletTx[] = gatewayId === 'wallet'
+        ? [{ id: uid('wt'), userId: u.id, type: 'purchase' as const, amount: -placed.total, title: `خرید سفارش ${code}`, createdAt: Date.now() }, ...s.walletTxs]
         : s.walletTxs
-      const txns: Txn[] = import.meta.env.DEV ? [{
-        id: uid('t'), orderId, orderCode: code, gateway: input.gatewayName, amount: total, refId,
+      const txns: Txn[] = isDev ? [{
+        id: uid('t'), orderId, orderCode: code, gateway: gatewayName, amount: placed.total, refId,
         status: 'success' as const, createdAt: Date.now(),
       }, ...s.txns] : s.txns
       return maybeAutoCommit({
         ...s, products, users, coupons, orders: [order, ...s.orders], walletTxs, txns,
-        auditLog: [{ id: uid('al'), at: Date.now(), actor: u.email, action: `ثبت سفارش ${code} (${input.gatewayName})` }, ...s.auditLog],
+        auditLog: [{ id: uid('al'), at: Date.now(), actor: u.email, action: `ثبت سفارش ${code} (${gatewayName})` }, ...s.auditLog],
       }, `feat: سفارش ${code}`)
     })
     setCart([])
-    return { ok: true, order }
+    try {
+      track('purchase', {
+        transaction_id: code, currency: 'IRR', value: placed.total, shipping: placed.shippingCost,
+        items: placed.items.map((i) => ({ item_id: i.id, item_name: i.title, price: i.unitPrice, quantity: i.qty })),
+      })
+    } catch { /* noop */ }
+    return { ok: true, order, welcomeCode }
   }
 
   const walletCharge: AppContextValue['walletCharge'] = (userId, amount, title) => {
@@ -686,7 +772,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const value: AppContextValue = {
     ...state,
-    cart, currentUser, cartOpen, toasts, isAdmin,
+    cart, currentUser, cartOpen, toasts, isAdmin, catalogState, reloadCatalog,
     openCart: () => setCartOpen(true),
     closeCart: () => setCartOpen(false),
     toast, login, register, logout, loginOtpSend, loginOtpVerify, loginPassword,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot, Send, Check, X, AlertTriangle, Sparkles, Loader2 } from 'lucide-react'
-import { ownerAnswer, OWNER_QUICK, type OwnerReply, type PendingAction } from '../../lib/assistant/owner'
+import { ownerAnswer, OWNER_QUICK, type OwnerReply, type PendingAction, type ChatHistoryMsg } from '../../lib/assistant/owner'
 import { useApp } from '../../store/AppContext'
 import { cx } from '../../lib/format'
 
@@ -41,7 +41,8 @@ export default function OwnerAssistant() {
     setInput('')
     setBusy(true)
     try {
-      pushBot(await ownerAnswer(text))
+      const history: ChatHistoryMsg[] = msgs.slice(-8).map((m) => ({ role: m.role === 'bot' ? 'assistant' as const : 'user' as const, content: m.text }))
+      pushBot(await ownerAnswer(text, history))
     } catch (e) {
       setMsgs((m) => [...m, { id: uid(), role: 'bot', text: `خطای غیرمنتظره: ${(e as Error).message}` }])
     } finally {

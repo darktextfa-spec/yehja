@@ -49,9 +49,303 @@ async function rest(path: string, init?: RequestInit): Promise<Response> {
 }
 
 
+// ---------- Secret registry (owner-editable from the owner panel; values never leave the server) ----------
+const SECRET_REGISTRY = [
+  { key: 'RESEND_API_KEY', label: 'کلید API ایمیل Resend', category: 'email', sensitive: true, description: 'برای ارسال ایمیل‌های خودکار و دستی' },
+  { key: 'RESEND_FROM', label: 'فرستندهٔ ایمیل (no-reply@yehja.ir)', category: 'email', sensitive: false, description: 'آدرس فرستندهٔ ایمیل‌ها' },
+  { key: 'KAVENEGAR_API_KEY', label: 'کلید API کاوه‌نگار', category: 'sms', sensitive: true, description: 'ارسال پیامک OTP و اطلاع‌رسانی' },
+  { key: 'KAVENEGAR_TEMPLATE', label: 'قالب پیامک OTP کاوه‌نگار', category: 'sms', sensitive: false, description: 'نام قالب Verify Lookup (پیش‌فرض yehja-otp)' },
+  { key: 'SEND_SMS_HOOK_SECRET', label: 'امضای هوک ارسال پیامک Supabase', category: 'security', sensitive: true, description: 'برای اعتبارسنجی Webhook ارسال پیامک' },
+  { key: 'ZIBAL_MERCHANT', label: 'کد پذیرندهٔ زیبال', category: 'payment', sensitive: true, description: 'مرچنت‌کد درگاه نهایی زیبال' },
+  { key: 'ZIBAL_CALLBACK_URL', label: 'کال‌بک زیبال', category: 'payment', sensitive: false, description: 'آدرس بازگشت پس از پرداخت' },
+  { key: 'ZARINPAL_MERCHANT_ID', label: 'کلید مرچنت زرین‌پال', category: 'payment', sensitive: true, description: 'درگاه جایگزین زرین‌پال' },
+  { key: 'SNAPPAY_CLIENT_ID', label: 'اسنپ‌پی Client ID', category: 'payment', sensitive: true, description: 'درگاه اقساطی اسنپ‌پی' },
+  { key: 'SNAPPAY_CLIENT_SECRET', label: 'اسنپ‌پی Client Secret', category: 'payment', sensitive: true, description: 'درگاه اقساطی اسنپ‌پی' },
+  { key: 'DIGIPAY_CLIENT_ID', label: 'دیجی‌پی Client ID', category: 'payment', sensitive: true, description: 'درگاه اقساطی دیجی‌پی' },
+  { key: 'DIGIPAY_CLIENT_SECRET', label: 'دیجی‌پی Client Secret', category: 'payment', sensitive: true, description: 'درگاه اقساطی دیجی‌پی' },
+  { key: 'TOROBPAY_API_KEY', label: 'ترب‌پی API Key', category: 'payment', sensitive: true, description: 'درگاه اقساطی ترب‌پی' },
+  { key: 'CHABOKAN_AI_API_KEY', label: 'کلید هوش مصنوعی چابکان', category: 'ai', sensitive: true, description: 'API سازگار با OpenAI؛ کلید با sk-chbk- شروع می‌شود' },
+  { key: 'CHABOKAN_AI_BASE_URL', label: 'آدرس پایهٔ هوش مصنوعی چابکان', category: 'ai', sensitive: false, description: 'پیش‌فرض https://ai.chabokan.net/v1' },
+  { key: 'CHABOKAN_AI_MODEL', label: 'مدل هوش مصنوعی چابکان', category: 'ai', sensitive: false, description: 'مثلاً z-ai/glm-flash-latest یا openai/gpt-4o-mini' },
+  { key: 'OPENAI_API_KEY', label: 'کلید OpenAI (سازگار)', category: 'ai', sensitive: true, description: 'جایگزین اختیاری کلید چابکان' },
+  { key: 'OPENAI_BASE_URL', label: 'آدرس پایهٔ OpenAI (سازگار)', category: 'ai', sensitive: false, description: 'پیش‌فرض https://api.openai.com/v1' },
+  { key: 'OPENAI_MODEL', label: 'مدل OpenAI (سازگار)', category: 'ai', sensitive: false, description: 'مثلاً gpt-4o-mini' },
+  { key: 'SECURITY_WEBHOOK_SECRET', label: 'secret وب‌هوک امنیتی', category: 'security', sensitive: true, description: 'برای اعتبارسنجی رویدادهای امنیتی/سیستمی' },
+  { key: 'OWNER_PHONE', label: 'شمارهٔ مالک', category: 'security', sensitive: false, description: 'شمارهٔ 09163835733 مالک؛ برای مستندسازی/هماهنگی فرانت' },
+] as const
+const SECRET_KEYS: Set<string> = new Set(SECRET_REGISTRY.map((x) => x.key))
+const secretCache = new Map<string, string>()
+async function getSecret(key: string): Promise<string> {
+  if (secretCache.has(key)) return secretCache.get(key) ?? ''
+  let value = ''
+  try {
+    const r = await rest(`yehja_secrets?select=value&key=eq.${encodeURIComponent(key)}&limit=1`)
+    const rows = r.ok ? await r.json() : []
+    const dbValue = rows?.[0]?.value
+    if (typeof dbValue === 'string' && dbValue.length > 0) value = dbValue
+  } catch (e) { console.error('secret read failed', key, e) }
+  if (!value) value = Deno.env.get(key) ?? ''
+  secretCache.set(key, value)
+  return value
+}
+async function secretStatus(profileId: string | undefined) {
+  const r = await rest('yehja_secrets?select=key,value,updated_at,updated_by&limit=200')
+  const rows = (r.ok ? await r.json() : []) as { key: string; value?: string; updated_at?: string; updated_by?: string | null }[]
+  const byKey = new Map(rows.map((x) => [x.key, x]))
+  return Promise.all(SECRET_REGISTRY.map(async (item) => {
+    const row = byKey.get(item.key)
+    const envValue = Deno.env.get(item.key) ?? ''
+    const dbValue = typeof row?.value === 'string' ? row.value : ''
+    const effective = dbValue || envValue
+    const entry: Record<string, unknown> = {
+      key: item.key, label: item.label, category: item.category, sensitive: item.sensitive,
+      description: item.description, is_set: !!effective, source: dbValue ? 'supabase' : (envValue ? 'edge' : 'none'),
+      updated_at: row?.updated_at ?? null, updated_by: row?.updated_by ?? null,
+    }
+    if (!item.sensitive) entry.value = effective
+    return entry
+  }))
+}
+
+
+
+// ---------- Owner assistant (Chabokan AI / OpenAI-compatible) ----------
+type ChatMsg = { role: 'system' | 'user' | 'assistant'; content: string }
+const ASSISTANT_SYSTEM = `تو «دستیار فوق‌هوشمند مالک» فروشگاه اینترنتی «یه جا» هستی. فقط و فقط JSON معتبر برگردان؛ هیچ متن اضافه‌ای خارج از JSON ننویس.
+زبان: فارسی. لحن: محترمانه و صریح.
+قالب خروجی یکی از این سه حالت است:
+1) {"mode":"read","tool":"stats"|"orders"|"products"|"team"|"reviews"|"coupons"|"settings"|"sms_logs"|"security_events"|"content","args":{}}
+2) {"mode":"final","text":"پاسخ کوتاه و مفید","quick":["..."]}
+3) {"mode":"propose","text":"برای تأیید این تغییر...","quick":["..."],"action":{"kind":"...","title":"...","detail":"...","danger":false,"args":{}}}
+هر تغییری در داده‌ها باید حالت propose باشد؛ هرگز خودت تغییر نده. عملیات خطرناک (حذف محصول/کوپن/دیدگاه، ایمیل همگانی، تغییر secret) danger=true باشد.
+ابزارهای خواندنی را هر وقت لازم است صدا بزن (حداکثر چند دور). اگر خواست کاربر مبهم بود، با mode=final توضیح کوتاه بخواه.
+Action kinds مجاز و args:
+- update_order {id?, order_number?, status: pending|paid|processing|shipped|delivered|cancelled|refunded}
+- update_product {id?, title?, price?, stock?, is_active?, featured?}
+- product_save {id?, title, slug?, price, stock, category_id?, is_active?, featured?, salePrice?, sku?, short?, description?, specs?:[{key,value}], imageUrl?, model?, bestseller?, seoTitle?, seoDesc?}
+- product_delete {id?, title?}
+- category_save {id?, name, slug, sort_order?, is_active?}
+- category_toggle {id, is_active}
+- coupon_save {code,title?,type: percent|fixed,value,minOrderAmount?,maxDiscountAmount?,usageLimit?,expiresAt?,isActive?}
+- coupon_toggle {id?, code?, is_active}
+- coupon_delete {id?, code?}
+- review_status {id?, status: pending|approved|rejected}
+- review_delete {id?}
+- settings_patch {patch: { ...safe settings keys... }}
+- secret_update {key, value}
+- team_create {phone, first_name, last_name, password, role: admin|seller|customer}
+- team_set_blocked {id?, phone?, name?, blocked}
+- team_set_role {id?, phone?, name?, role: customer|seller|admin}
+- team_reset_password {id?, phone?, name?, password}
+- team_update_permissions {id?, phone?, name?, permissions: {reports,orders,products,products_manage,categories,coupons,reviews,content,settings,email,logs}}
+- email_send {to, subject, message}
+- email_broadcast {subject, message}
+- content_set {key: banners|faqs|pages|shippingMethods, data: array}
+اگر اطلاعات کافی نداشتی، action نساز و سؤال بپرس. داده‌های حساس (secretها) را هرگز در پاسخ نمایش نده.`
+
+const ORDER_STATUSES = new Set(['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded'])
+const SAFE_SETTINGS_KEYS = new Set(['storeName', 'storeNameEn', 'slogan', 'heroTitle', 'heroSubtitle', 'heroBadge', 'announcementBar', 'announcementEnabled', 'orderEmailNotifications', 'welcomeEmailNotifications', 'supportMobile', 'supportHoursText', 'email', 'phone', 'address', 'deliveryEstimateText', 'taxPercent', 'freeShippingThreshold', 'defaultShippingCost'])
+const PERMISSION_KEYS_LIST = ['reports', 'orders', 'products', 'products_manage', 'categories', 'coupons', 'reviews', 'content', 'settings', 'email', 'logs']
+const asObj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
+const cleanNum = (v: unknown): number | undefined => { const n = Number(v); return Number.isFinite(n) ? n : undefined }
+const cleanStr = (v: unknown, max: number): string | undefined => typeof v === 'string' ? v.trim().slice(0, max) : undefined
+const cleanBool = (v: unknown): boolean | undefined => typeof v === 'boolean' ? v : undefined
+function placedOrderFromRow(o: { id: string; order_number?: string | null; total_amount?: number | null; data?: unknown }) {
+  const d = asObj(o.data)
+  const items = Array.isArray(d.items) ? (d.items as unknown[]).map((it) => { const r = asObj(it); return { id: String(r.id ?? ''), title: String(r.title ?? '').slice(0, 180), qty: Number(r.qty ?? 1) || 1, unitPrice: Number(r.unitPrice ?? 0) || 0 } }) : []
+  return {
+    id: o.id,
+    code: String(o.order_number ?? ''),
+    subtotal: Number(d.subtotal ?? 0) || 0,
+    shippingCost: Number(d.shippingCost ?? 0) || 0,
+    shippingMethod: String(d.shippingMethod ?? ''),
+    discount: Number(d.discount ?? 0) || 0,
+    total: Number(o.total_amount ?? 0) || 0,
+    paymentProvider: 'cod',
+    status: 'pending',
+    items,
+  }
+}
+
+async function assistantReadTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+  if (name === 'stats') {
+    const [ordersRes, productsRes, pendingRes] = await Promise.all([
+      rest('yehja_orders?select=total_amount'),
+      rest('yehja_products?select=id'),
+      rest('yehja_orders?select=id&status=eq.pending'),
+    ])
+    const orders = ordersRes.ok ? await ordersRes.json() : []
+    const products = productsRes.ok ? await productsRes.json() : []
+    const pending = pendingRes.ok ? await pendingRes.json() : []
+    return { orders: orders.length, revenue: orders.reduce((sum: number, r: { total_amount?: number | null }) => sum + Number(r?.total_amount ?? 0), 0), products: products.length, pending: pending.length }
+  }
+  if (name === 'orders') {
+    const status = cleanStr(args.status, 30)
+    let path = 'yehja_orders?select=id,order_number,customer_name,customer_phone,total_amount,status,payment_status,created_at&order=created_at.desc&limit=8'
+    if (status && status !== 'all') path += '&status=eq.' + encodeURIComponent(status)
+    const r = await rest(path)
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  if (name === 'products') {
+    const q = cleanStr(args.q ?? args.query ?? args.title, 120)
+    let path = 'yehja_products?select=id,slug,title,price,stock,category_id,is_active,featured,updated_at&order=updated_at.desc&limit=10'
+    if (q) path += '&title=ilike.*' + encodeURIComponent(q) + '*'
+    const r = await rest(path)
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  if (name === 'team') {
+    const r = await rest(`yehja_users?select=${COLS}&order=created_at.desc&limit=30`)
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  if (name === 'reviews') {
+    const status = cleanStr(args.status, 20)
+    let path = 'yehja_reviews?select=id,product_id,status,rating,data,created_at&order=created_at.desc&limit=8'
+    if (status && status !== 'all') path += '&status=eq.' + encodeURIComponent(status)
+    const r = await rest(path)
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  if (name === 'coupons') {
+    const r = await rest('yehja_coupons?select=id,code,is_active,data&limit=10')
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  if (name === 'settings') {
+    const r = await rest('yehja_settings?id=eq.main&select=data,updated_at&limit=1')
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  if (name === 'sms_logs') {
+    const r = await rest('yehja_sms_logs?select=id,recipient,event,status,created_at&order=created_at.desc&limit=5')
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  if (name === 'security_events') {
+    const r = await rest('yehja_security_events?select=id,event_type,severity,created_at&order=created_at.desc&limit=5')
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  if (name === 'content') {
+    const r = await rest('yehja_misc?key=in.(banners,faqs,pages,shippingMethods)&select=key,data,updated_at')
+    return r.ok ? await r.json() : { error: 'rest failure ' + r.status }
+  }
+  return { error: 'unknown read tool' }
+}
+
+async function chatJson(messages: ChatMsg[]): Promise<Record<string, unknown>> {
+  const chabokanKey = await getSecret('CHABOKAN_AI_API_KEY')
+  const openaiKey = await getSecret('OPENAI_API_KEY')
+  const useChabokan = !!chabokanKey
+  const apiKey = chabokanKey || openaiKey
+  if (!apiKey) throw new Error('کلید هوش مصنوعی ثبت نشده است؛ از تب «تنظیمات ← کلیدها و سرویس‌ها» کلید چابکان را اضافه کنید.')
+  const base = ((useChabokan ? await getSecret('CHABOKAN_AI_BASE_URL') : await getSecret('OPENAI_BASE_URL')) || (useChabokan ? 'https://ai.chabokan.net/v1' : 'https://api.openai.com/v1')).replace(/\/+$/, '')
+  const model = (useChabokan ? await getSecret('CHABOKAN_AI_MODEL') : await getSecret('OPENAI_MODEL')) || (useChabokan ? 'z-ai/glm-flash-latest' : 'gpt-4o-mini')
+  const res = await fetch(base + '/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, messages, temperature: 0.2, response_format: { type: 'json_object' } }),
+  })
+  const text = await res.text()
+  let body: Record<string, unknown> = {}
+  try { body = JSON.parse(text) } catch { body = { raw: text } }
+  if (!res.ok) throw new Error('هوش مصنوعی خطا داد: ' + String((body as Record<string, unknown>)?.error ?? (body as Record<string, unknown>)?.message ?? text).slice(0, 300))
+  const content = String((((body?.choices as unknown[])?.[0] as Record<string, unknown>)?.message as Record<string, unknown>)?.content ?? '').trim()
+  if (!content) throw new Error('هوش مصنوعی پاسخ خالی داد.')
+  try { return JSON.parse(content) as Record<string, unknown> } catch {
+    const m = content.match(/\{[\s\S]*\}/)
+    if (m) return JSON.parse(m[0]) as Record<string, unknown>
+    throw new Error('پاسخ هوش مصنوعی JSON معتبر نبود.')
+  }
+}
+
+function sanitizeAssistantAction(raw: unknown): Record<string, unknown> | null {
+  const a = asObj(raw)
+  const kind = cleanStr(a.kind, 60)
+  if (!kind) return null
+  const danger = !!a.danger
+  let args: Record<string, unknown> = {}
+  if (kind === 'update_order') {
+    const status = String(a.args && (a.args as Record<string, unknown>).status || '')
+    if (!ORDER_STATUSES.has(status)) return null
+    args = { id: cleanStr(asObj(a.args).id, 120), order_number: cleanStr(asObj(a.args).order_number, 80), status }
+  } else if (kind === 'update_product') {
+    const src = asObj(a.args)
+    args = { id: cleanStr(src.id, 160), title: cleanStr(src.title, 220), price: cleanNum(src.price), stock: cleanNum(src.stock), is_active: cleanBool(src.is_active), featured: cleanBool(src.featured) }
+    Object.keys(args).forEach((k) => args[k] === undefined && delete args[k])
+  } else if (kind === 'product_save') {
+    const src = asObj(a.args)
+    const title = cleanStr(src.title, 220)
+    if (!title) return null
+    const specs = Array.isArray(src.specs) ? (src.specs as unknown[]).slice(0, 40).map((x) => asObj(x)).map((x) => ({ key: cleanStr(x.key, 80) ?? '', value: cleanStr(x.value, 300) ?? '' })).filter((x) => x.key) : undefined
+    args = { ...src, title, price: Math.max(0, Math.round(Number(src.price) || 0)), stock: Math.max(0, Math.round(Number(src.stock) || 0)), specs }
+  } else if (kind === 'product_delete') {
+    args = { id: cleanStr(asObj(a.args).id, 160), title: cleanStr(asObj(a.args).title, 220) }
+  } else if (kind === 'category_save' || kind === 'category_toggle') {
+    const src = asObj(a.args)
+    args = kind === 'category_save'
+      ? { id: cleanStr(src.id, 120), name: cleanStr(src.name, 140), slug: cleanStr(src.slug, 140), sort_order: cleanNum(src.sort_order), is_active: cleanBool(src.is_active) }
+      : { id: cleanStr(src.id, 120), is_active: !!src.is_active }
+    if (kind === 'category_save' && (!args.name || !args.slug)) return null
+    if (kind === 'category_toggle' && !args.id) return null
+  } else if (kind === 'coupon_save') {
+    const src = asObj(a.args)
+    const code = cleanStr(src.code, 40)?.toUpperCase()
+    const value = cleanNum(src.value)
+    const type = src.type === 'fixed' ? 'fixed' : 'percent'
+    if (!code || !value) return null
+    args = { code, title: cleanStr(src.title, 120) ?? code, type, value, minOrderAmount: cleanNum(src.minOrderAmount) ?? 0, maxDiscountAmount: cleanNum(src.maxDiscountAmount) ?? 0, usageLimit: cleanNum(src.usageLimit) ?? 100, expiresAt: cleanStr(src.expiresAt, 60) ?? null, isActive: src.isActive !== false }
+  } else if (kind === 'coupon_toggle' || kind === 'coupon_delete') {
+    const src = asObj(a.args)
+    args = { id: cleanStr(src.id, 120), code: cleanStr(src.code, 40)?.toUpperCase(), is_active: cleanBool(src.is_active) }
+    if (kind === 'coupon_toggle' && args.is_active === undefined) return null
+    if (!args.id && !args.code) return null
+  } else if (kind === 'review_status') {
+    const src = asObj(a.args)
+    const status = String(src.status ?? '')
+    if (!new Set(['pending', 'approved', 'rejected']).has(status)) return null
+    args = { id: cleanStr(src.id, 120), status }
+  } else if (kind === 'review_delete') {
+    args = { id: cleanStr(asObj(a.args).id, 120) }
+    if (!args.id) return null
+  } else if (kind === 'settings_patch') {
+    const patch = asObj(asObj(a.args).patch)
+    const clean: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(patch)) { if (SAFE_SETTINGS_KEYS.has(k)) clean[k] = typeof v === 'string' ? v.slice(0, 500) : typeof v === 'number' ? v : typeof v === 'boolean' ? v : undefined }
+    Object.keys(clean).forEach((k) => clean[k] === undefined && delete clean[k])
+    if (Object.keys(clean).length === 0) return null
+    args = { patch: clean }
+  } else if (kind === 'secret_update') {
+    const src = asObj(a.args)
+    const key = cleanStr(src.key, 120)
+    if (!key || !SECRET_KEYS.has(key)) return null
+    args = { key, value: typeof src.value === 'string' ? src.value.slice(0, 4000) : '' }
+    if (!args.value) return null
+  } else if (kind === 'team_create') {
+    const src = asObj(a.args)
+    const phone = cleanStr(src.phone, 30)
+    const fn = cleanStr(src.first_name, 80) ?? ''
+    const ln = cleanStr(src.last_name, 80) ?? ''
+    const password = typeof src.password === 'string' ? src.password.slice(0, 128) : ''
+    const role = new Set(['admin', 'seller', 'customer']).has(String(src.role)) ? String(src.role) : null
+    if (!phone || (!fn && !ln) || password.length < 6 || !role) return null
+    args = { phone, first_name: fn, last_name: ln, password, role }
+  } else if (kind === 'team_set_blocked' || kind === 'team_set_role' || kind === 'team_reset_password' || kind === 'team_update_permissions') {
+    const src = asObj(a.args)
+    args = { id: cleanStr(src.id, 120), phone: cleanStr(src.phone, 30), name: cleanStr(src.name ?? src.query, 160) }
+    if (kind === 'team_set_blocked') args.blocked = !!src.blocked
+    if (kind === 'team_set_role') { const role = String(src.role ?? ''); if (!new Set(['customer', 'seller', 'admin']).has(role)) return null; args.role = role }
+    if (kind === 'team_reset_password') { const pw = typeof src.password === 'string' ? src.password : ''; if (pw.length < 6) return null; args.password = pw.slice(0, 128) }
+    if (kind === 'team_update_permissions') { const p = asObj(src.permissions); const clean: Record<string, boolean> = {}; for (const k of PERMISSION_KEYS_LIST) clean[k] = !!p[k]; args.permissions = clean }
+  } else if (kind === 'email_send') {
+    const src = asObj(a.args); args = { to: cleanStr(src.to, 320), subject: cleanStr(src.subject, 180), message: typeof src.message === 'string' ? src.message.slice(0, 5000) : '' }
+    if (!args.to || !args.subject || !args.message) return null
+  } else if (kind === 'email_broadcast') {
+    const src = asObj(a.args); args = { subject: cleanStr(src.subject, 180), message: typeof src.message === 'string' ? src.message.slice(0, 5000) : '' }
+    if (!args.subject || !args.message) return null
+  } else if (kind === 'content_set') {
+    const src = asObj(a.args); const key = String(src.key ?? ''); if (!new Set(['banners', 'faqs', 'pages', 'shippingMethods']).has(key)) return null
+    if (!Array.isArray(src.data)) return null
+    args = { key, data: src.data.slice(0, 300) }
+  } else return null
+  return { kind, title: cleanStr(a.title, 180) ?? kind, detail: cleanStr(a.detail, 600) ?? '', danger, args }
+}
+
 // ---------- Resend transactional email (owner-only actions + order status hooks) ----------
-const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? ''
-const RESEND_FROM = Deno.env.get('RESEND_FROM') ?? 'onboarding@resend.dev'
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const esc = (s: string) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const cleanSubject = (s: unknown) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 180)
@@ -68,11 +362,13 @@ function emailShell(title: string, bodyHtml: string): string {
 }
 
 async function sendResend(to: string[], subject: string, html: string): Promise<{ ok: boolean; id?: string; error?: string }> {
-  if (!RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY تنظیم نشده است' }
+  const resendKey = await getSecret('RESEND_API_KEY')
+  const resendFrom = (await getSecret('RESEND_FROM')) || 'onboarding@resend.dev'
+  if (!resendKey) return { ok: false, error: 'RESEND_API_KEY تنظیم نشده است' }
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
-    headers: { Authorization: 'Bearer ' + RESEND_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: 'یه جا <' + RESEND_FROM + '>', to, subject, html }),
+    headers: { Authorization: 'Bearer ' + resendKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: 'یه جا <' + resendFrom + '>', to, subject, html }),
   })
   const body = await res.json().catch(() => ({} as Record<string, unknown>))
   if (!res.ok) return { ok: false, error: String((body as Record<string, unknown>)?.message ?? (body as Record<string, unknown>)?.error ?? ('resend http ' + res.status)).slice(0, 300) }
@@ -87,6 +383,109 @@ async function logEmail(to: string, subject: string, event: string, status: stri
       headers: { Prefer: 'return=minimal' },
     })
   } catch (e) { console.error('email log failed', e) }
+}
+
+async function audit(actor: Record<string, unknown> | null | undefined, action: string, target: string | null, details?: Record<string, unknown>) {
+  try {
+    const row = {
+      id: 'aud-' + crypto.randomUUID().slice(0, 10),
+      actor_id: actor ? String(actor.id ?? '') : null,
+      actor_name: actor ? String(actor.name ?? '').slice(0, 120) : null,
+      actor_role: actor ? String(actor.role ?? '') : null,
+      action: action.slice(0, 80),
+      target: target ? String(target).slice(0, 160) : null,
+      details: details ?? {},
+    }
+    await rest('yehja_audit_logs', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=minimal' } })
+  } catch (e) { console.error('audit failed', action, e) }
+}
+
+const STORAGE_PUBLIC_PREFIX = SUPABASE_URL + '/storage/v1/object/public/review-photos/'
+
+function maskDisplayName(input: string): string {
+  const parts = String(input ?? '').trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return 'کاربر یه جا'
+  const first = parts[0].slice(0, 40)
+  const lastInitial = parts.length > 1 ? ' ' + parts[parts.length - 1].charAt(0) + '.' : ''
+  return first + lastInitial
+}
+
+// ارسال پیامک از طریق کاوه‌نگار (خط پیش‌فرض حساب)؛ نتیجه در yehja_sms_logs ثبت می‌شود
+async function sendKaveNegar(phone: string, message: string, event: string): Promise<{ ok: boolean; error?: string }> {
+  const apiKey = await getSecret('KAVENEGAR_API_KEY')
+  if (!apiKey) return { ok: false, error: 'KAVENEGAR_API_KEY تنظیم نشده است' }
+  let outcome: { ok: boolean; error?: string }
+  try {
+    const res = await fetch('https://api.kavenegar.com/v1/' + encodeURIComponent(apiKey) + '/sms/send.json?receptor=' + encodeURIComponent(phone) + '&message=' + encodeURIComponent(message))
+    if (!res.ok) outcome = { ok: false, error: 'kavenegar http ' + res.status }
+    else outcome = { ok: true }
+  } catch (e) {
+    outcome = { ok: false, error: (e as Error).message }
+  }
+  try {
+    await rest('yehja_sms_logs', { method: 'POST', body: JSON.stringify({ id: 'sms-' + crypto.randomUUID().slice(0, 10), recipient: phone, recipient_role: 'customer', event, status: outcome.ok ? 'sent' : 'failed', message: message.slice(0, 200) }), headers: { Prefer: 'return=minimal' } })
+  } catch (_) { /* best effort */ }
+  return outcome
+}
+
+// ارسال یادآوری سبد رهاشده (ایمیل + پیامک) همراه با کوپن اختصاصی یک‌بارمصرف؛ نتیجهٔ هر مورد مستقل ثبت می‌شود
+async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?: string[]): Promise<{ total: number; sent: number; failed: number }> {
+  const twoHoursAgo = new Date(Date.now() - 2 * 3600e3).toISOString()
+  const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString()
+  const cols = 'id,user_id,phone,email,name,items,subtotal,notify_count,coupon_code'
+  let path = 'yehja_abandoned_carts?select=' + cols + '&status=eq.active&item_count=gt.0&notify_count=lt.3&last_seen_at=lt.' + twoHoursAgo + '&or=(notified_at.is.null,notified_at.lt.' + weekAgo + ')&order=subtotal.desc&limit=100'
+  if (ids && ids.length > 0) {
+    path = 'yehja_abandoned_carts?select=' + cols + '&id=in.(' + ids.slice(0, 100).map(encodeURIComponent).join(',') + ')&status=eq.active&limit=100'
+  }
+  const listRes = await rest(path)
+  const carts = (listRes.ok ? await listRes.json() : []) as { id: string; user_id: string; phone: string; email: string | null; name: string | null; items: unknown; subtotal: number; notify_count: number }[]
+  const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  let sent = 0
+  let failed = 0
+  for (const cart of carts) {
+    let code = 'BACK'
+    for (let i = 0; i < 6; i++) code += CODE_ALPHABET.charAt(Math.floor(Math.random() * CODE_ALPHABET.length))
+    const expiresAt = new Date(Date.now() + 7 * 86400e3).toISOString()
+    const couponRow = {
+      id: 'cpn-' + crypto.randomUUID().slice(0, 8),
+      code,
+      is_active: true,
+      data: {
+        id: 'cpn-' + code, code, type: 'percent', value: 10, title: 'هدیه بازگشت به سبد',
+        isActive: true, expiresAt, usedCount: 0, usageLimit: 1, minOrderAmount: 0, maxDiscountAmount: 0,
+        audience: 'phone', phones: [cart.phone], maxUsesPerPhone: 1, issuedFor: 'abandoned_cart',
+      },
+    }
+    const cRes = await rest('yehja_coupons', { method: 'POST', body: JSON.stringify(couponRow), headers: { Prefer: 'return=minimal' } })
+    if (!cRes.ok) { failed++; console.error('abandoned coupon create failed', await cRes.text().catch(() => '')); continue }
+    const link = 'https://yehja.ir/checkout?restore=1'
+    const sub = Number(cart.subtotal ?? 0) || 0
+    const itemCount = Array.isArray(cart.items) ? (cart.items as unknown[]).length : 0
+    let delivered = false
+    const email = String(cart.email ?? '').trim().toLowerCase()
+    if (EMAIL_RE.test(email) && !email.endsWith('@otp.yehja.ir')) {
+      const subject = 'سبد خرید شما در یه جا هنوز منتظرته'
+      const bodyHtml =
+        '<p>سلام ' + esc(String(cart.name || 'دوست عزیز')) + '،</p>'
+        + '<p>سبد خرید شما (' + String(itemCount) + ' کالا به ارزش ' + sub.toLocaleString('fa-IR') + ' تومان) ذخیره شده و هنوز در انتظارتان است.</p>'
+        + '<p>به‌عنوان هدیه، با کد <b dir="ltr">' + esc(code) + '</b> از <b>۱۰٪ تخفیف</b> روی همین سبد استفاده کنید (یک‌بارمصرف، تا ۷ روز معتبر).</p>'
+        + '<p><a href="' + link + '" style="color:#b45309;font-weight:bold">برگشت به سبد و تکمیل خرید ←</a></p>'
+      const r = await sendResend([email], subject, emailShell(subject, bodyHtml))
+      await logEmail(email, subject, 'abandoned_cart', r.ok ? 'sent' : 'failed', r.ok ? null : r.error ?? 'unknown')
+      if (r.ok) delivered = true
+    }
+    const sms = await sendKaveNegar(cart.phone, 'یه جا: سبدت منتظرته! با کد ' + code + ' از ۱۰٪ تخفیف استفاده کن (۷ روز معتبر): ' + link, 'abandoned_cart')
+    if (sms.ok) delivered = true
+    const nowIso = new Date().toISOString()
+    await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cart.id), {
+      method: 'PATCH',
+      body: JSON.stringify({ notified_at: nowIso, notify_count: (Number(cart.notify_count) || 0) + 1, coupon_code: code, updated_at: nowIso }),
+      headers: { Prefer: 'return=minimal' },
+    }).catch(() => undefined)
+    await audit(actor, 'cart_remind', cart.id, { code, phone: cart.phone, subtotal: sub, delivered })
+    if (delivered) sent++; else failed++
+  }
+  return { total: carts.length, sent, failed }
 }
 
 const STATUS_EMAILS: Record<string, (orderNumber: string) => { subject: string; body: string }> = {
@@ -144,6 +543,51 @@ async function findProfile(userId: string) {
   const r1 = await rest(`yehja_users?select=${COLS}&auth_user_id=eq.${userId}&limit=1`)
   const rows1 = r1.ok ? await r1.json() : []
   return rows1[0] ?? null
+}
+
+// اعتبارسنجی کوپن بدون اثر جانبی — مشترک بین place_order و coupon_check
+async function couponQuote(codeRaw: string, subtotal: number, phone: string): Promise<{ ok: true; discount: number; code: string } | { ok: false; error: string }> {
+  const code = String(codeRaw || '').trim().toUpperCase()
+  if (!code) return { ok: true, discount: 0, code: '' }
+  const cRes = await rest('yehja_coupons?select=id,code,is_active,data&code=eq.' + encodeURIComponent(code) + '&limit=1')
+  const cRows = cRes.ok ? await cRes.json() : []
+  const coupon = cRows?.[0]
+  if (!coupon || coupon.is_active === false) return { ok: false, error: 'کد تخفیف نامعتبر است.' }
+  const cd = asObj(coupon.data)
+  const used = Number(cd?.usedCount ?? 0) || 0
+  const limit = Number(cd?.usageLimit ?? 0) || 0
+  if (limit > 0 && used >= limit) return { ok: false, error: 'ظرفیت این کد تخفیف تکمیل شده است.' }
+  const minOrder = Number(cd?.minOrderAmount ?? 0) || 0
+  if (subtotal < minOrder) return { ok: false, error: 'حداقل خرید برای این کد ' + minOrder.toLocaleString('en-US') + ' تومان است.' }
+  const exp = cd?.expiresAt ? Date.parse(String(cd.expiresAt)) : NaN
+  if (Number.isFinite(exp) && exp < Date.now()) return { ok: false, error: 'این کد تخفیف منقضی شده است.' }
+  const audience = String(cd?.audience ?? 'all')
+  if (audience === 'new') {
+    const prior = await rest('yehja_orders?select=id&customer_phone=eq.' + encodeURIComponent(phone) + '&status=not.in.(cancelled,refunded)&limit=1')
+    const priorRows = prior.ok ? await prior.json() : []
+    if (priorRows.length > 0) return { ok: false, error: 'این کد فقط برای اولین خرید شما معتبر است.' }
+  } else if (audience === 'phone') {
+    const phones = Array.isArray(cd?.phones) ? (cd.phones as unknown[]).map(String) : []
+    if (phones.length > 0 && !phones.includes(phone)) return { ok: false, error: 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.' }
+  }
+  const maxPerPhone = Number(cd?.maxUsesPerPhone ?? 0) || 0
+  if (maxPerPhone > 0) {
+    const usedBy = Array.isArray(cd?.usedByPhones) ? (cd.usedByPhones as unknown[]).map(String) : []
+    if (usedBy.filter((x) => x === phone).length >= maxPerPhone) return { ok: false, error: 'این کد تخفیف قبلاً برای این شماره استفاده شده است.' }
+  }
+  const ctype = cd?.type === 'fixed' ? 'fixed' : 'percent'
+  const cval = Number(cd?.value ?? 0)
+  let discount = 0
+  if (ctype === 'percent') {
+    if (!(cval >= 1 && cval <= 100)) return { ok: false, error: 'کد تخفیف نامعتبر است.' }
+    discount = Math.floor((subtotal * cval) / 100)
+    const cap = Number(cd?.maxDiscountAmount ?? 0) || 0
+    if (cap > 0) discount = Math.min(discount, cap)
+  } else {
+    if (!Number.isFinite(cval) || cval < 1000) return { ok: false, error: 'کد تخفیف نامعتبر است.' }
+    discount = Math.min(Math.round(cval), subtotal)
+  }
+  return { ok: true, discount, code }
 }
 
 async function autoProvision(userId: string, phone: string) {
@@ -263,10 +707,48 @@ Deno.serve(async (req: Request) => {
         announcementBar: str(sd.announcementBar, 200), announcementEnabled: sd.announcementEnabled !== false,
         freeShippingThreshold: Number(sd.freeShippingThreshold ?? 0) || 0,
         defaultShippingCost: Number(sd.defaultShippingCost ?? 0) || 0,
+        analytics: {
+          gtmId: str(sd.analyticsGtmId, 40),
+          ga4Id: str(sd.analyticsGa4Id, 40),
+          metaPixelId: str(sd.analyticsMetaPixelId, 40),
+          clarityId: str(sd.analyticsClarityId, 40),
+          consentRequired: sd.analyticsConsentRequired !== false,
+        },
         faqs: arr('faqs', 40),
         shippingMethods: arr('shippingMethods', 12),
       },
     })
+  }
+
+  // دیدگاه‌های تأییدشدهٔ یک محصول — عمومی و فقط خواندنی؛ اطلاعات حساس کاربر برگردانده نمی‌شود
+  if (action === 'reviews_list_public' && req.method === 'GET') {
+    const pid = cleanStr(url.searchParams.get('productId'), 120)
+    if (!pid) return json({ error: 'productId is required' }, 400)
+    const r = await rest('yehja_reviews?select=id,rating,data,created_at&product_id=eq.' + encodeURIComponent(pid) + '&status=eq.approved&order=created_at.desc&limit=30')
+    const rows = (r.ok ? await r.json() : []) as { id: string; rating: number; data: Record<string, unknown> | null; created_at: string }[]
+    const reviews = rows.map((x) => {
+      const d = asObj(x.data)
+      const photos = Array.isArray(d.photos) ? (d.photos as unknown[]).filter((u): u is string => typeof u === 'string' && u.startsWith(STORAGE_PUBLIC_PREFIX)).slice(0, 4) : []
+      return {
+        id: x.id,
+        rating: Number(x.rating ?? 0) || 0,
+        title: String(d.title ?? '').slice(0, 140),
+        body: String(d.body ?? d.comment ?? '').slice(0, 2000),
+        photos,
+        userName: String(d.userName ?? 'کاربر یه جا').slice(0, 60),
+        verifiedPurchase: !!d.verifiedPurchase,
+        created_at: x.created_at,
+      }
+    })
+    return json({ reviews })
+  }
+
+  // اجرای خودکار بازیابی سبد رهاشده — فقط با هدر secret داخلی (فراخوانی از pg_cron)
+  if (action === 'abandoned_cart_run' && req.method === 'POST') {
+    const cronSecret = await getSecret('ABANDONED_CART_CRON_SECRET')
+    if (!cronSecret || req.headers.get('x-cron-secret') !== cronSecret) return json({ error: 'forbidden' }, 403)
+    const result = await processAbandonedCarts(null)
+    return json({ ok: true, ...result })
   }
 
   let authRes: { error?: Response; user?: { id: string }; phone?: string; profile?: Record<string, unknown>; token?: string }
@@ -336,6 +818,145 @@ Deno.serve(async (req: Request) => {
       await logEmail(oe, subject, ev, r.ok ? 'sent' : 'failed', r.ok ? null : r.error)
       if (!r.ok) return json({ sent: false, reason: 'send_failed', error: r.error ?? null })
       return json({ sent: true })
+    }
+
+    // ---------------- self-service: ثبت دیدگاه و آپلود عکس (هر کاربر واردشده) ----------------
+    if (action === 'review_photo_upload' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl : ''
+      const match = dataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/)
+      if (!match) return json({ error: 'فرمت تصویر پشتیبانی نمی‌شود (jpeg/png/webp).' }, 400)
+      const ext = match[1] === 'jpeg' ? 'jpg' : match[1]
+      let bytes: Uint8Array
+      try { bytes = Uint8Array.from(atob(match[2]), (ch) => ch.charCodeAt(0)) } catch { return json({ error: 'دادهٔ تصویر نامعتبر است.' }, 400) }
+      if (bytes.byteLength === 0 || bytes.byteLength > 2_000_000) return json({ error: 'حجم تصویر حداکثر ۲ مگابایت است.' }, 400)
+      const key = 'rev-' + crypto.randomUUID() + '.' + ext
+      const up = await fetch(`${SUPABASE_URL}/storage/v1/object/review-photos/${key}`, {
+        method: 'POST',
+        headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'image/' + match[1], 'x-upsert': 'false' },
+        body: bytes.buffer as ArrayBuffer,
+      })
+      if (!up.ok) { console.error('review photo upload failed', up.status, await up.text().catch(() => '')); return json({ error: 'بارگذاری تصویر ناموفق بود.' }, 502) }
+      return json({ url: STORAGE_PUBLIC_PREFIX + key })
+    }
+    if (action === 'review_submit' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const productId = cleanStr(body?.productId, 120)
+      if (!productId) return json({ error: 'productId required' }, 400)
+      const rating = Math.floor(Number(body?.rating))
+      if (!Number.isFinite(rating) || rating < 1 || rating > 5) return json({ error: 'امتیاز باید بین ۱ تا ۵ باشد.' }, 400)
+      const title = cleanStr(body?.title, 140)
+      const reviewBody = cleanStr(body?.body, 2000)
+      if (!title || !reviewBody) return json({ error: 'عنوان و متن دیدگاه الزامی است.' }, 400)
+      const photos = Array.isArray(body?.photos) ? (body.photos as unknown[]).filter((u): u is string => typeof u === 'string' && u.startsWith(STORAGE_PUBLIC_PREFIX)).slice(0, 4) : []
+      const pRes = await rest('yehja_products?select=id&id=eq.' + encodeURIComponent(productId) + '&limit=1')
+      const pRows = pRes.ok ? await pRes.json() : []
+      if (pRows.length !== 1) return json({ error: 'این محصول پیدا نشد.' }, 404)
+      // راستی‌آزمایی خرید: سفارش‌های غیرلغو این شماره که شامل این محصول هستند
+      let verifiedPurchase = false
+      try {
+        const oRes = await rest('yehja_orders?select=data&customer_phone=eq.' + encodeURIComponent(phone) + '&status=not.in.(cancelled,refunded)&order=created_at.desc&limit=50')
+        const orders = (oRes.ok ? await oRes.json() : []) as { data: Record<string, unknown> | null }[]
+        verifiedPurchase = orders.some((o) => Array.isArray(o?.data?.items) && (o.data!.items as { id?: unknown }[]).some((it) => String(it?.id ?? '') === productId))
+      } catch (e) { console.error('verified purchase check failed', e) }
+      const displayName = maskDisplayName(String(profile.first_name || profile.last_name ? (String(profile.first_name ?? '') + ' ' + String(profile.last_name ?? '')).trim() : String(profile.name ?? '')))
+      const row = {
+        id: 'rev-' + crypto.randomUUID().slice(0, 10),
+        product_id: productId,
+        status: 'pending',
+        rating,
+        data: { title, body: reviewBody, photos, verifiedPurchase, userName: displayName, userId: String(profile.id) },
+        created_at: new Date().toISOString(),
+      }
+      const iRes = await rest('yehja_reviews', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=minimal' } })
+      if (!iRes.ok) throw new Error('review insert failed: ' + iRes.status)
+      await audit(profile, 'review_submit', productId, { rating, photos: photos.length, verifiedPurchase })
+      return json({ ok: true })
+    }
+
+    // ---------------- self-service: سبد رهاشده (همگام‌سازی/بازیابی) ----------------
+    if (action === 'cart_sync' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const rawItems = Array.isArray(body?.items) ? (body.items as unknown[]) : []
+      const qtyById = new Map<string, number>()
+      for (const raw of rawItems) {
+        const it = asObj(raw)
+        const id = cleanStr(it.id, 120)
+        const qty = Math.floor(Number(it.qty))
+        if (!id || !Number.isFinite(qty) || qty < 1 || qty > 99) continue
+        qtyById.set(id, (qtyById.get(id) ?? 0) + qty)
+      }
+      if (qtyById.size === 0) {
+        await rest('yehja_abandoned_carts?user_id=eq.' + encodeURIComponent(String(profile.id)), { method: 'DELETE' }).catch(() => undefined)
+        return json({ ok: true, cleared: true })
+      }
+      const ids = [...qtyById.keys()]
+      const pRes = await rest('yehja_products?select=id,title,price,data&id=in.(' + ids.map(encodeURIComponent).join(',') + ')')
+      const pRows = (pRes.ok ? await pRes.json() : []) as { id: string; title: string; price: number; data: Record<string, unknown> | null }[]
+      const byId = new Map(pRows.map((r) => [r.id, r]))
+      let subtotal = 0
+      const items: { id: string; title: string; qty: number; unitPrice: number }[] = []
+      for (const [id, qty] of qtyById) {
+        const p = byId.get(id)
+        if (!p) continue
+        const d = asObj(p.data)
+        const sale = Number(d?.salePrice)
+        const priceN = Math.max(0, Math.round(Number(p.price) || 0))
+        const unit = Number.isFinite(sale) && sale > 0 && sale < priceN ? Math.round(sale) : priceN
+        subtotal += unit * qty
+        items.push({ id, title: String(p.title).slice(0, 180), qty, unitPrice: unit })
+      }
+      const itemCount = items.reduce((a, b) => a + b.qty, 0)
+      const fingerprint = items.map((i) => i.id + ':' + i.qty).join(',')
+      const exRes = await rest('yehja_abandoned_carts?select=items,notify_count&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&limit=1')
+      const exRows = exRes.ok ? await exRes.json() : []
+      const existing = exRows?.[0] as { items?: { id?: unknown; qty?: unknown }[] } | undefined
+      const exFingerprint = Array.isArray(existing?.items) ? (existing!.items as { id?: unknown; qty?: unknown }[]).map((i) => String(i?.id ?? '') + ':' + Math.max(1, Math.floor(Number(i?.qty) || 1))).join(',') : null
+      const changed = exFingerprint !== fingerprint
+      const nowIso = new Date().toISOString()
+      if (existing) {
+        const patch: Record<string, unknown> = { items, item_count: itemCount, subtotal, status: 'active', last_seen_at: nowIso, updated_at: nowIso }
+        if (changed) { patch.notify_count = 0; patch.notified_at = null; patch.coupon_code = null }
+        const up = await rest('yehja_abandoned_carts?user_id=eq.' + encodeURIComponent(String(profile.id)), {
+          method: 'PATCH', body: JSON.stringify(patch), headers: { Prefer: 'return=minimal' },
+        })
+        if (!up.ok) throw new Error('cart sync failed: ' + up.status)
+        return json({ ok: true })
+      }
+      const row = {
+        id: 'cart-' + crypto.randomUUID().slice(0, 10),
+        user_id: String(profile.id),
+        phone,
+        email: typeof profile.email === 'string' ? profile.email : null,
+        name: String(profile.name ?? '').slice(0, 120),
+        items,
+        item_count: itemCount,
+        subtotal,
+        status: 'active',
+        last_seen_at: nowIso,
+        notify_count: 0,
+        notified_at: null,
+        coupon_code: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      }
+      const up = await rest('yehja_abandoned_carts', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=minimal' } })
+      if (!up.ok) throw new Error('cart sync failed: ' + up.status)
+      return json({ ok: true })
+    }
+    if (action === 'cart_clear' && req.method === 'POST') {
+      await rest('yehja_abandoned_carts?user_id=eq.' + encodeURIComponent(String(profile.id)), { method: 'DELETE' }).catch(() => undefined)
+      return json({ ok: true })
+    }
+    if (action === 'cart_my' && req.method === 'GET') {
+      const r = await rest('yehja_abandoned_carts?select=items&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&limit=1')
+      const rows = (r.ok ? await r.json() : []) as { items: { id?: unknown; qty?: unknown }[] | null }[]
+      const raw = Array.isArray(rows?.[0]?.items) ? rows[0].items! : []
+      const items = raw.map((it) => ({ id: String(it?.id ?? ''), qty: Math.max(1, Math.floor(Number(it?.qty) || 1)) })).filter((x) => x.id).slice(0, 30)
+      return json({ items })
     }
 
     // ---------------- self-service profile (any signed-in user) ----------------
@@ -425,21 +1046,247 @@ Deno.serve(async (req: Request) => {
       return json({ orders })
     }
 
+    // ---------------- self-service: place order (server-validated price/stock/coupon) ----------------
+    if (action === 'place_order' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const idem = cleanStr(body?.idempotencyKey, 80) ?? ''
+      if (idem) {
+        const ex = await rest(`yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&limit=1`)
+        const exRows = ex.ok ? await ex.json() : []
+        const o = exRows?.[0]
+        if (o) return json({ ok: true, deduplicated: true, order: placedOrderFromRow(o) })
+      }
+      const addressLine = cleanStr(body?.addressLine, 500)
+      if (!addressLine || addressLine.length < 5) return json({ error: 'نشانی تحویل الزامی است.' }, 400)
+      const note = cleanStr(body?.note, 500) ?? ''
+      const shippingMethodId = cleanStr(body?.shippingMethodId, 80) ?? ''
+      const couponCode = cleanStr(body?.couponCode, 32)?.toUpperCase() ?? ''
+      const rawItems = Array.isArray(body?.items) ? body.items as unknown[] : []
+      if (rawItems.length === 0 || rawItems.length > 30) return json({ error: 'سبد خرید خالی است.' }, 400)
+      const qtyById = new Map<string, number>()
+      for (const raw of rawItems) {
+        const it = asObj(raw)
+        const id = cleanStr(it.id, 120)
+        const qty = Math.floor(Number(it.qty))
+        if (!id || !Number.isFinite(qty) || qty < 1 || qty > 99) return json({ error: 'آیتم نامعتبر در سبد خرید.' }, 400)
+        qtyById.set(id, (qtyById.get(id) ?? 0) + qty)
+      }
+      const ids = [...qtyById.keys()]
+      const pRes = await rest('yehja_products?select=id,title,price,stock,is_active,data&id=in.(' + ids.map(encodeURIComponent).join(',') + ')')
+      const pRows = (pRes.ok ? await pRes.json() : []) as { id: string; title: string; price: number; stock: number; is_active: boolean; data: Record<string, unknown> | null }[]
+      const byId = new Map(pRows.map((r) => [r.id, r]))
+      if (ids.some((id) => !byId.has(id))) return json({ error: 'برخی کالاها دیگر موجود نیستند.' }, 400)
+      const lines: { id: string; title: string; qty: number; unitPrice: number }[] = []
+      let subtotal = 0
+      for (const [id, qty] of qtyById) {
+        const p = byId.get(id)!
+        if (!p.is_active) return json({ error: '«' + String(p.title).slice(0, 80) + '» در حال حاضر غیرفعال است.' }, 400)
+        const d = asObj(p.data)
+        const sale = Number(d?.salePrice)
+        const priceN = Math.max(0, Math.round(Number(p.price) || 0))
+        const unitPrice = Number.isFinite(sale) && sale > 0 && sale < priceN ? Math.round(sale) : priceN
+        lines.push({ id, title: String(p.title).slice(0, 180), qty, unitPrice })
+        subtotal += unitPrice * qty
+      }
+      // coupon (optional) — fully validated server-side; client amounts are never trusted
+      let discount = 0
+      let appliedCoupon = ''
+      if (couponCode) {
+        const q = await couponQuote(couponCode, subtotal, phone)
+        if (!q.ok) return json({ error: q.error }, 400)
+        discount = q.discount
+        appliedCoupon = q.code
+      }
+      // shipping — read from misc/settings on the server; client values are ignored
+      const [miscRes, setRes] = await Promise.all([
+        rest('yehja_misc?key=eq.shippingMethods&select=data&limit=1'),
+        rest('yehja_settings?id=eq.main&select=data&limit=1'),
+      ])
+      const shipRows = miscRes.ok ? await miscRes.json() : []
+      const methods = Array.isArray(shipRows?.[0]?.data) ? shipRows[0].data as unknown[] : []
+      const setRows = setRes.ok ? await setRes.json() : []
+      const sd = asObj(setRows?.[0]?.data)
+      const freeThreshold = Number(sd?.freeShippingThreshold ?? 0) || 0
+      let shippingCost = Number(sd?.defaultShippingCost ?? 0) || 0
+      let shippingName = 'ارسال استاندارد فروشگاه یه جا'
+      if (shippingMethodId) {
+        const m = methods.map(asObj).find((x) => String(x.id ?? '') === shippingMethodId && x.isActive !== false)
+        if (m) { shippingCost = Math.max(0, Math.round(Number(m.cost) || 0)); shippingName = String(m.title ?? shippingName).slice(0, 120) }
+      }
+      if (freeThreshold > 0 && (subtotal - discount) >= freeThreshold) shippingCost = 0
+      const total = Math.max(0, subtotal - discount + shippingCost)
+      // atomic stock decrement with compensation on failure
+      const decremented: { id: string; qty: number }[] = []
+      for (const [id, qty] of qtyById) {
+        const r = await rest('rpc/yehja_decrement_stock', { method: 'POST', body: JSON.stringify({ p_id: id, p_qty: qty }) })
+        const ok = r.ok ? (await r.json()) === true : false
+        if (!ok) {
+          for (const d of decremented) {
+            await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
+          }
+          const title = String(byId.get(id)?.title ?? 'محصول').slice(0, 80)
+          return json({ error: 'موجودی «' + title + '» کافی نیست.' }, 409)
+        }
+        decremented.push({ id, qty })
+      }
+      const nowIso = new Date().toISOString()
+      const orderId = 'o-' + crypto.randomUUID().slice(0, 12)
+      const code = 'YHJ-' + Math.floor(100000 + Math.random() * 900000)
+      const row = {
+        id: orderId,
+        order_number: code,
+        user_id: String(profile.id),
+        customer_name: String(profile.name ?? '').slice(0, 120),
+        customer_phone: phone,
+        total_amount: total,
+        payment_provider: 'cod',
+        payment_status: 'pending',
+        status: 'pending',
+        data: {
+          items: lines, subtotal, shippingCost, shippingMethod: shippingName, shippingMethodId,
+          discount, couponCode: appliedCoupon || null, addressLine, note,
+          ...(idem ? { idempotencyKey: idem } : {}),
+          createdAt: Date.now(),
+          note_internal: 'پرداخت هنگام تحویل — تأیید نهایی بعد از دریافت وجه توسط تیم یه جا',
+        },
+        created_at: nowIso,
+        updated_at: nowIso,
+      }
+      const iRes = await rest('yehja_orders', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=representation' } })
+      const iRows = iRes.ok ? await iRes.json() : []
+      if (!iRes.ok || iRows.length !== 1) {
+        if (idem) {
+          const ex = await rest(`yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&limit=1`)
+          const exRows = ex.ok ? await ex.json() : []
+          const o = exRows?.[0]
+          if (o) {
+            for (const d of decremented) {
+              await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
+            }
+            return json({ ok: true, deduplicated: true, order: placedOrderFromRow(o) })
+          }
+        }
+        for (const d of decremented) {
+          await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
+        }
+        throw new Error('order insert failed: ' + iRes.status)
+      }
+      await audit(profile, 'order_place', orderId, { code, total, items: lines.length, coupon: appliedCoupon || null })
+      if (appliedCoupon) {
+        try { await rest('rpc/yehja_bump_coupon', { method: 'POST', body: JSON.stringify({ p_code: appliedCoupon }) }) } catch { /* best effort */ }
+        try {
+          const cR = await rest('yehja_coupons?select=data&code=eq.' + encodeURIComponent(appliedCoupon) + '&limit=1')
+          const cRows = cR.ok ? await cR.json() : []
+          const cd2 = asObj(cRows?.[0]?.data)
+          const usedBy = Array.isArray(cd2?.usedByPhones) ? (cd2.usedByPhones as unknown[]).map(String) : []
+          if (!usedBy.includes(phone)) {
+            await rest('yehja_coupons?code=eq.' + encodeURIComponent(appliedCoupon), {
+              method: 'PATCH',
+              body: JSON.stringify({ data: { ...cd2, usedByPhones: [...usedBy, phone].slice(-1000) } }),
+              headers: { Prefer: 'return=minimal' },
+            })
+          }
+        } catch (e) { console.error('coupon usedByPhones update failed', e) }
+      }
+      try {
+        await rest('yehja_abandoned_carts?user_id=eq.' + encodeURIComponent(String(profile.id)), {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'ordered', updated_at: new Date().toISOString() }),
+          headers: { Prefer: 'return=minimal' },
+        })
+      } catch { /* best effort */ }
+      // کد خوشامدگویی یک‌بارمصرف برای اولین خرید این شماره (۱۰٪، ۱۴ روز، یک‌بارمصرف)
+      let welcomeCode: string | null = null
+      try {
+        const firstRes = await rest('yehja_orders?select=id&customer_phone=eq.' + encodeURIComponent(phone) + '&status=not.in.(cancelled,refunded)&limit=2')
+        const firstRows = firstRes.ok ? await firstRes.json() : []
+        if (Array.isArray(firstRows) && firstRows.length === 1) {
+          const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+          let wc = 'WELCOME'
+          for (let i = 0; i < 6; i++) wc += CODE_ALPHABET.charAt(Math.floor(Math.random() * CODE_ALPHABET.length))
+          const expiresAt = new Date(Date.now() + 14 * 86400e3).toISOString()
+          const couponRow = {
+            id: 'cpn-' + crypto.randomUUID().slice(0, 8),
+            code: wc,
+            is_active: true,
+            data: {
+              id: 'cpn-' + wc, code: wc, type: 'percent', value: 10, title: 'هدیه اولین خرید',
+              isActive: true, expiresAt, usedCount: 0, usageLimit: 1, minOrderAmount: 0, maxDiscountAmount: 0,
+              audience: 'phone', phones: [phone], maxUsesPerPhone: 1, issuedFor: 'first_purchase',
+            },
+          }
+          const cRes = await rest('yehja_coupons', { method: 'POST', body: JSON.stringify(couponRow), headers: { Prefer: 'return=minimal' } })
+          if (cRes.ok) {
+            welcomeCode = wc
+            await audit(profile, 'welcome_coupon_issued', orderId, { code: wc, phone })
+            const email = String(profile.email ?? '').trim().toLowerCase()
+            if (EMAIL_RE.test(email) && !email.endsWith('@otp.yehja.ir')) {
+              const subject = 'هدیه اولین خرید شما از یه جا'
+              const bodyHtml =
+                '<p>سلام ' + esc(String(profile.first_name || profile.name || 'دوست عزیز')) + '،</p>'
+                + '<p>از اولین خریدتان ممنونیم! به‌عنوان هدیه، با کد <b dir="ltr">' + esc(wc) + '</b> از <b>۱۰٪ تخفیف</b> خرید بعدی استفاده کنید (یک‌بارمصرف، تا ۱۴ روز معتبر).</p>'
+                + '<p>یه جا — همه‌چیز، یک‌جا</p>'
+              const r = await sendResend([email], subject, emailShell(subject, bodyHtml))
+              await logEmail(email, subject, 'welcome_coupon', r.ok ? 'sent' : 'failed', r.ok ? null : r.error ?? 'unknown')
+            }
+            await sendKaveNegar(phone, 'یه جا: از اولین خریدت ممنونیم! با کد ' + wc + '، ۱۰٪ تخفیف روی خرید بعدی (یک‌بارمصرف، ۱۴ روز معتبر).', 'first_purchase')
+          } else {
+            console.error('welcome coupon create failed', await cRes.text().catch(() => ''))
+          }
+        }
+      } catch (e) { console.error('welcome coupon failed', e) }
+      return json({ ok: true, order: { id: orderId, code, subtotal, shippingCost, shippingMethod: shippingName, discount, total, paymentProvider: 'cod', status: 'pending', items: lines.map((l) => ({ id: l.id, title: l.title, qty: l.qty, unitPrice: l.unitPrice })) }, welcomeCode })
+    }
+
+    // ---------------- self-service: استعلام کد تخفیف (برای نمایش تخفیف قبل از ثبت سفارش) ----------------
+    if (action === 'coupon_check' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const code = cleanStr(body?.code, 32) ?? ''
+      const subtotal = Math.max(0, Math.round(Number(body?.subtotal) || 0))
+      if (!code) return json({ error: 'کد تخفیف را وارد کنید.' }, 400)
+      const q = await couponQuote(code, subtotal, phone)
+      if (!q.ok) return json({ error: q.error }, 400)
+      return json({ ok: true, code: q.code, discount: q.discount })
+    }
+
     // ---------------- management (role-aware) ----------------
     const role = String(profile?.role ?? 'customer')
     const isOwner = role === 'owner'
     const isAdmin = isOwner || role === 'admin'
     const isSeller = role === 'seller'
     if (!isOwner && !isAdmin && !isSeller) return json({ error: 'forbidden' }, 403)
-    const TEAM_ACTIONS = new Set(['team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password'])
+    const PERMISSION_KEYS = ['reports', 'orders', 'products', 'products_manage', 'categories', 'coupons', 'reviews', 'content', 'settings', 'email', 'logs'] as const
+    const DEFAULT_PERMS: Record<string, string[]> = {
+      admin: ['reports', 'orders', 'products', 'products_manage', 'categories', 'coupons', 'reviews', 'content', 'settings', 'email', 'logs'],
+      seller: ['orders', 'products'],
+      customer: [],
+    }
+    const permRes = await rest(`yehja_user_permissions?select=permissions&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`)
+    const permRows = permRes.ok ? await permRes.json() : []
+    const permDoc = (permRows?.[0]?.permissions ?? null) as Record<string, unknown> | null
+    const can = (key: string) => isOwner || (permDoc ? permDoc[key] === true : (DEFAULT_PERMS[role] ?? []).includes(key))
+    const TEAM_ACTIONS = new Set(['team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password', 'team_update_permissions'])
     if (TEAM_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
-    const OWNER_ONLY = new Set(['misc_get', 'misc_set', 'settings_get', 'settings_patch', 'sms_logs_list', 'security_events_list', 'email_status', 'email_send', 'email_broadcast', 'email_broadcast_count', 'email_logs_list'])
-    if (OWNER_ONLY.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
-    const ADMIN_STORE = new Set(['categories_list', 'category_save', 'category_toggle', 'coupons_list', 'coupon_save', 'coupon_toggle', 'coupon_delete', 'reviews_list', 'review_set_status', 'review_delete'])
-    if (ADMIN_STORE.has(action) && !isAdmin) return json({ error: 'forbidden: staff only' }, 403)
+    const SECRETS_ACTIONS = new Set(['secrets_list', 'secrets_update', 'secrets_clear'])
+    if (SECRETS_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
+    const PERM_ACTIONS: Record<string, string> = {
+      misc_get: 'content', misc_set: 'content',
+      settings_get: 'settings', settings_patch: 'settings',
+      sms_logs_list: 'logs', security_events_list: 'logs',
+      email_status: 'email', email_send: 'email', email_broadcast: 'email', email_broadcast_count: 'email', email_logs_list: 'email',
+      categories_list: 'categories', category_save: 'categories', category_toggle: 'categories',
+      coupons_list: 'coupons', coupon_save: 'coupons', coupon_toggle: 'coupons', coupon_delete: 'coupons',
+      reviews_list: 'reviews', review_set_status: 'reviews', review_delete: 'reviews',
+      audit_logs_list: 'logs',
+      carts_abandoned_list: 'orders', cart_remind: 'orders',
+      stats: 'reports', orders: 'orders', update_order: 'orders', update_order_data: 'orders',
+      products: 'products', update_product: 'products', product_save: 'products_manage', product_delete: 'products_manage',
+    }
+    if (action in PERM_ACTIONS && !can(PERM_ACTIONS[action])) return json({ error: 'forbidden: missing permission ' + PERM_ACTIONS[action] }, 403)
 
     if (req.method === 'GET' && action === 'stats') {
-      if (!isAdmin) return json({ error: 'forbidden' }, 403)
       const [ordersRes, productsRes, pendingRes] = await Promise.all([
         rest('yehja_orders?select=total_amount'),
         rest('yehja_products?select=id'),
@@ -480,6 +1327,25 @@ Deno.serve(async (req: Request) => {
         headers: { Prefer: 'return=minimal' },
       })
       if (!res.ok) throw new Error('rest failure: ' + res.status)
+      // لغو پرداخت‌ناموفق/لغو سفارش پیش از ارسال: موجودی رزروشده به انبار برمی‌گردد
+      if (String(body.status) === 'cancelled' && !['cancelled', 'refunded', 'shipped', 'delivered'].includes(prevStatus)) {
+        try {
+          const oRes = await rest('yehja_orders?select=data&id=eq.' + oid + '&limit=1')
+          const oRows = oRes.ok ? await oRes.json() : []
+          const items = Array.isArray(oRows?.[0]?.data?.items) ? (oRows[0].data.items as { id?: unknown; qty?: unknown }[]) : []
+          let restocked = 0
+          for (const it of items) {
+            const pid = String(it?.id ?? '')
+            const qty = Math.max(0, Math.floor(Number(it?.qty) || 0))
+            if (pid && qty > 0) {
+              await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: pid, p_qty: qty }) }).catch(() => undefined)
+              restocked += 1
+            }
+          }
+          await audit(profile, 'order_restock', String(body.id), { items: restocked, from: prevStatus })
+        } catch (e) { console.error('restock on cancel failed', e) }
+      }
+      await audit(profile, 'order_status', String(body.id), { from: prevStatus, to: String(body.status) })
       if (prevStatus !== String(body.status)) await maybeSendOrderEmail(String(body.id), String(body.status))
       return json({ ok: true })
     }
@@ -500,12 +1366,13 @@ Deno.serve(async (req: Request) => {
         headers: { Prefer: 'return=minimal' },
       })
       if (!res.ok) throw new Error('rest failure: ' + res.status)
+      await audit(profile, 'order_update_data', String(body.id), { trackingCode: typeof body.trackingCode === 'string', note: typeof body.note === 'string' })
       return json({ ok: true })
     }
 
     if (req.method === 'GET' && action === 'products') {
       const q = (url.searchParams.get('q') || '').trim()
-      let path = 'yehja_products?select=id,title,price,stock,category_id,is_active,featured,updated_at&order=updated_at.desc&limit=200'
+      let path = 'yehja_products?select=id,slug,title,price,stock,category_id,is_active,featured,updated_at,data&order=updated_at.desc&limit=500'
       if (q) path += '&title=ilike.*' + encodeURIComponent(q) + '*'
       const res = await rest(path)
       if (!res.ok) throw new Error('rest failure: ' + res.status)
@@ -541,7 +1408,64 @@ Deno.serve(async (req: Request) => {
         headers: { Prefer: 'return=minimal' },
       })
       if (!res.ok) throw new Error('rest failure: ' + res.status)
+      await audit(profile, 'product_update', String(body.id), { keys: Object.keys(patch) })
       return json({ ok: true })
+    }
+
+    if (req.method === 'POST' && (action === 'product_save' || action === 'product_delete')) {
+      const body = await req.json().catch(() => ({}))
+      if (action === 'product_delete') {
+        const id = s(body?.id, 120)
+        if (!id) return json({ error: 'id required' }, 400)
+        const res = await rest('yehja_products?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } })
+        const rows = res.ok ? await res.json() : []
+        if (!res.ok || rows.length !== 1) throw new Error('product delete failed: ' + res.status)
+        await audit(profile, 'product_delete', id)
+        return json({ ok: true })
+      }
+      const title = s(body?.title, 220)
+      if (!title) return json({ error: 'نام محصول لازم است.' }, 400)
+      const incomingSlug = s(body?.slug, 160)
+      const slugOk = incomingSlug ? /^[a-z0-9][a-z0-9-]{1,150}[a-z0-9]$/.test(incomingSlug) : true
+      if (!slugOk) return json({ error: 'slug فقط حروف کوچک انگلیسی، عدد و خط تیره است.' }, 400)
+      const id = s(body?.id, 120) || ('prod-' + crypto.randomUUID().slice(0, 8))
+      const price = Math.max(0, Math.round(Number(body?.price) || 0))
+      if (price < 1000) return json({ error: 'قیمت باید حداقل ۱۰۰۰ تومان باشد.' }, 400)
+      const stock = Math.max(0, Math.round(Number(body?.stock) || 0))
+      const categoryId = s(body?.category_id, 80) ?? null
+      const featured = typeof body?.featured === 'boolean' ? body.featured : false
+      const isActive = typeof body?.is_active === 'boolean' ? body.is_active : true
+      const existingRes = await rest(`yehja_products?select=data,slug,created_at&id=eq.${encodeURIComponent(id)}&limit=1`)
+      const existingRows = existingRes.ok ? await existingRes.json() : []
+      const existing = existingRows[0] ?? null
+      const dataIn = body?.data && typeof body.data === 'object' && !Array.isArray(body.data) ? body.data as Record<string, unknown> : {}
+      const mergedData = { ...(existing?.data ?? {}), ...dataIn, listPrice: price, createdAt: Number((existing?.data ?? {}).createdAt ?? Date.now()) }
+      const salePrice = Number(body?.salePrice ?? dataIn?.salePrice ?? 0)
+      if (Number.isFinite(salePrice) && salePrice > 0 && salePrice < price) mergedData['salePrice'] = Math.round(salePrice)
+      else delete mergedData['salePrice']
+      const sku = s(body?.sku, 80) ?? s((dataIn as Record<string, unknown>)?.sku, 80) ?? String(existing?.slug ?? id).toUpperCase()
+      mergedData['sku'] = sku
+      const row = {
+        id,
+        slug: incomingSlug || String(existing?.slug ?? '') || id.replace(/[^a-z0-9-]/gi, '-').toLowerCase(),
+        title,
+        price,
+        stock,
+        category_id: categoryId,
+        is_active: isActive,
+        featured,
+        data: mergedData,
+        updated_at: new Date().toISOString(),
+      }
+      const res = await rest('yehja_products?on_conflict=id', {
+        method: 'POST',
+        body: JSON.stringify(row),
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('product save failed: ' + res.status)
+      await audit(profile, existing ? 'product_update' : 'product_create', id, { title, price, stock })
+      return json({ product: rows[0] })
     }
 
     // ---------------- team management (owner only) ----------------
@@ -549,8 +1473,12 @@ Deno.serve(async (req: Request) => {
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? '200') || 200, 1), 500)
       const res = await rest(`yehja_users?select=${COLS}&order=created_at.desc&limit=${limit}`)
       if (!res.ok) throw new Error('rest failure: ' + res.status)
-      const rows = await res.json()
-      return json({ users: (rows as Record<string, unknown>[]).map(pub) })
+      const rows = await res.json() as Record<string, unknown>[]
+      const permListRes = await rest('yehja_user_permissions?select=user_id,permissions')
+      const permRows = permListRes.ok ? await permListRes.json() : []
+      const permMap = new Map((permRows as { user_id: string; permissions: Record<string, unknown> }[]).map((x) => [x.user_id, x.permissions ?? {}]))
+      const loginPathFor = (r: string) => r === 'admin' ? '/yehja-adm-3n8f6-t2pw' : r === 'seller' ? '/yehja-sel-9m4q8-v6dk' : r === 'owner' ? '/yehja-own-7q9x2-k4vm' : '/account'
+      return json({ users: rows.map((r) => ({ ...pub(r), permissions: permMap.get(String(r.id)) ?? { ...Object.fromEntries((DEFAULT_PERMS[String(r.role ?? 'customer')] ?? []).map((k) => [k, true])) }, login_path: loginPathFor(String(r.role ?? 'customer')) })) })
     }
 
     if (action === 'team_create' && req.method === 'POST') {
@@ -586,7 +1514,16 @@ Deno.serve(async (req: Request) => {
         }).catch(() => undefined)
         return json({ error: 'ثبت پروفایل ناموفق بود؛ عملیات برگشت داده شد.' }, 500)
       }
-      return json({ user: pub(iRows[0]) })
+      const defaultPerm = Object.fromEntries((DEFAULT_PERMS[kind] ?? []).map((k) => [k, true]))
+      const pRes = await rest('yehja_user_permissions', { method: 'POST', body: JSON.stringify({ user_id: newId, permissions: defaultPerm }), headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } })
+      if (!pRes.ok) {
+        await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${newId}`, { method: 'DELETE', headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } }).catch(() => undefined)
+        await rest(`yehja_users?id=eq.${encodeURIComponent(newId)}`, { method: 'DELETE' }).catch(() => undefined)
+        return json({ error: 'ثبت دسترسی‌های پیش‌فرض ناموفق بود؛ عملیات برگشت داده شد.' }, 500)
+      }
+      await audit(profile, 'team_create', newId, { role: kind })
+      const loginPath = kind === 'admin' ? '/yehja-adm-3n8f6-t2pw' : kind === 'seller' ? '/yehja-sel-9m4q8-v6dk' : '/account'
+      return json({ user: { ...pub(iRows[0]), permissions: defaultPerm, login_path: loginPath } })
     }
 
     if (action === 'team_update' && req.method === 'POST') {
@@ -638,6 +1575,7 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('team block failed: ' + res.status)
+      await audit(profile, 'team_block', String(body.id), { blocked: body.blocked })
       return json({ user: pub(rows[0]) })
     }
 
@@ -658,6 +1596,7 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('team role failed: ' + res.status)
+      await audit(profile, 'team_role', String(body.id), { role: kind })
       return json({ user: pub(rows[0]) })
     }
 
@@ -680,7 +1619,27 @@ Deno.serve(async (req: Request) => {
         body: JSON.stringify({ password }),
       })
       if (!aRes.ok) return json({ error: 'بازنشانی رمز ناموفق بود.' }, 400)
+      await audit(profile, 'team_reset_password', String(body.id))
       return json({ ok: true })
+    }
+
+    if (action === 'team_update_permissions' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const id = s(body?.id, 64)
+      if (!id) return json({ error: 'id required' }, 400)
+      const incoming = body?.permissions
+      if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return json({ error: 'permissions object required' }, 400)
+      const clean: Record<string, boolean> = {}
+      for (const k of PERMISSION_KEYS) clean[k] = !!(incoming as Record<string, unknown>)[k]
+      const res = await rest('yehja_user_permissions?on_conflict=user_id', {
+        method: 'POST',
+        body: JSON.stringify({ user_id: id, permissions: clean, updated_at: new Date().toISOString() }),
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('permissions update failed: ' + res.status)
+      await audit(profile, 'team_permissions', String(body.id), { permissions: clean })
+      return json({ permissions: rows[0].permissions ?? clean })
     }
 
     // ---------------- store catalog: categories ----------------
@@ -708,6 +1667,7 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('category save failed: ' + res.status)
+      await audit(profile, 'category_save', id, { name, slug })
       return json({ category: rows[0] })
     }
     if (action === 'category_toggle' && req.method === 'POST') {
@@ -719,6 +1679,7 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('category toggle failed: ' + res.status)
+      await audit(profile, 'category_toggle', id, { is_active: body.is_active })
       return json({ category: rows[0] })
     }
 
@@ -750,10 +1711,15 @@ Deno.serve(async (req: Request) => {
         expiresAt = new Date(t).toISOString()
       }
       const isActive = typeof body?.isActive === 'boolean' ? body.isActive : true
+      const audience = ['all', 'new', 'phone'].includes(String(body?.audience)) ? String(body?.audience) : 'all'
+      const phones = Array.isArray(body?.phones) ? [...new Set((body.phones as unknown[]).map((x) => normalizePhone(String(x))).filter((x): x is string => !!x))].slice(0, 1000) : []
+      if (audience === 'phone' && phones.length === 0) return json({ error: 'برای کوپن شمارهٔ خاص، حداقل یک شمارهٔ معتبر وارد کنید.' }, 400)
+      const maxUsesPerPhone = Math.max(0, Math.min(100, Math.round(Number(body?.maxUsesPerPhone) || 0)))
       const readRes = await rest(`yehja_coupons?select=data&id=eq.${encodeURIComponent(id)}&limit=1`)
       const exRows = readRes.ok ? await readRes.json() : []
       const usedCount = Number(exRows?.[0]?.data?.usedCount ?? 0) || 0
-      const data = { id, code, type, title, value, isActive, expiresAt, usedCount, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc }
+      const usedByPhones = Array.isArray(exRows?.[0]?.data?.usedByPhones) ? exRows[0].data.usedByPhones : []
+      const data = { id, code, type, title, value, isActive, expiresAt, usedCount, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc, audience, phones, maxUsesPerPhone, usedByPhones }
       const res = await rest('yehja_coupons?on_conflict=id', {
         method: 'POST',
         body: JSON.stringify({ id, code, is_active: isActive, data }),
@@ -761,6 +1727,7 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('coupon save failed: ' + res.status)
+      await audit(profile, 'coupon_save', id, { code, type, value })
       return json({ coupon: rows[0] })
     }
     if (action === 'coupon_toggle' && req.method === 'POST') {
@@ -776,6 +1743,7 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('coupon toggle failed: ' + res.status)
+      await audit(profile, 'coupon_toggle', id, { is_active: body.is_active })
       return json({ coupon: rows[0] })
     }
     if (action === 'coupon_delete' && req.method === 'POST') {
@@ -785,6 +1753,7 @@ Deno.serve(async (req: Request) => {
       const res = await rest('yehja_coupons?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('coupon delete failed: ' + res.status)
+      await audit(profile, 'coupon_delete', id)
       return json({ ok: true })
     }
 
@@ -811,6 +1780,7 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('review update failed: ' + res.status)
+      await audit(profile, 'review_status', id, { status })
       return json({ review: rows[0] })
     }
     if (action === 'review_delete' && req.method === 'POST') {
@@ -820,6 +1790,7 @@ Deno.serve(async (req: Request) => {
       const res = await rest('yehja_reviews?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=representation' } })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('review delete failed: ' + res.status)
+      await audit(profile, 'review_delete', id)
       return json({ ok: true })
     }
 
@@ -842,6 +1813,7 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('misc set failed: ' + res.status)
+      await audit(profile, 'content_set', key, { items: (body.data as unknown[]).length })
       return json({ ok: true, key })
     }
 
@@ -856,9 +1828,9 @@ Deno.serve(async (req: Request) => {
       const body = await req.json().catch(() => ({}))
       const patch = body?.patch
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return json({ error: 'patch required' }, 400)
-      const STR_KEYS = ['storeName', 'slogan', 'heroTitle', 'heroSubtitle', 'heroBadge', 'announcementBar', 'supportMobile', 'supportHoursText', 'email', 'phone', 'address', 'deliveryEstimateText', 'storeNameEn']
+      const STR_KEYS = ['storeName', 'slogan', 'heroTitle', 'heroSubtitle', 'heroBadge', 'announcementBar', 'supportMobile', 'supportHoursText', 'email', 'phone', 'address', 'deliveryEstimateText', 'storeNameEn', 'analyticsGtmId', 'analyticsGa4Id', 'analyticsMetaPixelId', 'analyticsClarityId']
       const NUM_KEYS: Record<string, [number, number]> = { taxPercent: [0, 100], freeShippingThreshold: [0, 100000000], defaultShippingCost: [0, 100000000] }
-      const BOOL_KEYS = ['announcementEnabled', 'orderEmailNotifications', 'welcomeEmailNotifications']
+      const BOOL_KEYS = ['announcementEnabled', 'orderEmailNotifications', 'welcomeEmailNotifications', 'analyticsConsentRequired']
       const clean: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
         if (STR_KEYS.includes(k)) {
@@ -883,7 +1855,81 @@ Deno.serve(async (req: Request) => {
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || rows.length !== 1) throw new Error('settings patch failed: ' + res.status)
+      await audit(profile, 'settings_patch', null, { keys: Object.keys(clean) })
       return json({ settings: rows[0] })
+    }
+
+    if (action === 'audit_logs_list' && req.method === 'GET') {
+      const res = await rest('yehja_audit_logs?select=id,actor_name,actor_role,action,target,details,created_at&order=created_at.desc&limit=100')
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ logs: await res.json() })
+    }
+
+    // ---------------- مدیریت سبدهای رهاشده (دسترسی orders) ----------------
+    if (action === 'carts_abandoned_list' && req.method === 'GET') {
+      if (!isOwner && !isAdmin) return json({ error: 'forbidden' }, 403)
+      const twoHoursAgo = new Date(Date.now() - 2 * 3600e3).toISOString()
+      const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString()
+      const res = await rest('yehja_abandoned_carts?select=id,phone,name,item_count,subtotal,last_seen_at,notified_at,notify_count,coupon_code&status=eq.active&item_count=gt.0&last_seen_at=lt.' + twoHoursAgo + '&or=(notified_at.is.null,notified_at.lt.' + weekAgo + ')&notify_count=lt.3&order=subtotal.desc&limit=100')
+      if (!res.ok) throw new Error('rest failure: ' + res.status)
+      return json({ carts: await res.json() })
+    }
+    if (action === 'cart_remind' && req.method === 'POST') {
+      if (!isOwner && !isAdmin) return json({ error: 'forbidden' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const idsIn = Array.isArray(body?.ids) ? (body.ids as unknown[]).map(String).filter(Boolean).slice(0, 100) : undefined
+      const result = await processAbandonedCarts(profile, idsIn)
+      return json({ ok: true, ...result })
+    }
+
+
+    // ---------------- owner only: قیف خرید و نرخ تبدیل (۳۰/۷ روز اخیر) ----------------
+    if (action === 'conversion_funnel' && req.method === 'GET') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const since30 = new Date(Date.now() - 30 * 86400e3).toISOString()
+      const since7 = new Date(Date.now() - 7 * 86400e3).toISOString()
+      const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
+      const [oRes, cRes, pRes] = await Promise.all([
+        rest('yehja_orders?select=id,status,total_amount,created_at&created_at=gte.' + encodeURIComponent(since30) + '&limit=1000'),
+        rest('yehja_abandoned_carts?select=id,status,item_count,subtotal,created_at&created_at=gte.' + encodeURIComponent(since30) + '&limit=1000'),
+        rest('yehja_products?select=id,title,data&is_active=eq.true&limit=500'),
+      ])
+      const orders = (oRes.ok ? await oRes.json() : []) as { id: string; status: string; total_amount: number | null; created_at: string }[]
+      const carts = (cRes.ok ? await cRes.json() : []) as { id: string; status: string; item_count: number; subtotal: number; created_at: string }[]
+      const products = (pRes.ok ? await pRes.json() : []) as { id: string; title: string; data: Record<string, unknown> | null }[]
+      const bucket = <T extends { created_at: string }>(rows: T[], sinceIso: string): T[] => rows.filter((r) => r.created_at >= sinceIso)
+      const agg = (rows: { status: string; total_amount?: number | null }[]) => {
+        const active = rows.filter((r) => r.status === 'pending' || r.status === 'paid' || r.status === 'processing' || r.status === 'shipped' || r.status === 'delivered')
+        const revenue = active.reduce((s2, r) => s2 + num(r.total_amount), 0)
+        return {
+          orders: rows.length,
+          completed: rows.filter((r) => r.status === 'delivered').length,
+          cancelled: rows.filter((r) => r.status === 'cancelled' || r.status === 'refunded').length,
+          revenue,
+          avgOrder: rows.length > 0 ? Math.round(rows.reduce((s2, r) => s2 + num(r.total_amount), 0) / rows.length) : 0,
+        }
+      }
+      const cartAgg = (rows: { status: string }[]) => ({
+        synced: rows.length,
+        active: rows.filter((r) => r.status === 'active').length,
+        converted: rows.filter((r) => r.status === 'ordered').length,
+      })
+      const topProducts = products
+        .map((pr) => ({ id: pr.id, title: pr.title, sales: num(pr.data?.sales ?? pr.data?.salesCount) }))
+        .sort((a, b) => b.sales - a.sales)
+        .slice(0, 5)
+      const o30 = agg(orders)
+      const o7 = agg(bucket(orders, since7))
+      const c30 = cartAgg(carts)
+      const c7 = cartAgg(bucket(carts, since7))
+      const rate = (converted: number, synced: number) => (synced > 0 ? Math.round((converted / synced) * 1000) / 10 : 0)
+      return json({
+        funnel: {
+          d30: { ...o30, carts: c30, cartToOrderRate: rate(c30.converted, c30.synced) },
+          d7: { ...o7, carts: c7, cartToOrderRate: rate(c7.converted, c7.synced) },
+          topProducts,
+        },
+      })
     }
 
     // ---------------- read-only logs — owner only ----------------
@@ -900,7 +1946,9 @@ Deno.serve(async (req: Request) => {
 
     // ---------------- email (Resend) — owner only ----------------
     if (action === 'email_status' && req.method === 'GET') {
-      return json({ configured: !!RESEND_API_KEY, from: RESEND_FROM })
+      const resendKey = await getSecret('RESEND_API_KEY')
+      const resendFrom = (await getSecret('RESEND_FROM')) || 'onboarding@resend.dev'
+      return json({ configured: !!resendKey, from: resendFrom })
     }
     if (action === 'email_broadcast_count' && req.method === 'GET') {
       const res = await rest('yehja_users?select=email&role=eq.customer&email=not.is.null&limit=1000')
@@ -923,6 +1971,7 @@ Deno.serve(async (req: Request) => {
       if (message.length < 2) return json({ error: 'متن ایمیل الزامی است.' }, 400)
       const html = emailShell(subject, '<div>' + msgToHtml(message) + '</div>')
       const r = await sendResend([to], subject, html)
+      await audit(profile, 'email_send', to, { subject })
       await logEmail(to, subject, 'manual', r.ok ? 'sent' : 'failed', r.ok ? null : r.error)
       if (!r.ok) return json({ error: 'ارسال ایمیل ناموفق بود: ' + (r.error ?? 'unknown') }, 502)
       return json({ ok: true, id: r.id ?? null })
@@ -937,6 +1986,7 @@ Deno.serve(async (req: Request) => {
       const rows = (res.ok ? await res.json() : []) as { email: string | null }[]
       const recipients = [...new Set(rows.map((r) => (r.email ?? '').trim().toLowerCase()).filter((e) => EMAIL_RE.test(e) && !e.endsWith('@otp.yehja.ir')))].slice(0, 200)
       if (recipients.length === 0) return json({ sent: 0, failed: 0, skipped: rows.length, note: 'هیچ مشتری با ایمیل معتبر یافت نشد.' })
+      await audit(profile, 'email_broadcast', null, { subject, recipients: recipients.length })
       const html = emailShell(subject, '<div>' + msgToHtml(message) + '</div>')
       let sent = 0, failed = 0
       for (let i = 0; i < recipients.length; i += 50) {
@@ -947,6 +1997,80 @@ Deno.serve(async (req: Request) => {
         }
       }
       return json({ sent, failed, skipped: rows.length - recipients.length })
+    }
+
+    if (action === 'assistant_plan' && req.method === 'POST') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const body = await req.json().catch(() => ({}))
+      const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 1500) : ''
+      if (!message) return json({ error: 'پیام خالی است.' }, 400)
+      const history = Array.isArray(body?.history) ? (body.history as unknown[]).slice(-8).map((m) => {
+        const o = asObj(m)
+        const role = o.role === 'assistant' ? 'assistant' : 'user'
+        return { role, content: String(o.content ?? '').slice(0, 1500) } as ChatMsg
+      }).filter((m) => m.content.trim()) : []
+      const messages: ChatMsg[] = [{ role: 'system', content: ASSISTANT_SYSTEM }, ...history, { role: 'user', content: message }]
+      let parsed: Record<string, unknown> | null = null
+      for (let round = 0; round < 3; round++) {
+        try {
+          parsed = await chatJson(messages)
+        } catch (e) {
+          return json({ error: (e as Error).message }, 502)
+        }
+        if (parsed.mode === 'read' && typeof parsed.tool === 'string') {
+          let result: unknown
+          try { result = await assistantReadTool(String(parsed.tool), asObj(parsed.args)) } catch (e) { result = { error: (e as Error).message } }
+          messages.push({ role: 'assistant', content: JSON.stringify(parsed) })
+          messages.push({ role: 'user', content: 'نتیجهٔ ابزار ' + String(parsed.tool) + ':\n' + JSON.stringify(result).slice(0, 12000) + '\nحالا پاسخ نهایی (mode=final) بده یا action پیشنهادی بساز.' })
+          continue
+        }
+        break
+      }
+      if (!parsed) return json({ error: 'دستیار پاسخی نگرفت.' }, 502)
+      const quick = Array.isArray(parsed.quick) ? (parsed.quick as unknown[]).slice(0, 6).map((q) => String(q).slice(0, 60)) : ['خلاصهٔ وضعیت', 'کمک']
+      if (parsed.mode === 'propose' || parsed.action) {
+        const action = sanitizeAssistantAction(parsed.action)
+        if (action) {
+          return json({ reply: String(parsed.text ?? 'برای اجرا تأیید کنید.').slice(0, 3000), quick, action })
+        }
+        return json({ reply: 'این درخواست را بلد هستم ولی اطلاعات لازم را نداشتم؛ لطفاً دقیق‌تر بنویسید.', quick, action: null })
+      }
+      return json({ reply: String(parsed.text ?? parsed.message ?? 'متوجه شدم.').slice(0, 4000), quick, action: null })
+    }
+
+    // ---------------- secrets (owner only; values never returned unless non-sensitive) ----------------
+    if (action === 'secrets_list' && req.method === 'GET') {
+      return json({ secrets: await secretStatus(String(profile.id)) })
+    }
+    if (action === 'secrets_update' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const key = s(body?.key, 120)
+      if (!key || !SECRET_KEYS.has(key)) return json({ error: 'کلید معتبر نیست.' }, 400)
+      const value = typeof body?.value === 'string' ? body.value : ''
+      if (value.length > 4000) return json({ error: 'مقدار خیلی بلند است.' }, 400)
+      const meta = SECRET_REGISTRY.find((x) => x.key === key)!
+      const row = { key, value, description: meta.description, category: meta.category, sensitive: meta.sensitive, updated_at: new Date().toISOString(), updated_by: String(profile.id) }
+      const res = await rest('yehja_secrets?on_conflict=key', {
+        method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || rows.length !== 1) throw new Error('secret save failed: ' + res.status)
+      secretCache.delete(key)
+      await audit(profile, 'secret_update', key)
+      try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'secret_update', severity: 'medium', details: 'owner updated ' + key }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+      const secrets = await secretStatus(String(profile.id))
+      return json({ secret: secrets.find((x) => x.key === key), secrets })
+    }
+    if (action === 'secrets_clear' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}))
+      const key = s(body?.key, 120)
+      if (!key || !SECRET_KEYS.has(key)) return json({ error: 'کلید معتبر نیست.' }, 400)
+      const res = await rest('yehja_secrets?key=eq.' + encodeURIComponent(key), { method: 'DELETE', headers: { Prefer: 'return=representation' } })
+      if (!res.ok) throw new Error('secret clear failed: ' + res.status)
+      secretCache.delete(key)
+      await audit(profile, 'secret_clear', key)
+      const secrets = await secretStatus(String(profile.id))
+      return json({ secret: secrets.find((x) => x.key === key), secrets })
     }
 
     return json({ error: 'unknown action' }, 404)

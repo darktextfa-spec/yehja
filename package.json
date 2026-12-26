@@ -7,7 +7,8 @@
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
-    "prebuild": "node scripts/gen-sitemap.mjs"
+    "prebuild": "node scripts/gen-sitemap.mjs",
+    "postbuild": "node scripts/prerender.mjs"
   },
   "dependencies": {
     "@fontsource/readex-pro": "^5.3.1",

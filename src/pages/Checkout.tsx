@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   MapPin, Truck, TicketPercent, Wallet, ShieldCheck, CheckCircle2, Plus, Trash2,
-  AlertTriangle, PackageCheck, Banknote, ChevronDown,
+  AlertTriangle, PackageCheck, Banknote, ChevronDown, Copy, Loader2,
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import GatewayModal, { type PaymentTarget } from '../components/GatewayModal'
@@ -10,7 +10,10 @@ import { PROVINCES } from '../data/seed'
 import ProductArt from '../components/ProductArt'
 import { cx, formatToman, toFaDigits, uid } from '../lib/format'
 import { useStoreInfo } from '../lib/useStoreInfo'
+import { couponCheckApi } from '../lib/adminApi'
 import type { Address } from '../types'
+
+const isDevCheckout = () => import.meta.env.DEV
 
 export default function Checkout() {
   const {
@@ -29,20 +32,40 @@ export default function Checkout() {
   const [shippingId, setShippingId] = useState('')
   const [couponCode, setCouponCode] = useState('')
   const [appliedCode, setAppliedCode] = useState('')
+  const [discount, setDiscount] = useState(0)
+  const [checkingCoupon, setCheckingCoupon] = useState(false)
+  const [done, setDone] = useState<{ code: string; welcomeCode?: string | null } | null>(null)
   const [payment, setPayment] = useState<'wallet' | string>('')
   const [modalOpen, setModalOpen] = useState(false)
   const [note, setNote] = useState('')
+  const [placing, setPlacing] = useState(false)
 
   const lines = useMemo(() => cart.map((l) => ({ l, p: products.find((x) => x.id === l.productId)! })).filter((x) => x.p), [cart, products])
   const subtotal = lines.reduce((s, { p, l }) => s + (p.salePrice ?? p.price) * l.qty, 0)
   const shipping = effectiveOptions.find((s) => s.id === shippingId) ?? effectiveOptions[0]
   const shippingCost = shipping.cost
-  const couponResult = useMemo(() => (appliedCode ? validateCoupon(appliedCode, subtotal) : { ok: true, discount: 0 }), [appliedCode, subtotal, validateCoupon])
-  const discount = couponResult.discount
   const total = Math.max(0, subtotal + shippingCost - discount)
 
   const isDev = import.meta.env.DEV
   const activeGateways = gateways.filter((g) => g.active)
+
+  // اگر سبد بعد از اعمال کد تغییر کند، تخفیف دوباره محاسبه/اعتبارسنجی می‌شود
+  useEffect(() => {
+    if (!appliedCode) { setDiscount(0); return }
+    if (isDevCheckout()) {
+      const res = validateCoupon(appliedCode, subtotal)
+      setDiscount(res.ok ? res.discount : 0)
+      return
+    }
+    let alive = true
+    const t = window.setTimeout(() => {
+      couponCheckApi.check(appliedCode, subtotal)
+        .then((r) => { if (alive) setDiscount(r.discount) })
+        .catch((e: Error) => { if (alive) { setDiscount(0); setAppliedCode(''); toast(e.message || 'کد تخفیف دیگر معتبر نیست.', 'warn') } })
+    }, 350)
+    return () => { alive = false; window.clearTimeout(t) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedCode, subtotal])
 
   useEffect(() => {
     if (currentUser && !selectedAddressId) {
@@ -60,6 +83,33 @@ export default function Checkout() {
         <h1 className="mt-3 text-lg font-black text-brand-950">برای ثبت سفارش وارد شوید</h1>
         <p className="mt-1 text-[11.5px] text-brand-800/65">ورود با شماره موبایل یا ایمیل — کمتر از یک دقیقه طول می‌کشد.</p>
         <Link to="/login?next=/checkout" className="mt-4 inline-block rounded-2xl bg-brand-900 px-8 py-3 text-sm font-black text-saffron-300 hover:bg-brand-800">ورود / ثبت‌نام ←</Link>
+      </div>
+    )
+  }
+
+  if (done) {
+    return (
+      <div className="mx-auto max-w-lg p-10 text-center sm:p-16">
+        <CheckCircle2 size={64} strokeWidth={1.4} className="mx-auto text-emerald-600" />
+        <h1 className="mt-4 text-2xl font-black text-brand-950">سفارش شما ثبت شد!</h1>
+        <p className="mt-1 text-[12px] text-brand-800/75">شمارهٔ سفارش: <code className="rounded bg-cream px-2 py-0.5 font-mono font-bold" dir="ltr">{done.code}</code></p>
+        <p className="mx-auto mt-2 max-w-sm text-[11px] leading-6 text-brand-800/65">همکاران «یه جا» برای هماهنگی پرداخت هنگام تحویل و زمان ارسال با شما تماس می‌گیرند. جزئیات در «حساب من ← سفارش‌های من» است.</p>
+        {done.welcomeCode && (
+          <div className="mx-auto mt-5 max-w-sm rounded-3xl border border-saffron-500/50 bg-gradient-to-l from-saffron-400/25 to-saffron-300/10 p-4">
+            <p className="flex items-center justify-center gap-1.5 text-[12px] font-black text-brand-950">🎁 هدیه اولین خرید شما</p>
+            <p className="mt-1 text-[10px] leading-4 text-brand-800/70">۱۰٪ تخفیف روی خرید بعدی — یک‌بارمصرف، تا ۱۴ روز معتبر</p>
+            <div className="mt-2 flex items-center justify-center gap-2">
+              <code className="rounded-2xl border border-brand-900/20 bg-white px-4 py-2 font-mono text-base font-black tracking-widest text-brand-950" dir="ltr">{done.welcomeCode}</code>
+              <button onClick={() => { void navigator.clipboard?.writeText(done.welcomeCode!); toast('کد در حافظه کپی شد.') }} aria-label="کپی کد"
+                className="rounded-2xl border border-brand-900/15 bg-white p-2.5 text-brand-900 transition hover:bg-brand-50"><Copy size={17} /></button>
+            </div>
+            <p className="mt-2 text-[8.5px] text-brand-800/55">این کد برایتان پیامک و ایمیل هم شد؛ در خرید بعدی آن را در همین صفحه وارد کنید.</p>
+          </div>
+        )}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+          <button onClick={() => navigate('/account?tab=orders')} className="rounded-2xl bg-brand-950 px-6 py-3 text-[12px] font-black text-saffron-300 hover:bg-brand-800">مشاهده سفارش‌های من ←</button>
+          <button onClick={() => navigate('/')} className="rounded-2xl border border-brand-900/15 px-6 py-3 text-[12px] font-black text-brand-900 hover:bg-brand-50">بازگشت به فروشگاه</button>
+        </div>
       </div>
     )
   }
@@ -98,11 +148,28 @@ export default function Checkout() {
     if (selectedAddressId === id) setSelectedAddressId('')
   }
 
-  const applyCoupon = () => {
-    const res = validateCoupon(couponCode, subtotal)
-    if (!res.ok) { toast(res.error ?? 'کد نامعتبر است.', 'warn'); return }
-    setAppliedCode(couponCode.trim().toUpperCase())
-    toast(`کد تخفیف اعمال شد: ${formatToman(res.discount)} تخفیف`)
+  const applyCoupon = async () => {
+    const code = couponCode.trim().toUpperCase()
+    if (!code) { toast('کد تخفیف را وارد کنید.', 'warn'); return }
+    setCheckingCoupon(true)
+    try {
+      if (isDev) {
+        const res = validateCoupon(code, subtotal)
+        if (!res.ok) { toast(res.error ?? 'کد نامعتبر است.', 'warn'); return }
+        setAppliedCode(code)
+        setDiscount(res.discount)
+        toast(`کد تخفیف اعمال شد: ${formatToman(res.discount)} تخفیف`)
+        return
+      }
+      const res = await couponCheckApi.check(code, subtotal)
+      setAppliedCode(code)
+      setDiscount(res.discount)
+      toast(`کد تخفیف اعمال شد: ${formatToman(res.discount)} تخفیف`)
+    } catch (e) {
+      toast((e as Error).message || 'کد تخفیف نامعتبر است.', 'warn')
+    } finally {
+      setCheckingCoupon(false)
+    }
   }
 
   const submit = () => {
@@ -113,7 +180,7 @@ export default function Checkout() {
       return
     }
     // production: ثبت واقعی سفارش — پرداخت هنگام تحویل/هماهنگی تلفنی (درگاه آنلاین به‌زودی)
-    handlePaymentSuccess('cod', 'هماهنگی تلفنی — هنگام تحویل')
+    void handlePaymentSuccess('cod', 'هماهنگی تلفنی — هنگام تحویل')
   }
 
   const paymentTarget: PaymentTarget | null = modalOpen && isDev
@@ -124,21 +191,26 @@ export default function Checkout() {
 
   const gatewayName = payment === 'wallet' ? 'کیف پول یه جا' : activeGateways.find((g) => g.id === payment)?.name ?? 'درگاه'
 
-  const handlePaymentSuccess = (_refId: string, name: string) => {
+  const handlePaymentSuccess = async (_refId: string, name: string) => {
+    if (placing) return
     const g = activeGateways.find((x) => x.id === payment)
-    const installment = payment !== 'wallet' && !!g?.installments
-    const res = completeOrder({
-      addressLine: addressLine + (note.trim() ? ` | یادداشت: ${note.trim()}` : ''),
-      shippingMethodId: shipping.id, shippingMethodName: shipping.name, shippingCost,
-      discount, couponCode: appliedCode,
-      gatewayId: payment, gatewayName: name, installment,
-    })
-    setModalOpen(false)
-    if (res.ok && res.order) {
-      toast(`سفارش ${res.order.code} با موفقیت ثبت شد 🎉`)
-      navigate('/account?tab=orders')
-    } else {
-      toast(res.error ?? 'خطا در ثبت سفارش', 'warn')
+    const installment = isDev && payment !== 'wallet' && !!g?.installments
+    setPlacing(true)
+    try {
+      const res = await completeOrder({
+        addressLine: addressLine + (note.trim() ? ` | یادداشت: ${note.trim()}` : ''),
+        shippingMethodId: shipping.id, shippingMethodName: shipping.name,
+        couponCode: appliedCode,
+        gatewayId: payment, gatewayName: name, installment,
+      })
+      setModalOpen(false)
+      if (res.ok && res.order) {
+        setDone({ code: res.order.code, welcomeCode: res.welcomeCode ?? null })
+      } else {
+        toast(res.error ?? 'خطا در ثبت سفارش', 'warn')
+      }
+    } finally {
+      setPlacing(false)
     }
   }
 
@@ -209,24 +281,27 @@ export default function Checkout() {
             </div>
           </section>
 
-          {/* ۳. کد تخفیف (فعلاً در production غیرفعال — درگاه/اعتبارسنجی واقعی به‌زودی) */}
-          {isDev && (
+          {/* ۳. کد تخفیف — اعتبارسنجی زنده از سرور (هر دو محیط) */}
           <section className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm sm:p-5">
             <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><TicketPercent size={17} className="text-saffron-600" /> ۳. کد تخفیف</h2>
             {appliedCode ? (
               <div className="mt-2 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5">
                 <span className="flex items-center gap-2 text-[11.5px] font-black text-emerald-800"><CheckCircle2 size={16} /> کد <code className="rounded bg-white px-2 py-0.5 font-mono">{appliedCode}</code> اعمال شد — {formatToman(discount)} تخفیف</span>
-                <button onClick={() => { setAppliedCode(''); setCouponCode('') }} className="text-[10px] font-bold text-red-600 hover:underline">حذف کد</button>
+                <button onClick={() => { setAppliedCode(''); setCouponCode(''); setDiscount(0) }} className="text-[10px] font-bold text-red-600 hover:underline">حذف کد</button>
               </div>
             ) : (
               <div className="mt-2 flex gap-2">
                 <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} placeholder="کد تخفیف" dir="ltr" aria-label="کد تخفیف"
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void applyCoupon() } }}
                   className="h-11 min-w-0 flex-1 rounded-2xl border border-brand-900/15 bg-cream px-4 text-left font-mono text-[12px] font-bold uppercase outline-none focus:border-saffron-500" />
-                <button onClick={applyCoupon} className="h-11 shrink-0 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800">اعمال</button>
+                <button onClick={() => void applyCoupon()} disabled={checkingCoupon} aria-busy={checkingCoupon}
+                  className="flex h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800 disabled:opacity-60">
+                  {checkingCoupon ? <><Loader2 size={15} className="animate-spin" /> بررسی…</> : 'اعمال'}
+                </button>
               </div>
             )}
+            <p className="mt-1.5 text-[8.5px] text-brand-800/55">کوپن‌های اختصاصی (بازگشت به سبد / اولین خرید / مشتریان ویژه) با همان شماره‌ای که وارد شده‌اید سنجیده می‌شوند.</p>
           </section>
-          )}
 
           {/* ۴. روش پرداخت */}
           <section className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm sm:p-5">
@@ -283,7 +358,7 @@ export default function Checkout() {
           <ul className="mt-3 max-h-52 space-y-2 overflow-y-auto">
             {lines.map(({ l, p }) => (
               <li key={l.productId} className="flex items-center gap-2 text-[11px]">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl p-1" style={{ background: `linear-gradient(140deg, ${p.hue[0]}, ${p.hue[1]})` }}><ProductArt model={p.model} className="h-full w-full" /></span>
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl p-1" style={{ background: `linear-gradient(140deg, ${p.hue[0]}, ${p.hue[1]})` }}><ProductArt model={p.model} imageUrl={p.imageUrl} alt={p.title} className="h-full w-full" /></span>
                 <span className="min-w-0 flex-1"><span className="line-clamp-1 font-bold text-brand-950">{p.title}</span><span className="text-brand-800/60">× {toFaDigits(l.qty)}</span></span>
                 <span className="font-bold text-brand-950">{formatToman((p.salePrice ?? p.price) * l.qty)}</span>
               </li>
@@ -295,8 +370,8 @@ export default function Checkout() {
             {discount > 0 && <div className="flex justify-between text-emerald-700"><dt>تخفیف کد {appliedCode}</dt><dd>−{formatToman(discount)}</dd></div>}
             <div className="flex justify-between border-t border-brand-900/10 pt-2 text-[15px] font-black text-brand-950"><dt>مبلغ نهایی</dt><dd>{formatToman(total)}</dd></div>
           </dl>
-          <button onClick={submit} className="mt-4 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110">
-            <ShieldCheck size={19} /> ثبت سفارش
+          <button onClick={submit} disabled={placing} className="mt-4 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110 disabled:cursor-wait disabled:opacity-70">
+            <ShieldCheck size={19} /> {placing ? 'در حال ثبت سفارش…' : 'ثبت سفارش'}
           </button>
           <p className="mt-2 flex items-center justify-center gap-1 text-center text-[9px] text-brand-800/55"><AlertTriangle size={10} /> سفارش شما ثبت می‌شود؛ همکاران برای هماهنگی پرداخت و تحویل با شما تماس می‌گیرند — فعلاً پرداخت آنلاین انجام نمی‌شود.</p>
         </aside>

@@ -1,16 +1,25 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 
 /** تصویرسازی SVG محصولات — بدون وابستگی به شبکه، داخل پیش‌نمایش هم نمایش داده می‌شود */
 export default function ProductArt({
   model,
   className = '',
   detailed = false,
+  imageUrl,
+  alt,
 }: {
   model: 'watch' | 'backpack'
   className?: string
   detailed?: boolean
+  imageUrl?: string
+  alt?: string
 }) {
   const uid = useId().replace(/:/g, '')
+  const [imgFailed, setImgFailed] = useState(false)
+  // اگر فایل تصویر در سرور نباشد (/images/products/*.png هنوز آپلود نشده)، به تصویرسازی SVG برمی‌گردیم
+  if (imageUrl && !imgFailed) {
+    return <img src={imageUrl} alt={alt ?? (model === 'watch' ? 'ساعت هوشمند یه جا' : 'کیف/کوله یه جا')} className={className + ' object-contain'} loading="lazy" decoding="async" onError={() => setImgFailed(true)} />
+  }
   if (model === 'watch') {
     return (
       <svg viewBox="0 0 320 320" className={className} role="img" aria-label="ساعت هوشمند نگین X9">

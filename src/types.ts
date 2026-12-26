@@ -57,6 +57,8 @@ export interface Product {
   bestseller: boolean
   model: ModelKind
   hue: [string, string]
+  imageUrl?: string
+  images?: string[]
   short: string
   description: string
   specs: { key: string; value: string }[]

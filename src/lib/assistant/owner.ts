@@ -1,7 +1,7 @@
 // مغز «دستیار فوق‌هوشمند مالک» — همهٔ عملیات پنل مالک از طریق چت، با تأیید صریح برای تغییرات
 import {
-  adminApi, teamApi, catalogApi, settingsApi, logsApi, emailApi,
-  type RemoteOrder, type RemoteProduct, type RemoteProfile, type RemoteReview, type RemoteCoupon,
+  adminApi, teamApi, catalogApi, settingsApi, logsApi, emailApi, secretsApi, contentApi, assistantApi,
+  type RemoteOrder, type RemoteProduct, type RemoteProfile, type RemoteReview, type RemoteCoupon, type AssistantAction,
 } from '../adminApi'
 import { norm, hasAny, matchProduct, parseFaNumber, faNum, formatToman, allNumbers, productTokens } from './nlu'
 import { ORDER_STATUS_FA } from './storefront'
@@ -26,6 +26,183 @@ const confirm = (title: string, detail: string, apply: () => Promise<string>, da
   text: `برای اجرا، تأیید کنید:\n${title}`,
   pendingAction: { id: uid(), title, detail, danger, apply },
 })
+
+
+async function executeAssistantAction(action: AssistantAction): Promise<string> {
+  const a = action.args ?? {}
+  const str = (v: unknown) => typeof v === 'string' ? v.trim() : ''
+  const numOrUndef = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : undefined }
+  const boolOrUndef = (v: unknown) => typeof v === 'boolean' ? v : undefined
+  const findProduct = async () => {
+    const id = str(a.id)
+    if (id) return id
+    const title = str(a.title)
+    if (!title) return null
+    const { products } = await adminApi.products(title)
+    const hit = products.find((p) => norm(p.title).includes(norm(title)) || norm(title).includes(norm(p.title)))
+    return hit?.id ?? null
+  }
+  const findTeam = async () => {
+    const id = str(a.id)
+    if (id) return id
+    const { users } = await teamApi.list()
+    const phone = str(a.phone).replace(/\D/g, '')
+    const name = norm(str(a.name))
+    const hit = users.find((u) => (phone && String(u.phone ?? '').replace(/\D/g, '').includes(phone)) || (name && norm(u.name).includes(name)))
+    return hit?.id ?? null
+  }
+  switch (action.kind) {
+    case 'update_order': {
+      let id = str(a.id)
+      const orderNumber = str(a.order_number)
+      if (!id && orderNumber) {
+        const { orders } = await adminApi.orders()
+        const digits = orderNumber.replace(/\D/g, '')
+        id = orders.find((o) => (o.order_number ?? '').replace(/\D/g, '').includes(digits))?.id ?? ''
+      }
+      if (!id) throw new Error('سفارش پیدا نشد؛ شماره سفارش را دقیق‌تر بنویسید.')
+      await adminApi.updateOrder(id, str(a.status))
+      return `✅ وضعیت سفارش به «${ORDER_STATUS_FA[str(a.status)] ?? str(a.status)}» تغییر کرد.`
+    }
+    case 'update_product': {
+      const id = await findProduct()
+      if (!id) throw new Error('محصول پیدا نشد؛ بخشی از نام یا شناسه را دقیق‌تر بنویسید.')
+      const patch: Record<string, unknown> & { id: string } = { id }
+      for (const k of ['title', 'price', 'stock', 'is_active', 'featured'] as const) {
+        if (a[k] === undefined) continue
+        if (k === 'price' || k === 'stock') patch[k] = Math.max(0, Math.round(Number(a[k]) || 0))
+        else if (k === 'title') patch[k] = str(a[k])
+        else patch[k] = !!a[k]
+      }
+      await adminApi.updateProduct(patch as never)
+      return '✅ محصول به‌روزرسانی شد.'
+    }
+    case 'product_save': {
+      const title = str(a.title)
+      if (!title) throw new Error('نام محصول لازم است.')
+      const data: Record<string, unknown> = {}
+      for (const k of ['sku', 'short', 'description', 'imageUrl', 'model', 'seoTitle', 'seoDesc'] as const) if (a[k] !== undefined) data[k] = a[k]
+      for (const k of ['rating', 'reviewsCount', 'sales'] as const) if (a[k] !== undefined) data[k] = numOrUndef(a[k])
+      if (Array.isArray(a.specs)) data.specs = a.specs
+      if (Array.isArray(a.hue)) data.hue = a.hue
+      if (a.bestseller !== undefined) data.bestseller = !!a.bestseller
+      const payload = {
+        ...(a.id ? { id: str(a.id) } : {}),
+        title,
+        slug: str(a.slug) || undefined,
+        price: Math.max(0, Math.round(Number(a.price) || 0)),
+        stock: Math.max(0, Math.round(Number(a.stock) || 0)),
+        category_id: str(a.category_id) || null,
+        is_active: a.is_active === undefined ? true : !!a.is_active,
+        featured: !!a.featured,
+        salePrice: numOrUndef(a.salePrice),
+        sku: str(a.sku) || undefined,
+        data,
+      }
+      const { product } = await adminApi.saveProduct(payload as never)
+      return `✅ محصول «${product.title}» ذخیره شد.`
+    }
+    case 'product_delete': {
+      const id = await findProduct()
+      if (!id) throw new Error('محصول برای حذف پیدا نشد.')
+      await adminApi.deleteProduct(id)
+      return '🗑 محصول حذف شد.'
+    }
+    case 'category_save': {
+      if (!str(a.name) || !str(a.slug)) throw new Error('نام و slug دسته لازم است.')
+      await catalogApi.saveCategory({ ...(a.id ? { id: str(a.id) } : {}), name: str(a.name), slug: str(a.slug).toLowerCase(), sort_order: Math.max(0, Math.round(Number(a.sort_order) || 0)), is_active: a.is_active === undefined ? true : !!a.is_active })
+      return '✅ دسته ذخیره شد.'
+    }
+    case 'category_toggle': {
+      if (!str(a.id)) throw new Error('شناسهٔ دسته لازم است.')
+      await catalogApi.toggleCategory(str(a.id), !!a.is_active)
+      return '✅ وضعیت دسته تغییر کرد.'
+    }
+    case 'coupon_save': {
+      await catalogApi.saveCoupon({
+        code: str(a.code).toUpperCase(), title: str(a.title) || str(a.code).toUpperCase(),
+        type: a.type === 'fixed' ? 'fixed' : 'percent', value: Math.max(1, Math.round(Number(a.value) || 0)),
+        minOrderAmount: Math.max(0, Math.round(Number(a.minOrderAmount) || 0)), maxDiscountAmount: Math.max(0, Math.round(Number(a.maxDiscountAmount) || 0)),
+        usageLimit: Math.max(1, Math.round(Number(a.usageLimit) || 100)), expiresAt: str(a.expiresAt) || null, isActive: a.isActive !== false,
+      })
+      return `🎟 کوپن ${str(a.code).toUpperCase()} ذخیره شد.`
+    }
+    case 'coupon_toggle':
+    case 'coupon_delete': {
+      let id = str(a.id)
+      const code = str(a.code).toUpperCase()
+      if (!id && code) {
+        const { coupons } = await catalogApi.coupons()
+        id = coupons.find((c) => c.code.toUpperCase() === code)?.id ?? ''
+      }
+      if (!id) throw new Error('کوپن پیدا نشد.')
+      if (action.kind === 'coupon_toggle') { await catalogApi.toggleCoupon(id, !!a.is_active); return '✅ وضعیت کوپن تغییر کرد.' }
+      await catalogApi.deleteCoupon(id)
+      return '🗑 کوپن حذف شد.'
+    }
+    case 'review_status': {
+      if (!str(a.id)) throw new Error('شناسهٔ دیدگاه لازم است؛ اول «دیدگاه‌های در انتظار» را ببینید.')
+      await catalogApi.setReviewStatus(str(a.id), str(a.status) as 'pending' | 'approved' | 'rejected')
+      return '✅ وضعیت دیدگاه تغییر کرد.'
+    }
+    case 'review_delete': {
+      await catalogApi.deleteReview(str(a.id))
+      return '🗑 دیدگاه حذف شد.'
+    }
+    case 'settings_patch': {
+      const patch = (a.patch && typeof a.patch === 'object' && !Array.isArray(a.patch)) ? a.patch as Record<string, unknown> : {}
+      await settingsApi.patch(patch)
+      return '✅ تنظیمات به‌روزرسانی شد.'
+    }
+    case 'secret_update': {
+      await secretsApi.update(str(a.key), typeof a.value === 'string' ? a.value : '')
+      return `✅ مقدار ${str(a.key)} در Supabase ذخیره شد (از این پس درخواست‌ها از همین مقدار استفاده می‌کنند).`
+    }
+    case 'team_create': {
+      const { user } = await teamApi.create({ phone: str(a.phone), first_name: str(a.first_name), last_name: str(a.last_name), password: str(a.password), role: str(a.role) as 'admin' | 'seller' | 'customer' })
+      return `✅ حساب «${user.name}» ساخته شد.\nلینک ورود: https://yehja.ir${user.login_path ?? '/login'}\nشماره: ${user.phone}${user.role !== 'customer' ? '\nدسترسی‌ها در تب تیم قابل ویرایش‌اند.' : ''}`
+    }
+    case 'team_set_blocked': {
+      const id = await findTeam()
+      if (!id) throw new Error('کاربر پیدا نشد.')
+      await teamApi.setBlocked(id, !!a.blocked)
+      return a.blocked ? '🚫 کاربر مسدود شد.' : '✅ مسدودیت کاربر برداشته شد.'
+    }
+    case 'team_set_role': {
+      const id = await findTeam()
+      if (!id) throw new Error('کاربر پیدا نشد.')
+      await teamApi.setRole(id, str(a.role) as 'customer' | 'seller' | 'admin')
+      return '✅ نقش کاربر تغییر کرد.'
+    }
+    case 'team_reset_password': {
+      const id = await findTeam()
+      if (!id) throw new Error('کاربر پیدا نشد.')
+      await teamApi.resetPassword(id, str(a.password))
+      return '✅ رمز بازنشانی شد.'
+    }
+    case 'team_update_permissions': {
+      const id = await findTeam()
+      if (!id) throw new Error('کاربر پیدا نشد.')
+      const permissions = (a.permissions && typeof a.permissions === 'object' && !Array.isArray(a.permissions)) ? a.permissions as Record<string, boolean> : {}
+      await teamApi.updatePermissions(id, permissions)
+      return '✅ دسترسی‌های کاربر ذخیره شد.'
+    }
+    case 'email_send': {
+      await emailApi.send(str(a.to), str(a.subject), typeof a.message === 'string' ? a.message : '')
+      return '📧 ایمیل ارسال شد.'
+    }
+    case 'email_broadcast': {
+      const r = await emailApi.broadcast(str(a.subject), typeof a.message === 'string' ? a.message : '')
+      return `📧 ارسال شد: ${faNum(r.sent)} موفق، ${faNum(r.failed)} ناموفق.`
+    }
+    case 'content_set': {
+      await contentApi.set(str(a.key) as 'banners' | 'faqs' | 'pages' | 'shippingMethods', Array.isArray(a.data) ? a.data : [])
+      return '✅ محتوا ذخیره شد.'
+    }
+    default:
+      throw new Error('این action هنوز در دستیار پیاده نشده است.')
+  }
+}
 
 const helpText = () =>
   'من می‌توانم تقریباً همهٔ پنل مالک را اداره کنم 🤖\n\n' +
@@ -60,9 +237,23 @@ const findTeamByText = (users: RemoteProfile[], t: string): RemoteProfile | unde
   })
 }
 
-export async function ownerAnswer(raw: string): Promise<OwnerReply> {
+export interface ChatHistoryMsg { role: 'user' | 'assistant'; content: string }
+
+export async function ownerAnswer(raw: string, history?: ChatHistoryMsg[]): Promise<OwnerReply> {
   const t = norm(raw)
   if (!t) return reply(helpText(), OWNER_QUICK)
+
+  // اول LLM چابکان/OpenAI-compatible (اگر کلید در تنظیمات ثبت شده باشد)؛ در نبود کلید، منطق محلی ادامه می‌یابد.
+  try {
+    const plan = await assistantApi.plan(raw, history)
+    if (plan.action) {
+      const action = plan.action
+      return confirm(action.title, action.detail || 'عملیات پیشنهادی دستیار', () => executeAssistantAction(action), !!action.danger)
+    }
+    return reply(plan.reply, plan.quick?.length ? plan.quick : OWNER_QUICK)
+  } catch {
+    // fallback عمدی: بدون کلید AI هم دستیار محلی کار کند
+  }
 
   // ---------- راهنما ----------
   if (hasAny(t, ['کمک', 'راهنما', 'چیکار', 'چه کاری', 'توانایی', 'بلد'])) return reply(helpText(), OWNER_QUICK)

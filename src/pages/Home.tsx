@@ -71,7 +71,7 @@ export default function Home() {
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {categories.map((c) => (
-              <Link key={c.id} to={`/shop?category=${c.slug}`}
+              <Link key={c.id} to={`/category/${c.slug}`}
                 className="group flex flex-col items-center gap-1.5 rounded-3xl border border-brand-900/10 bg-white p-4 text-center shadow-sm transition hover:-translate-y-1 hover:border-saffron-500 hover:shadow-card">
                 <span className="text-4xl transition-transform duration-300 group-hover:scale-125">{c.icon}</span>
                 <span className="text-[12px] font-extrabold text-brand-950">{c.name}</span>
@@ -103,7 +103,7 @@ export default function Home() {
             <div className="flex gap-3 overflow-x-auto bg-black/15 p-4 no-scrollbar">
               {onSale.map((p) => (
                 <Link key={p.id} to={`/product/${p.id}`} className="w-56 shrink-0 rounded-2xl bg-white/10 p-3 backdrop-blur transition hover:bg-white/15">
-                  <ProductArt model={p.model} className="mx-auto h-32 drop-shadow-xl" />
+                  <ProductArt model={p.model} imageUrl={p.imageUrl} alt={p.title} className="mx-auto h-32 drop-shadow-xl" />
                   <p className="mt-1 line-clamp-1 text-[11px] font-bold">{p.title}</p>
                   <p className="text-[12px] font-black text-saffron-300">{formatToman(p.salePrice!)}</p>
                 </Link>

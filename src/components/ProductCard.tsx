@@ -19,7 +19,7 @@ export default function ProductCard({ product, compact = false }: { product: Pro
       {/* تصویر */}
       <div className="relative h-40 w-full overflow-hidden sm:h-44" style={{ background: `radial-gradient(120% 120% at 50% 15%, ${product.hue[0]}33 0%, ${product.hue[0]}14 45%, transparent 80%)` }}>
         <Link to={`/product/${product.id}`} className="absolute inset-0 z-0" aria-label={product.title} tabIndex={-1}>
-          <ProductArt model={product.model} className="h-full w-full p-3 drop-shadow-xl transition-transform duration-300 group-hover:scale-[1.06]" />
+          <ProductArt model={product.model} imageUrl={product.imageUrl} alt={product.title} className="h-full w-full p-3 drop-shadow-xl transition-transform duration-300 group-hover:scale-[1.06]" />
         </Link>
         {discountPct > 0 && (
           <span className="absolute right-2.5 top-2.5 rounded-lg bg-red-600 px-2 py-1 text-[10px] font-black leading-none text-white shadow-sm">٪{toFaDigits(discountPct)}</span>

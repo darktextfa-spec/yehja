@@ -10,6 +10,7 @@ export interface AssistantProductCard {
   salePrice?: number
   stock: number
   model: Product['model']
+  imageUrl?: string
 }
 export interface AssistantReply {
   text: string
@@ -26,6 +27,7 @@ const card = (p: Product): AssistantProductCard => ({
   salePrice: p.salePrice,
   stock: p.stock,
   model: p.model,
+  imageUrl: p.imageUrl,
 })
 const priceOf = (p: Product) => (p.salePrice && p.salePrice > 0 ? p.salePrice : p.price)
 const effective = (p: Product) => priceOf(p)

@@ -101,7 +101,7 @@ export default function Header() {
           <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-3 py-1.5 no-scrollbar sm:px-4">
             <Link to="/shop" className={navCls(location.pathname === '/shop' && !location.search)}>همه محصولات</Link>
             {categories.map((c) => (
-              <Link key={c.id} to={`/shop?category=${c.slug}`} className={navCls(location.search.includes(c.slug))}>
+              <Link key={c.id} to={`/category/${c.slug}`} className={navCls(location.pathname === `/category/${c.slug}`)}>
                 <span aria-hidden>{c.icon}</span> {c.name}
               </Link>
             ))}

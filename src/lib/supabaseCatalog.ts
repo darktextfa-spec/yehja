@@ -28,12 +28,17 @@ const num = (v: unknown, fallback = 0): number => {
   return Number.isFinite(n) ? n : fallback
 }
 
-function mapProduct(row: ProductRow): Product {
+function mapProduct(row: ProductRow, catSlugById?: Map<string, string>): Product {
   const d = row.data ?? {}
-  const categorySlug = str(row.category_id ?? '').replace(/^cat-/, '')
-  const listPrice = num(d.listPrice, row.price)
-  const sale = num(d.salePrice, 0)
-  const salePrice = sale > 0 && sale < listPrice ? sale : undefined
+  const rawCat = str(row.category_id ?? '')
+  // انتخاب slug واقعی دسته از جدول دسته‌ها؛ اگر پیدا نشد همان پسوند cat- حذف‌شده برگردانده می‌شود
+  const categorySlug = catSlugById?.get(rawCat) ?? rawCat.replace(/^cat-/, '')
+  const currentPrice = num(d.price, row.price) || row.price
+  // در دادهٔ واقعی: row.price = قیمت فروش فعلی، compareAtPrice = قیمت قبل از تخفیف (خط‌خورده)
+  const compareAt = num(d.compareAtPrice, 0)
+  const hasSale = compareAt > currentPrice && currentPrice > 0
+  const listPrice = hasSale ? compareAt : currentPrice
+  const salePrice = hasSale ? currentPrice : undefined
   const specs = Array.isArray(d.specs) ? (d.specs as { key: string; value: string }[]) : []
   const hueRaw = Array.isArray(d.hue) ? (d.hue as unknown[]) : []
   const hue: [string, string] = [
@@ -49,17 +54,19 @@ function mapProduct(row: ProductRow): Product {
     stock: Math.max(0, Math.round(row.stock)),
     sku: str(d.sku, row.slug.toUpperCase()),
     rating: num(d.rating, 4.5),
-    reviewsCount: Math.max(0, Math.round(num(d.reviewsCount, 0))),
-    sales: Math.max(0, Math.round(num(d.sales, 0))),
+    reviewsCount: Math.max(0, Math.round(num(d.reviewCount, num(d.reviewsCount, 0)))),
+    sales: Math.max(0, Math.round(num(d.salesCount, num(d.sales, 0)))),
     featured: !!row.featured,
     bestseller: !!d.bestseller,
     model: d.model === 'watch' ? 'watch' : 'backpack',
     hue,
-    short: str(d.short),
+    imageUrl: str(d.imageUrl) || (Array.isArray(d.images) && typeof d.images[0] === 'string' ? (d.images[0] as string) : undefined),
+    images: Array.isArray(d.images) ? (d.images as unknown[]).filter((x): x is string => typeof x === 'string' && x.length > 0) : [],
+    short: str(d.shortDesc, str(d.short)),
     description: str(d.description),
     specs,
     seoTitle: str(d.seoTitle, row.title),
-    seoDesc: str(d.seoDesc),
+    seoDesc: str(d.seoDescription, str(d.seoDesc)),
     createdAt: num(d.createdAt, Date.now()),
   }
 }
@@ -102,47 +109,11 @@ export async function fetchRemoteCatalog(): Promise<{ products: Product[]; categ
     .eq('is_active', true)
     .order('sort_order', { ascending: true })
   if (cErr) throw cErr
-  const products = (productRows ?? []).map(mapProduct)
   const categories = (categoryRows ?? []).map(mapCategory)
+  const catSlugById = new Map<string, string>((categoryRows ?? []).map((c) => [c.id, c.slug]))
+  const products = (productRows ?? []).map((r) => mapProduct(r, catSlugById))
   if (products.length === 0 || categories.length === 0) {
     throw new Error('Supabase catalog returned empty result set')
   }
   return { products, categories }
-}
-
-export interface RemoteOrderInput {
-  id: string
-  code: string
-  userId: string
-  customerName: string
-  customerPhone: string
-  total: number
-  paymentProvider: string
-  payload: Record<string, unknown>
-}
-
-/** Best-effort insert of an order into yehja_orders (guest checkout). Never throws. */
-export async function pushRemoteOrder(input: RemoteOrderInput): Promise<boolean> {
-  try {
-    const now = new Date().toISOString()
-    const { error } = await supabase.from('yehja_orders').insert({
-      id: input.id,
-      order_number: input.code,
-      user_id: input.userId,
-      customer_name: input.customerName,
-      customer_phone: input.customerPhone,
-      total_amount: Math.max(0, Math.round(input.total)),
-      payment_provider: input.paymentProvider,
-      payment_status: 'pending',
-      status: 'pending',
-      data: input.payload,
-      created_at: now,
-      updated_at: now,
-    })
-    if (error) { console.warn('[yehja] order insert failed:', error.message); return false }
-    return true
-  } catch (e) {
-    console.warn('[yehja] order insert error:', e)
-    return false
-  }
 }

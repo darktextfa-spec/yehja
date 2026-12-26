@@ -2,9 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ShieldCheck, LayoutDashboard, ShoppingCart, Package, Users, LogOut, Plus, Ban,
-  CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound,
-  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot,
-} from 'lucide-react'
+  CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound, Copy, ExternalLink,
+  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot, BellRing, ListChecks} from 'lucide-react'
 import { supabase, OWNER_PHONE } from '../lib/supabase'
 import { profileApi, teamApi, type RemoteProfile } from '../lib/adminApi'
 import { useApp } from '../store/AppContext'
@@ -13,7 +12,7 @@ import LogoMark from '../components/LogoMark'
 import Dashboard from './admin/Dashboard'
 import OrdersAdmin from './admin/OrdersAdmin'
 import ProductsAdmin from './admin/ProductsAdmin'
-import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel, EmailPanel } from './AdminRemote'
+import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel, EmailPanel, AbandonedCartsPanel, FunnelPanel } from './AdminRemote'
 import OwnerAssistant from './admin/OwnerAssistant'
 
 type PortalKind = 'owner' | 'admin' | 'seller'
@@ -147,6 +146,8 @@ const TABS: Record<PortalKind, { id: string; label: string; icon: React.ReactNod
     { id: 'overview', label: 'نمای کلی', icon: <LayoutDashboard size={15} /> },
     { id: 'assistant', label: 'دستیار هوشمند', icon: <Bot size={15} /> },
     { id: 'orders', label: 'سفارش‌ها', icon: <ShoppingCart size={15} /> },
+    { id: 'carts', label: 'سبدهای رهاشده', icon: <BellRing size={15} /> },
+    { id: 'funnel', label: 'قیف خرید', icon: <ListChecks size={15} /> },
     { id: 'products', label: 'محصولات', icon: <Package size={15} /> },
     { id: 'categories', label: 'دسته‌ها', icon: <FolderTree size={15} /> },
     { id: 'coupons', label: 'کوپن‌ها', icon: <TicketPercent size={15} /> },
@@ -160,6 +161,7 @@ const TABS: Record<PortalKind, { id: string; label: string; icon: React.ReactNod
   admin: [
     { id: 'overview', label: 'نمای کلی', icon: <LayoutDashboard size={15} /> },
     { id: 'orders', label: 'سفارش‌ها', icon: <ShoppingCart size={15} /> },
+    { id: 'carts', label: 'سبدهای رهاشده', icon: <BellRing size={15} /> },
     { id: 'products', label: 'محصولات', icon: <Package size={15} /> },
     { id: 'categories', label: 'دسته‌ها', icon: <FolderTree size={15} /> },
     { id: 'coupons', label: 'کوپن‌ها', icon: <TicketPercent size={15} /> },
@@ -214,6 +216,8 @@ function PortalChrome({ kind, profile, onSignOut }: { kind: PortalKind; profile:
           ? <OrdersAdmin allowedStatuses={['processing', 'shipped', 'delivered']} />
           : <OrdersAdmin />)}
         {tab === 'assistant' && kind === 'owner' && <OwnerAssistant />}
+        {tab === 'carts' && kind !== 'seller' && <AbandonedCartsPanel />}
+        {tab === 'funnel' && kind === 'owner' && <FunnelPanel />}
         {tab === 'products' && <ProductsAdmin restricted={kind === 'seller'} />}
         {tab === 'categories' && kind !== 'seller' && <CategoriesPanel />}
         {tab === 'coupons' && kind !== 'seller' && <CouponsPanel />}
@@ -239,6 +243,22 @@ const ROLE_META: Record<RemoteProfile['role'], { label: string; cls: string }> =
   customer: { label: 'مشتری', cls: 'bg-slate-100 text-slate-600' },
 }
 
+const PERMISSION_FIELDS: { key: string; label: string; hint: string }[] = [
+  { key: 'reports', label: 'گزارش‌ها', hint: 'آمار و خلاصه' },
+  { key: 'orders', label: 'سفارش‌ها', hint: 'دیدن/پیش بردن سفارش' },
+  { key: 'products', label: 'محصولات (محدود)', hint: 'قیمت، موجودی، فعال/غیرفعال' },
+  { key: 'products_manage', label: 'محصولات (کامل)', hint: 'افزودن/حذف/ویرایش همهٔ فیلدها' },
+  { key: 'categories', label: 'دسته‌بندی‌ها', hint: 'افزودن/ویرایش/فعال‌سازی' },
+  { key: 'coupons', label: 'کوپن‌ها', hint: 'ساخت/ویرایش/حذف' },
+  { key: 'reviews', label: 'دیدگاه‌ها', hint: 'تأیید/رد/حذف' },
+  { key: 'content', label: 'محتوا', hint: 'بنر/FAQ/صفحات/ارسال' },
+  { key: 'settings', label: 'تنظیمات عمومی', hint: 'تنظیمات غیرحساس سایت' },
+  { key: 'email', label: 'ایمیل', hint: 'ارسال/لاگ/پیکربندی Resend' },
+  { key: 'logs', label: 'لاگ‌ها', hint: 'پیامک و رویدادهای امنیتی' },
+]
+const loginUrl = (p: { login_path?: string } | null | undefined) =>
+  (p?.login_path ?? '/login').startsWith('http') ? (p?.login_path as string) : `https://yehja.ir${p?.login_path ?? '/login'}`
+
 function TeamPanel() {
   const { toast } = useApp()
   const [users, setUsers] = useState<RemoteProfile[]>([])
@@ -246,6 +266,9 @@ function TeamPanel() {
   const [err, setErr] = useState('')
   const [f, setF] = useState({ first_name: '', last_name: '', phone: '', password: '', role: 'seller' as 'admin' | 'seller' | 'customer' })
   const [busy, setBusy] = useState(false)
+  const [created, setCreated] = useState<RemoteProfile | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [permBusy, setPermBusy] = useState<string | null>(null)
 
   const load = useCallback(() => {
     setState('loading'); setErr('')
@@ -263,13 +286,33 @@ function TeamPanel() {
     try {
       const { user } = await teamApi.create({ phone, first_name: f.first_name.trim(), last_name: f.last_name.trim(), password: f.password, role: f.role })
       setUsers((l) => [user, ...l])
+      setCreated(user)
+      setExpandedId(user.id)
       setF({ first_name: '', last_name: '', phone: '', password: '', role: 'seller' })
-      toast(`حساب «${user.name}» ساخته شد و با شماره و رمز وارد می‌شود.`)
+      toast(`حساب «${user.name}» ساخته شد. لینک ورود و دسترسی‌ها را پایین‌تر ببینید.`)
     } catch (e2) {
       toast((e2 as Error).message, 'warn')
     } finally {
       setBusy(false)
     }
+  }
+
+  const setPermission = async (u: RemoteProfile, key: string, value: boolean) => {
+    if (u.role === 'owner') return
+    const next = { ...(u.permissions ?? {}), [key]: value }
+    setPermBusy(u.id + ':' + key)
+    try {
+      const { permissions } = await teamApi.updatePermissions(u.id, next)
+      setUsers((l) => l.map((x) => (x.id === u.id ? { ...x, permissions } : x)))
+    } catch (e) {
+      toast((e as Error).message, 'warn')
+    } finally {
+      setPermBusy(null)
+    }
+  }
+  const copyLogin = async (u: RemoteProfile) => {
+    const url = loginUrl(u)
+    try { await navigator.clipboard.writeText(url); toast('لینک ورود کپی شد.') } catch { toast('کپی نشد؛ لینک را دستی انتخاب کنید.', 'warn') }
   }
 
   const toggleBlock = async (u: RemoteProfile) => {
@@ -338,6 +381,19 @@ function TeamPanel() {
           <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><Users size={17} className="text-saffron-600" /> همهٔ کاربران ({toFaDigits(users.length)})</h2>
           <button onClick={load} className="flex h-9 items-center gap-1.5 rounded-xl border border-brand-900/15 bg-white px-3 text-[10px] font-black text-brand-900 hover:bg-cream"><RefreshCw size={13} /> رفرش</button>
         </div>
+        {created && (
+          <div className="mb-3 rounded-3xl border border-emerald-300 bg-emerald-50 p-4 text-[10px] leading-6 text-emerald-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div><b>✅ حساب «{created.name}» ساخته شد.</b><br />نقش: {ROLE_META[created.role]?.label ?? created.role} · شماره: <span dir="ltr" className="font-mono">{toFaDigits(created.phone ?? '')}</span></div>
+              <button onClick={() => setCreated(null)} className="h-8 rounded-xl border border-emerald-300 bg-white px-3 text-[9px] font-black">بستن</button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <a href={loginUrl(created)} target="_blank" rel="noreferrer" className="flex h-10 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-xl border border-emerald-300 bg-white px-3 font-mono text-[9px] text-emerald-900 underline" dir="ltr"><ExternalLink size={13} className="shrink-0" />{loginUrl(created)}</a>
+              <button onClick={() => copyLogin(created)} className="flex h-10 items-center gap-1.5 rounded-xl bg-emerald-700 px-4 text-[10px] font-black text-white"><Copy size={13} /> کپی لینک</button>
+            </div>
+            <p className="mt-1 text-[9px]">کاربر با همین شماره و رمزی که ساختید وارد می‌شود؛ نیازی به کد پیامک نیست. دسترسی‌ها را همین‌جا و هر وقت لازم شد تیک بزنید.</p>
+          </div>
+        )}
         {state === 'error' && <p className="rounded-2xl border border-red-200 bg-red-50 p-4 text-[11px] leading-7 text-red-700">{err}</p>}
         {state === 'loading' && <p className="rounded-3xl border border-dashed border-brand-900/20 bg-white p-10 text-center text-[11px] text-brand-800/55">در حال بارگذاری…</p>}
         <div className="overflow-x-auto rounded-3xl border border-brand-900/10 bg-white shadow-sm">
@@ -346,9 +402,9 @@ function TeamPanel() {
               <tr><th className="px-3 py-2.5">کاربر</th><th className="px-3 py-2.5">شماره</th><th className="px-3 py-2.5">نقش</th><th className="px-3 py-2.5">وضعیت</th><th className="px-3 py-2.5"></th></tr>
             </thead>
             <tbody className="divide-y divide-brand-900/5">
-              {users.map((u) => (
+              {users.flatMap((u) => ([
                 <tr key={u.id} className="hover:bg-brand-50/40">
-                  <td className="px-3 py-2"><button onClick={() => rename(u)} className="flex items-center gap-1 font-bold text-brand-950 hover:text-saffron-700" title="تغییر نام"><Pencil size={11} />{u.name}</button>
+                  <td className="px-3 py-2"><div className="flex items-center justify-between gap-2"><button onClick={() => rename(u)} className="flex items-center gap-1 font-bold text-brand-950 hover:text-saffron-700" title="تغییر نام"><Pencil size={11} />{u.name}</button>{u.role !== 'owner' && <button onClick={() => setExpandedId(expandedId === u.id ? null : u.id)} className="rounded-full border border-brand-900/15 px-2 py-0.5 text-[8px] font-black hover:bg-cream">{expandedId === u.id ? 'بستن دسترسی' : 'دسترسی‌ها'}</button>}</div>
                     <span className="block font-mono text-[8px] text-brand-800/40" dir="ltr">{u.id.slice(0, 8)}</span></td>
                   <td className="px-3 py-2 font-mono" dir="ltr">{toFaDigits(u.phone ?? '')}</td>
                   <td className="px-3 py-2">
@@ -375,8 +431,30 @@ function TeamPanel() {
                       </div>
                     )}
                   </td>
-                </tr>
-              ))}
+                </tr>,
+                expandedId === u.id && u.role !== 'owner' ? (
+                  <tr key={u.id + '-perms'} className="bg-saffron-50/40">
+                    <td colSpan={5} className="p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 text-[9.5px] leading-5 text-brand-900"><b>دسترسی‌های {u.name}</b><br /><span className="text-brand-800/60">مالک هر زمان می‌تواند تیک‌ها را تغییر دهد؛ ذخیره بلافاصله روی سرور اعمال می‌شود.</span></div>
+                        <a href={loginUrl(u)} target="_blank" rel="noreferrer" className="flex h-9 max-w-full items-center gap-1.5 overflow-hidden rounded-xl border border-brand-900/15 bg-white px-3 font-mono text-[8.5px] text-brand-900 underline" dir="ltr"><ExternalLink size={12} className="shrink-0" />{loginUrl(u)}</a>
+                      </div>
+                      <div className="mt-2 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+                        {PERMISSION_FIELDS.map((perm) => {
+                          const checked = u.permissions ? !!u.permissions[perm.key] : false
+                          const busy = permBusy === u.id + ':' + perm.key
+                          return (
+                            <label key={perm.key} className="flex items-start gap-2 rounded-2xl border border-brand-900/10 bg-white px-3 py-2 text-[9px] leading-5">
+                              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-emerald-700" checked={checked} disabled={!!permBusy} onChange={(e) => setPermission(u, perm.key, e.target.checked)} />
+                              <span><b className="block text-brand-950">{perm.label}</b><span className="text-brand-800/60">{perm.hint}</span>{busy && <span className="mr-1 text-brand-800/45">…</span>}</span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </td>
+                  </tr>
+                ) : null,
+              ]))}
               {state === 'ready' && users.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-[10.5px] text-brand-800/55">کاربری ثبت نشده است.</td></tr>}
             </tbody>
           </table>
