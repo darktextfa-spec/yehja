@@ -21,7 +21,7 @@ const TABS = [
 ] as const
 
 const STATUS_META: Record<OrderStatus, { label: string; cls: string; step: number }> = {
-  pending: { label: 'در انتظار پرداخت', cls: 'bg-amber-100 text-amber-800', step: 0 },
+  pending: { label: 'ثبت شد — پرداخت هنگام تحویل', cls: 'bg-amber-100 text-amber-800', step: 0 },
   paid: { label: 'پرداخت شد', cls: 'bg-blue-100 text-blue-800', step: 1 },
   processing: { label: 'در حال آماده‌سازی', cls: 'bg-indigo-100 text-indigo-800', step: 2 },
   shipped: { label: 'ارسال شد', cls: 'bg-violet-100 text-violet-800', step: 3 },
@@ -29,7 +29,7 @@ const STATUS_META: Record<OrderStatus, { label: string; cls: string; step: numbe
   cancelled: { label: 'لغو شد', cls: 'bg-red-100 text-red-700', step: -1 },
   refunded: { label: 'مرجوع شد / وجه برگشت', cls: 'bg-rose-100 text-rose-800', step: -1 },
 }
-const FLOW = ['ثبت سفارش', 'پرداخت', 'آماده‌سازی', 'ارسال', 'تحویل']
+const FLOW = ['ثبت سفارش', 'تأیید فروشگاه', 'آماده‌سازی', 'ارسال', 'تحویل']
 
 export default function Account() {
   const {

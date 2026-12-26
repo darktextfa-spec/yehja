@@ -81,3 +81,36 @@ export const adminApi = {
   products: (q?: string) => call<{ products: RemoteProduct[] }>('products', q ? { q } : {}),
   updateProduct: (patch: Partial<RemoteProduct> & { id: string }) => call<{ ok: boolean }>('update_product', undefined, patch),
 }
+
+export interface CheckoutOrderItem {
+  id: string
+  title: string
+  qty: number
+  unitPrice: number
+}
+
+export interface CheckoutOrder {
+  id: string
+  code: string
+  subtotal: number
+  shippingCost: number
+  shippingMethod: string
+  discount: number
+  total: number
+  paymentProvider: 'cod'
+  status: 'pending'
+  items: CheckoutOrderItem[]
+}
+
+export const checkoutApi = {
+  placeOrder: (body: {
+    idempotencyKey: string
+    addressLine: string
+    shippingMethodId: string
+    couponCode: string
+    note: string
+    items: { id: string; qty: number }[]
+  }) => call<{ ok: boolean; deduplicated?: boolean; order: CheckoutOrder }>('place_order', undefined, body),
+  checkCoupon: (body: { code: string; subtotal: number }) =>
+    call<{ ok: boolean; code: string; discount: number }>('coupon_check', undefined, body),
+}

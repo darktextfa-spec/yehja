@@ -1,43 +1,39 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
-  MapPin, Truck, TicketPercent, Wallet, ShieldCheck, CheckCircle2, Plus, Trash2,
+  MapPin, Truck, TicketPercent, ShieldCheck, CheckCircle2, Plus, Trash2,
   AlertTriangle, PackageCheck, Banknote, ChevronDown,
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
-import GatewayModal, { type PaymentTarget } from '../components/GatewayModal'
-import { SHIPPING_METHODS, PROVINCES } from '../data/seed'
+import { PROVINCES } from '../data/seed'
+import { checkoutApi } from '../lib/adminApi'
 import ProductArt from '../components/ProductArt'
 import { cx, formatToman, toFaDigits, uid } from '../lib/format'
 import type { Address } from '../types'
 
 export default function Checkout() {
   const {
-    currentUser, cart, products, completeOrder, saveAddresses, validateCoupon,
-    gateways, content, clearCart, toast,
+    currentUser, cart, products, completeOrder, saveAddresses, content, toast,
   } = useApp()
   const navigate = useNavigate()
 
   const [selectedAddressId, setSelectedAddressId] = useState<string>('')
   const [showNewAddr, setShowNewAddr] = useState(false)
   const [newAddr, setNewAddr] = useState({ title: 'خانه', receiver: '', phone: '', province: 'تهران', city: 'تهران', line: '', postal: '' })
-  const [shippingId, setShippingId] = useState(SHIPPING_METHODS[1].id)
   const [couponCode, setCouponCode] = useState('')
   const [appliedCode, setAppliedCode] = useState('')
-  const [payment, setPayment] = useState<'wallet' | string>('')
-  const [modalOpen, setModalOpen] = useState(false)
+  const [discount, setDiscount] = useState(0)
+  const [couponBusy, setCouponBusy] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [note, setNote] = useState('')
+  const idempotencyKey = useRef(uid('order'))
 
   const lines = useMemo(() => cart.map((l) => ({ l, p: products.find((x) => x.id === l.productId)! })).filter((x) => x.p), [cart, products])
   const subtotal = lines.reduce((s, { p, l }) => s + (p.salePrice ?? p.price) * l.qty, 0)
-  const freeShip = subtotal >= content.freeShippingMin
-  const shipping = SHIPPING_METHODS.find((s) => s.id === shippingId)!
-  const shippingCost = freeShip ? 0 : shipping.cost
-  const couponResult = useMemo(() => (appliedCode ? validateCoupon(appliedCode, subtotal) : { ok: true, discount: 0 }), [appliedCode, subtotal, validateCoupon])
-  const discount = couponResult.discount
+  const freeShip = subtotal - discount >= content.freeShippingMin
+  const shippingCost = freeShip ? 0 : 250000
+  const shippingName = 'ارسال استاندارد فروشگاه یه جا'
   const total = Math.max(0, subtotal + shippingCost - discount)
-
-  const activeGateways = gateways.filter((g) => g.active)
 
   useEffect(() => {
     if (currentUser && !selectedAddressId) {
@@ -45,8 +41,7 @@ export default function Checkout() {
       setSelectedAddressId(def?.id ?? '')
       setShowNewAddr(currentUser.addresses.length === 0)
     }
-    if (!payment) setPayment(activeGateways[0]?.id ?? 'wallet')
-  }, [currentUser, selectedAddressId, payment, activeGateways])
+  }, [currentUser, selectedAddressId])
 
   if (!currentUser) {
     return (
@@ -91,42 +86,44 @@ export default function Checkout() {
     if (selectedAddressId === id) setSelectedAddressId('')
   }
 
-  const applyCoupon = () => {
-    const res = validateCoupon(couponCode, subtotal)
-    if (!res.ok) { toast(res.error ?? 'کد نامعتبر است.', 'warn'); return }
-    setAppliedCode(couponCode.trim().toUpperCase())
-    toast(`کد تخفیف اعمال شد: ${formatToman(res.discount)} تخفیف`)
+  const applyCoupon = async () => {
+    const code = couponCode.trim().toUpperCase()
+    if (!code) { toast('کد تخفیف را وارد کنید.', 'warn'); return }
+    setCouponBusy(true)
+    try {
+      const result = await checkoutApi.checkCoupon({ code, subtotal })
+      setAppliedCode(result.code)
+      setDiscount(result.discount)
+      toast(`کد تخفیف اعمال شد: ${formatToman(result.discount)} تخفیف`)
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'اعتبارسنجی کد تخفیف ناموفق بود.', 'warn')
+      setAppliedCode('')
+      setDiscount(0)
+    } finally {
+      setCouponBusy(false)
+    }
   }
 
-  const submit = () => {
+  const submit = async () => {
     if (!addressLine) { toast('ابتدا یک نشانی انتخاب یا ثبت کنید.', 'warn'); return }
-    if (!payment) { toast('روش پرداخت را انتخاب کنید.', 'warn'); return }
-    setModalOpen(true)
-  }
-
-  const paymentTarget: PaymentTarget | null = modalOpen
-    ? payment === 'wallet'
-      ? { kind: 'wallet' }
-      : (() => { const g = gateways.find((x) => x.id === payment); return g ? { kind: 'gateway', gateway: g } : null })()
-    : null
-
-  const gatewayName = payment === 'wallet' ? 'کیف پول یه جا' : activeGateways.find((g) => g.id === payment)?.name ?? 'درگاه'
-
-  const handlePaymentSuccess = (_refId: string, name: string) => {
-    const g = activeGateways.find((x) => x.id === payment)
-    const installment = payment !== 'wallet' && !!g?.installments
-    const res = completeOrder({
-      addressLine: addressLine + (note.trim() ? ` | یادداشت: ${note.trim()}` : ''),
-      shippingMethodId: shipping.id, shippingMethodName: shipping.name, shippingCost,
-      discount, couponCode: appliedCode,
-      gatewayId: payment, gatewayName: name, installment,
-    })
-    setModalOpen(false)
-    if (res.ok && res.order) {
-      toast(`سفارش ${res.order.code} با موفقیت ثبت شد 🎉`)
-      navigate('/account?tab=orders')
-    } else {
-      toast(res.error ?? 'خطا در ثبت سفارش', 'warn')
+    setSubmitting(true)
+    try {
+      const result = await completeOrder({
+        addressLine,
+        shippingMethodId: '',
+        couponCode: appliedCode,
+        note: note.trim(),
+        idempotencyKey: idempotencyKey.current,
+      })
+      if (result.ok && result.order) {
+        idempotencyKey.current = uid('order')
+        toast(`سفارش ${result.order.code} ثبت شد؛ پرداخت هنگام تحویل انجام می‌شود.`)
+        navigate('/account?tab=orders')
+      } else {
+        toast(result.error ?? 'ثبت سفارش ناموفق بود.', 'warn')
+      }
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -181,21 +178,13 @@ export default function Checkout() {
           {/* ۲. روش ارسال */}
           <section className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm sm:p-5">
             <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><Truck size={17} className="text-saffron-600" /> ۲. روش ارسال</h2>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              {SHIPPING_METHODS.map((s) => {
-                const free = freeShip
-                const active = shippingId === s.id
-                return (
-                  <label key={s.id} className={cx('flex cursor-pointer flex-col gap-1 rounded-2xl border p-3 transition', active ? 'border-saffron-500 bg-saffron-400/10 ring-2 ring-saffron-400/40' : 'border-brand-900/12 hover:border-brand-800/30')}>
-                    <input type="radio" name="ship" className="sr-only" checked={active} onChange={() => setShippingId(s.id)} />
-                    <span className="text-[11px] font-black leading-5 text-brand-950">{s.name}</span>
-                    <span className="text-[9.5px] text-brand-800/60">{s.time}</span>
-                    <span className="mt-auto text-[11px] font-black text-saffron-700">{free ? 'رایگان 🎉' : formatToman(s.cost)}</span>
-                  </label>
-                )
-              })}
+            <div className="mt-2 rounded-2xl border border-saffron-500 bg-saffron-400/10 p-3">
+              <p className="text-[11px] font-black text-brand-950">{shippingName}</p>
+              <p className="mt-1 text-[9.5px] text-brand-800/60">زمان تقریبی تحویل: ۵ تا ۷ روز کاری</p>
+              <p className="mt-2 text-[11px] font-black text-saffron-700">{freeShip ? 'رایگان 🎉' : formatToman(shippingCost)}</p>
             </div>
-            {freeShip && <p className="mt-2 text-[10px] font-bold text-emerald-700">🎉 چون سبدت بالای {formatToman(content.freeShippingMin)} است، ارسال رایگان شد.</p>}
+            {freeShip && <p className="mt-2 text-[10px] font-bold text-emerald-700">🎉 پس از تخفیف، مبلغ سبد به حد ارسال رایگان رسیده است.</p>}
+            <p className="mt-2 text-[9px] leading-5 text-brand-800/55">هزینه و شرایط نهایی ارسال هنگام ثبت سفارش توسط سرور فروشگاه محاسبه می‌شود.</p>
           </section>
 
           {/* ۳. کد تخفیف */}
@@ -204,13 +193,13 @@ export default function Checkout() {
             {appliedCode ? (
               <div className="mt-2 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5">
                 <span className="flex items-center gap-2 text-[11.5px] font-black text-emerald-800"><CheckCircle2 size={16} /> کد <code className="rounded bg-white px-2 py-0.5 font-mono">{appliedCode}</code> اعمال شد — {formatToman(discount)} تخفیف</span>
-                <button onClick={() => { setAppliedCode(''); setCouponCode('') }} className="text-[10px] font-bold text-red-600 hover:underline">حذف کد</button>
+                <button onClick={() => { setAppliedCode(''); setCouponCode(''); setDiscount(0) }} className="text-[10px] font-bold text-red-600 hover:underline">حذف کد</button>
               </div>
             ) : (
               <div className="mt-2 flex gap-2">
                 <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} placeholder="مثلاً YEHJA10" dir="ltr" aria-label="کد تخفیف"
                   className="h-11 min-w-0 flex-1 rounded-2xl border border-brand-900/15 bg-cream px-4 text-left font-mono text-[12px] font-bold uppercase outline-none focus:border-saffron-500" />
-                <button onClick={applyCoupon} className="h-11 shrink-0 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800">اعمال</button>
+                <button onClick={applyCoupon} disabled={couponBusy} className="h-11 shrink-0 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800 disabled:opacity-60">{couponBusy ? '...' : 'اعمال'}</button>
               </div>
             )}
           </section>
@@ -218,28 +207,11 @@ export default function Checkout() {
           {/* ۴. روش پرداخت */}
           <section className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm sm:p-5">
             <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><Banknote size={17} className="text-saffron-600" /> ۴. روش پرداخت</h2>
-            <div className="mt-2 space-y-2">
-              <label className={cx('flex cursor-pointer items-center gap-3 rounded-2xl border p-3 transition', payment === 'wallet' ? 'border-saffron-500 bg-saffron-400/10 ring-2 ring-saffron-400/40' : 'border-brand-900/12', currentUser.wallet < total && 'opacity-55')}>
-                <input type="radio" name="pay" className="accent-emerald-700" checked={payment === 'wallet'} disabled={currentUser.wallet < total} onChange={() => setPayment('wallet')} />
-                <Wallet size={22} className="text-brand-800" />
-                <span className="flex-1">
-                  <span className="block text-[11.5px] font-black text-brand-950">کیف پول یه جا {currentUser.wallet < total && <span className="text-red-500">(موجودی کافی نیست)</span>}</span>
-                  <span className="text-[9.5px] text-brand-800/60">موجودی: {formatToman(currentUser.wallet)}</span>
-                </span>
-              </label>
-              {activeGateways.map((g) => (
-                <label key={g.id} className={cx('flex cursor-pointer items-center gap-3 rounded-2xl border p-3 transition', payment === g.id ? 'border-saffron-500 bg-saffron-400/10 ring-2 ring-saffron-400/40' : 'border-brand-900/12')}>
-                  <input type="radio" name="pay" className="accent-emerald-700" checked={payment === g.id} onChange={() => setPayment(g.id)} />
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-900 text-[15px]">{g.kind === 'zarinpal' ? '🟡' : g.kind === 'digipay' ? '🔴' : g.kind === 'snappay' ? '🟣' : g.kind === 'torobpay' ? '🔵' : '🧪'}</span>
-                  <span className="flex-1">
-                    <span className="block text-[11.5px] font-black text-brand-950">{g.name}{g.installments && <span className="mr-1 rounded-full bg-brand-100 px-2 py-0.5 text-[8.5px] font-black text-brand-800">۴ قسطه</span>}</span>
-                    <span className="text-[9px] text-brand-800/55">{g.merchantId ? `پذیرنده: ${g.merchantId}` : 'حالت آزمایشی — بدون نیاز به قرارداد'}</span>
-                  </span>
-                </label>
-              ))}
-              {activeGateways.length === 0 && <p className="rounded-2xl bg-amber-50 p-3 text-[10.5px] font-bold text-amber-800">هیچ درگاهی فعال نیست؛ از پنل مدیریت «درگاه‌های پرداخت» را فعال کنید.</p>}
+            <div className="mt-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
+              <p className="text-[11.5px] font-black text-emerald-900">پرداخت هنگام تحویل (پرداخت در محل)</p>
+              <p className="mt-1 text-[10px] leading-6 text-emerald-800">فعلاً سفارش شما به‌صورت واقعی در سامانه ثبت می‌شود و مبلغ را هنگام دریافت کالا پرداخت می‌کنید. درگاه آنلاین تا زمان اتصال و تأیید پذیرنده فعال نمی‌شود؛ هیچ پرداخت آزمایشی یا کسر وجهی انجام نمی‌شود.</p>
             </div>
-            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="یادداشت برای فروشگاه (اختیاری) — مثلاً ساعت تحویل…"
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="یادداشت برای فروشگاه (اختیاری) — مثلاً ساعت مناسب تحویل…"
               className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11px] leading-6 outline-none focus:border-saffron-500" />
           </section>
         </div>
@@ -258,18 +230,17 @@ export default function Checkout() {
           </ul>
           <dl className="mt-4 space-y-1.5 border-t border-dashed border-brand-900/15 pt-3 text-[11.5px]">
             <div className="flex justify-between"><dt className="text-brand-800/70">جمع جزء</dt><dd>{formatToman(subtotal)}</dd></div>
-            <div className="flex justify-between"><dt className="text-brand-800/70">ارسال ({shipping.name.split(' (')[0]})</dt><dd>{shippingCost === 0 ? 'رایگان' : formatToman(shippingCost)}</dd></div>
+            <div className="flex justify-between"><dt className="text-brand-800/70">ارسال ({shippingName})</dt><dd>{shippingCost === 0 ? 'رایگان' : formatToman(shippingCost)}</dd></div>
             {discount > 0 && <div className="flex justify-between text-emerald-700"><dt>تخفیف کد {appliedCode}</dt><dd>−{formatToman(discount)}</dd></div>}
             <div className="flex justify-between border-t border-brand-900/10 pt-2 text-[15px] font-black text-brand-950"><dt>مبلغ نهایی</dt><dd>{formatToman(total)}</dd></div>
           </dl>
-          <button onClick={submit} className="mt-4 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110">
-            <ShieldCheck size={19} /> پرداخت و ثبت سفارش
+          <button onClick={submit} disabled={submitting} className="mt-4 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60">
+            <ShieldCheck size={19} /> {submitting ? 'در حال ثبت سفارش…' : 'ثبت سفارش و پرداخت هنگام تحویل'}
           </button>
-          <p className="mt-2 flex items-center justify-center gap-1 text-center text-[9px] text-brand-800/55"><AlertTriangle size={10} /> این پرداخت در «حالت آزمایشی» است و مبلغی از حساب شما کسر نمی‌شود.</p>
+          <p className="mt-2 flex items-center justify-center gap-1 text-center text-[9px] text-brand-800/55"><AlertTriangle size={10} /> موجودی و قیمت نهایی پیش از ثبت سفارش در سرور دوباره کنترل می‌شود.</p>
         </aside>
       </div>
 
-      <GatewayModal open={modalOpen} total={total} target={paymentTarget} onClose={() => setModalOpen(false)} onSuccess={handlePaymentSuccess} />
     </div>
   )
 }

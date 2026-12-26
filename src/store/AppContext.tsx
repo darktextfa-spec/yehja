@@ -8,9 +8,10 @@ import type {
 import {
   CATEGORIES, COUPONS, GATEWAYS, HERO_SLIDES, ORDERS, PRODUCTS, REVIEWS, TICKETS, TXNS, USERS, WALLET_TXS,
 } from '../data/seed'
-import { orderCode, uid } from '../lib/format'
+import { uid } from '../lib/format'
 import { supabase, OWNER_PHONE } from '../lib/supabase'
-import { fetchRemoteCatalog, pushRemoteOrder } from '../lib/supabaseCatalog'
+import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
+import { checkoutApi } from '../lib/adminApi'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
 export interface GitCommit { id: string; at: number; message: string; author: string }
@@ -99,13 +100,9 @@ function loadState(): SiteState {
 export interface PlaceOrderInput {
   addressLine: string
   shippingMethodId: string
-  shippingMethodName: string
-  shippingCost: number
-  discount: number
   couponCode: string
-  gatewayId: string // 'wallet' یا id یکی از درگاه‌ها
-  gatewayName: string
-  installment: boolean
+  note: string
+  idempotencyKey: string
 }
 
 interface AppContextValue extends SiteState {
@@ -126,7 +123,7 @@ interface AppContextValue extends SiteState {
   clearCart: () => void
   toggleFavorite: (productId: string) => void
   validateCoupon: (code: string, subtotal: number) => { ok: boolean; error?: string; discount: number }
-  completeOrder: (input: PlaceOrderInput) => { ok: boolean; order?: Order; error?: string }
+  completeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; order?: Order; error?: string }>
   walletCharge: (userId: string, amount: number, title: string) => void
   // ادمین
   saveCategory: (c: Category) => void
@@ -310,64 +307,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: true, discount: Math.min(discount, subtotal) }
   }
 
-  const completeOrder: AppContextValue['completeOrder'] = (input) => {
+  const completeOrder: AppContextValue['completeOrder'] = async (input) => {
     const u = currentUser
     if (!u) return { ok: false, error: 'برای ثبت سفارش وارد حساب شوید.' }
-    const lines = cart.map((l) => ({ line: l, product: state.products.find((p) => p.id === l.productId)! })).filter((x) => x.product)
-    if (lines.length === 0) return { ok: false, error: 'سبد خرید خالی است.' }
-    for (const { product, line } of lines) {
-      if (product.stock < line.qty) return { ok: false, error: `موجودی «${product.title}» کافی نیست.` }
-    }
-    const subtotal = lines.reduce((sum, { product, line }) => sum + (product.salePrice ?? product.price) * line.qty, 0)
-    const total = Math.max(0, subtotal + input.shippingCost - input.discount)
-    if (input.gatewayId === 'wallet' && u.wallet < total) {
-      return { ok: false, error: 'موجودی کیف پول کافی نیست.' }
-    }
-    const orderId = uid('o')
-    const code = orderCode()
-    const order: Order = {
-      id: orderId, code, userId: u.id,
-      items: lines.map(({ product, line }) => ({ productId: product.id, title: product.title, qty: line.qty, unitPrice: product.salePrice ?? product.price })),
-      subtotal, shippingCost: input.shippingCost, shippingMethod: input.shippingMethodName,
-      discount: input.discount, total, paymentMethod: input.gatewayName, installment: input.installment,
-      addressLine: input.addressLine, status: 'paid', trackingCode: '', note: '', createdAt: Date.now(),
-    }
-    const refId = input.gatewayId === 'wallet' ? 'WALLET-' + Date.now().toString().slice(-8) : `${input.gatewayId.slice(3).toUpperCase()}-${Math.floor(1e8 + Math.random() * 9e8)}`
-    void pushRemoteOrder({
-      id: order.id, code, userId: u.id, customerName: u.name, customerPhone: u.mobile,
-      total, paymentProvider: input.gatewayName,
-      payload: {
-        items: order.items, subtotal, shippingCost: input.shippingCost, shippingMethod: input.shippingMethodName,
-        discount: input.discount, couponCode: input.couponCode, installment: input.installment,
-        addressLine: input.addressLine, trackingCode: order.trackingCode, note: order.note, createdAt: order.createdAt,
-        note_local: 'وضعیت در دیتابیس: pending (گیت‌وی پرداخت واقعی هنوز وصل نشده است)',
-      },
-    })
-    setState((s) => {
-      const products = s.products.map((p) => {
-        const line = cart.find((l) => l.productId === p.id)
-        return line ? { ...p, stock: Math.max(0, p.stock - line.qty), sales: p.sales + line.qty } : p
+    if (cart.length === 0) return { ok: false, error: 'سبد خرید خالی است.' }
+
+    try {
+      // قیمت، تخفیف، موجودی، هزینهٔ ارسال و ثبت سفارش همگی در سرور نهایی می‌شوند.
+      const result = await checkoutApi.placeOrder({
+        idempotencyKey: input.idempotencyKey,
+        addressLine: input.addressLine,
+        shippingMethodId: input.shippingMethodId,
+        couponCode: input.couponCode,
+        note: input.note,
+        items: cart.map((line) => ({ id: line.productId, qty: line.qty })),
       })
-      const users = s.users.map((x) =>
-        input.gatewayId === 'wallet' && x.id === u.id ? { ...x, wallet: x.wallet - total } : x,
-      )
-      const coupons = s.coupons.map((c) =>
-        input.couponCode && c.code.toUpperCase() === input.couponCode.toUpperCase() ? { ...c, used: c.used + 1 } : c,
-      )
-      const walletTxs: WalletTx[] = input.gatewayId === 'wallet'
-        ? [{ id: uid('wt'), userId: u.id, type: 'purchase' as const, amount: -total, title: `خرید سفارش ${code}`, createdAt: Date.now() }, ...s.walletTxs]
-        : s.walletTxs
-      const txns: Txn[] = [{
-        id: uid('t'), orderId, orderCode: code, gateway: input.gatewayName, amount: total, refId,
-        status: 'success' as const, createdAt: Date.now(),
-      }, ...s.txns]
-      return maybeAutoCommit({
-        ...s, products, users, coupons, orders: [order, ...s.orders], walletTxs, txns,
-        auditLog: [{ id: uid('al'), at: Date.now(), actor: u.email, action: `ثبت سفارش ${code} (${input.gatewayName})` }, ...s.auditLog],
-      }, `feat: سفارش ${code}`)
-    })
-    setCart([])
-    return { ok: true, order }
+      const remote = result.order
+      if (!result.ok || !remote?.id) {
+        return { ok: false, error: 'سفارش از سرور تأیید نشد. دوباره تلاش کنید.' }
+      }
+
+      const order: Order = {
+        id: remote.id,
+        code: remote.code,
+        userId: u.id,
+        items: remote.items.map((item) => ({
+          productId: item.id,
+          title: item.title,
+          qty: item.qty,
+          unitPrice: item.unitPrice,
+        })),
+        subtotal: remote.subtotal,
+        shippingCost: remote.shippingCost,
+        shippingMethod: remote.shippingMethod,
+        discount: remote.discount,
+        total: remote.total,
+        paymentMethod: 'پرداخت هنگام تحویل',
+        installment: false,
+        addressLine: input.addressLine,
+        status: 'pending',
+        trackingCode: '',
+        note: input.note,
+        createdAt: Date.now(),
+      }
+
+      setState((s) => {
+        const products = s.products.map((p) => {
+          const item = remote.items.find((line) => line.id === p.id)
+          return item
+            ? { ...p, stock: Math.max(0, p.stock - item.qty), sales: p.sales + item.qty }
+            : p
+        })
+        return maybeAutoCommit({
+          ...s,
+          products,
+          orders: [order, ...s.orders],
+          auditLog: [{ id: uid('al'), at: Date.now(), actor: u.email, action: `ثبت سفارش ${order.code} — پرداخت هنگام تحویل` }, ...s.auditLog],
+        }, `order: ${order.code}`)
+      })
+      setCart([])
+      return { ok: true, order }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'ارتباط با سرور برقرار نشد. سفارش را دوباره بررسی کنید.',
+      }
+    }
   }
 
   const walletCharge: AppContextValue['walletCharge'] = (userId, amount, title) => {
