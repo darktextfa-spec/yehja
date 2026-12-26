@@ -78,7 +78,7 @@ SQL واقعی V3 (R9، ثبت‌شدهٔ قبلی) ستون `via_admin` را ب
 
 ## ۶) باز-اجرای R8/R9 (regression) — همگی در همان لاگ‌ها از ابتدا اجرا شدند
 
-- R8 regression: probeهای `'PUBLIC'` ⇒ 7/7 ERROR؛ `'public'` ⇒ 7/7 OK؛ V4d/V4f/V6b as-written OK؛ default-ACL anchors OK؛ dependency-order PASS (بدون تغییر DAG)؛ forbidden-construct scan clean؛ frozen pins 7/7 fresh clone (در فینال این دور دوباره بررسی می‌شود).
+- R8 regression: probeهای `'PUBLIC'` ⇒ 7/7 ERROR؛ `'public'` ⇒ 7/7 OK؛ V4d/V4f/V6b as-written OK؛ default-ACL anchors OK؛ dependency-order PASS (بدون تغییر DAG)؛ forbidden-construct scan clean؛ frozen pins: fresh-clone re-verification **NOT re-run in R10** (last fresh-clone 7/7 at R9a `fe87ca4`)؛ Phase 01 untouched at R10 = `git diff --stat f8e742e..ab338fa -- PHASE_01` خالی.
 - R9 regression (NEG-OWN-9): `v9e_rows_r9_none=0` و `v3_rows_r9_none=0` در هر دو سرور (داخل همین لاگ‌های بازتولیدشده). **باقی PASS.**
 
 ## ۷) اسناد/evidence به‌روزشده این دور
@@ -92,7 +92,7 @@ Spec (R10 note + title + 2 bullet + NEG-OWN-3 + V3 متن + recorded hash V3) ·
 - **`via_admin_grant`/`ddl` is_path-derived:** استنتاج از لیست تمام مسیرهای سادهٔ usable مطابق enumeration بازگشتی؛ برای هر (N, edge N→R) با simple path به N، موتور به‌طور کامل پوشش داده می‌شود (چرخهٔ واقعی قابل‌ساخت نیست — GRANT رد می‌شود).
 - fixture این دور فقط ماتریس ten-ish سناریوی R10 را کالیبره می‌کند؛ **gate/drill انجام نشد**؛ fixture جایگزین Production نیست.
 - V9e بدون تغییر (هیچ ADMIN در آن نیست) و عیناً re-verify شد؛ V5m binding روی PG16 پایدار است.
-- **Phase 01 و Frozen Artifacts دست‌نخورده** (بررسی fresh clone این دور).
+- **Phase 01 و Frozen Artifacts دست‌نخورده** (`git diff --stat f8e742e..ab338fa -- PHASE_01` خالی؛ بررسی fresh-clone این دور **اجرا نشد** — آخرین fresh-clone verify در R9a `fe87ca4` انجام شد).
 - **PR description:** بدون دسترسی/مجوز این دور قابل بازخوانی/تغییر نیست؛ هر مغایرتی باید در تحویل نهایی توسط Owner اصلاح شود؛ متن پیشنهادی در گزارش نهایی ارائه شده است.
 - **closure یافتهٔ R10:** نیازمند re-verdict مستقل و حکم Owner؛ تا آن زمان Bindings بدون تغییر.
 
