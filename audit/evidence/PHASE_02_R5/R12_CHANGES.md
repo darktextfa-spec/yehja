@@ -7,7 +7,7 @@
 
 ## 1) Defect 1 — MIXED SET→INHERIT path was missing (C/M/V/LO queries)
 
-**Root cause.** The membership recursions tracked only `via_inherit` (ALL edges `inherit_option`) and `via_set` (ALL edges `set_option`). A path with an all-SET prefix followed by an all-INHERIT suffix (e.g. user `--[SET TRUE, INHERIT FALSE]-->` middle `--[INHERIT TRUE, SET FALSE]-->` owner) produced `via_inherit = false` AND `via_set = false` at every node of the suffix, so the destination role silently vanished from V3/V9e/LO3/LO4/LO5/V10a–c results.
+**Root cause.** The membership recursions tracked only `via_inherit` (ALL edges `inherit_option`) and `via_set` (ALL edges `set_option`). A path with an all-SET prefix followed by an all-INHERIT suffix (e.g. user `--[SET TRUE, INHERIT FALSE]-->` middle `--[INHERIT TRUE, SET FALSE]-->` owner) produced `via_inherit = false` AND `via_set = false` at every node of the suffix, so the destination role silently vanished from V3/V9e/LO4/LO5/V10a–c results.
 
 **Fix (query-level; PG16/17-only constructs untouched).** A third per-path flag was added everywhere the membership graph is expanded:
 
