@@ -1,4 +1,6 @@
 name: build
+permissions:
+  contents: write
 on:
   push:
     branches:
@@ -40,3 +42,21 @@ jobs:
           name: updated-package-lock
           path: package-lock.json
           retention-days: 1
+      - name: Commit refreshed lockfile (push event only)
+        if: github.event_name == 'push'
+        run: |
+          git fetch origin "$GITHUB_REF"
+          remote_sha="$(git rev-parse FETCH_HEAD)"
+          if [ "$remote_sha" != "$GITHUB_SHA" ]; then
+            echo "Branch moved from the workflow SHA; refusing a non-fast-forward push."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          if git diff --cached --quiet; then
+            echo "Lockfile already matches package.json."
+            exit 0
+          fi
+          git commit -m "build(deps): lock patched Vite and React Router versions"
+          git push origin "HEAD:$GITHUB_REF"
