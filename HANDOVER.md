@@ -302,7 +302,7 @@ CMD ["nginx", "-g", "daemon off;"]
 2. برای روشن‌کردن آنالیتیکس: «پنل مالک ← تنظیمات ← تحلیل و تبلیغات» ← شناسه‌ها را وارد کنید (GA4: `G-XXXX…`, GTM: `GTM-XXXX…`, Meta Pixel: عدد ۱۵± رقمی، Clarity: رشتهٔ کوتاه) ← ذخیره؛ نیاز به دیپلوی نیست. اگر «نیاز به رضایت» خاموش شود ابزارها بدون بنر لود می‌شوند (پیشنهاد نمی‌شود برای ایران).
 3. تست سئو بعد از آپلود: `curl -s https://yehja.ir/product/prod-vgr-v-140/ | grep -i '<title>'` ← باید تایتل اختصاصی محصول برگردد؛ `https://yehja.ir/category/backpacks/`؛ سپس Google Search Console ← URL Inspection + ارسال sitemap؛ رندر با Search Console «Test Live URL». تأثیر ایندکس شدن محصول‌ها/دسته‌ها چند هفته زمان می‌برد.
 4. مطمئن شوید پوشهٔ `images/products/` با فایل‌های اشاره‌شده در DB روی سرور موجود است (وگرنه og:image/تصاویر محصول ۴۰۴ می‌شود؛ خودِ سایت SVG fallback می‌دهد).
-5. یادآوری قبلی: توکن Supabase (`sbp_fc0a…`) را در داشبورد Revoke کنید.
+5. یادآوری قبلی: توکن Supabase `sbp_…` (پیشوند ریدکت‌شده) را در داشبورد Revoke کنید.
 6. در انتظار از مالک: متن نهایی بنر رضایت/سیاست حریم خصوصی؛ تصمیم نهایی دامنهٔ قیف (الان: سبد→سفارش سمت سرور).
 
 ### باقی‌مانده / محدودهٔ آگاهانه
@@ -314,7 +314,7 @@ CMD ["nginx", "-g", "daemon off;"]
 
 - سند ممیزی کامل در `PHASE_00_AUDIT.md` است: As-Is، Database Map، API Map، Auth Map، RLS Matrix، Storage Map، Frontend Map، Security Findings (S-01…S-18)، Technical Debt، Deployment Flow، Risk Register (R-01…R-12)، اختلاف با AUDIT.md (D-01…D-10) و نقشهٔ فازهای ۱ تا ۹ با گیت تأیید مالک.
 - **Retail-only قطعی شد** (عمده‌فروشی/MOQ/tier/B2B از دامنه خارج)؛ **کمیسیون فعلاً تعیین‌نشده → موتور کاملاً Configurable**؛ **پرداخت = اقساطی (اسنپ‌پی/دیجی‌پی/ترب‌پی) پس از sandbox و verify سروری؛ تا آن زمان COD تنها راه فعال است**.
-- **هیچ تغییری در کد/دیتابیس/پروداکشن داده نشده**؛ فقط SELECT اجرا شد. اقدامات امنیتی باز برای مالک: revoke توکن CLI (`sbp_fc0a…`)، چرخش service_role JWT و PAT لو‌رفته (HANDOVER §4)، چرخش secret کاوه‌نگار.
+- **هیچ تغییری در کد/دیتابیس/پروداکشن داده نشده**؛ فقط SELECT اجرا شد. اقدامات امنیتی باز برای مالک: revoke توکن CLI `sbp_…` (پیشوند ریدکت‌شده)، چرخش service_role JWT و PAT لو‌رفته (HANDOVER §4)، چرخش secret کاوه‌نگار.
 - ورود به Phase 1 (Foundation & Security) منوط به تأیید صریح مالک است.
 
 ## ۱۵) فاز ۱ — بنیاد امنیت و احراز هویت (شاخهٔ `dev/yehja-store-build`، ۲۰۲۶-۱۲-۲۶)
