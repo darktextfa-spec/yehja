@@ -16,6 +16,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Report dependency audit findings
+        run: |
+          npm audit --json > npm-audit.json || true
+          node - <<'NODE'
+          const report = require('./npm-audit.json')
+          for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
+            const via = (item.via || []).map((entry) =>
+              typeof entry === 'string' ? entry : `${entry.title} (${entry.url || 'no URL'})`
+            ).join('; ')
+            console.log(`AUDIT ${item.severity.toUpperCase()} ${name} range=${item.range} fix=${JSON.stringify(item.fixAvailable)} via=${via}`)
+          }
+          console.log('AUDIT_TOTALS', JSON.stringify(report.metadata?.vulnerabilities || {}))
+          NODE
       - run: npm run build
       - name: Build production Docker image
         run: docker build --file deploy/Dockerfile --tag yehja-store:test .

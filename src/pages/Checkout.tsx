@@ -30,8 +30,8 @@ export default function Checkout() {
     userId: currentUser?.id ?? '',
     items: cart.map((line) => ({ id: line.productId, qty: line.qty })).sort((a, b) => a.id.localeCompare(b.id)),
   })
-  const idempotencyKey = useRef<{ fingerprint: string; key: string } | null>(null)
-  if (idempotencyKey.current?.fingerprint !== cartFingerprint) {
+  const idempotencyKey = useRef<{ fingerprint: string; key: string }>({ fingerprint: '', key: '' })
+  if (idempotencyKey.current.fingerprint !== cartFingerprint) {
     const storageKey = 'yehja:checkout:idempotency:' + encodeURIComponent(cartFingerprint)
     let key = ''
     try {
