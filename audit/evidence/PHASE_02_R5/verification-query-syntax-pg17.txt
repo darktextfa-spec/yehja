@@ -1,7 +1,6 @@
-# verification-query-syntax-pg17.txt — PHASE_02_R10 (2026-12-25)
-# REAL parse of every §۰-ج query with an INDEPENDENT PostgreSQL 17 grammar parser.
+# verification-query-syntax-pg17.txt — PHASE_02_R10.1 (2026-12-26)
 # Environment: /tmp/venv-pg17 — pglast 7.25 (libpg_query PostgreSQL 17.7 grammar). NO database connected.
-# R10: re-run after the V3 query-text change (R10 ADMIN OPTION semantics repair). Real output below.
+# R10.1: re-run after the superuser-semantics V3 change. Real output below.
 
 parser: pglast v7.25 (libpg_query PostgreSQL 17.7 grammar)
 PASS RQ   parsed 1 stmt

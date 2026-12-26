@@ -1,0 +1,89 @@
+# r101-EXPECTED.txt — PHASE_02_R10.1 (2026-12-26) — PRE-REGISTERED EXPECTATIONS
+# AMENDMENT LOG (pre-execution, 2026-12-26):
+#  [A1] SUP-01 edge changed from INHERIT FALSE/SET FALSE (both-disabled) to INHERIT TRUE/SET FALSE.
+#       Reason: the NEG-OWN-9 contract binds `usable` to via_inherit OR via_set OR admin_all for ALL
+#       sources, superuser included; a both-disabled membership edge therefore yields NO V3 row.
+#       Superuser ADMIN power does not relax the usable scope (membership-path vs privilege scope kept
+#       separate, spec R10.1 note). Original SUP-01 line below is kept for traceability, marked via [A1].
+#  [A2] Consequently the engine probe P10 remains "GRANT OK"; V3 emits a reported row for SUP-01 with
+#       via_inherit=t, via_admin_grant=t, via_admin_ddl=t, src_is_superuser=t.
+#  [A3] DISCLOSED, NOT probed: superuser source + both-disabled membership edge => V3 shows NO row
+#       while the engine still permits GRANT/ALTER. Boundary documented; no behavior claimed as proven.
+#  [A4] SUP-04: set_path_only expectation corrected. via_set AND-accumulates over the path;
+#       hop A (SET TRUE) AND hop B (SET FALSE) => via_set=f; with via_inherit=f the path is an
+#       ADMIN-ONLY usable path (admin edge into target), not a SET path. Engine probe P13 still
+#       pre-registered ERROR (GRANT refused); P14 still pre-registered ALTER OK. No query impact.
+#  [A5] E3 control (r101_dlt2, both-disabled direct edge) yields NO V3 row under the usable
+#       contract (not a row with ddl=f). The E3 assert now requires row-count=0 for r101_dlt2.
+#       Grant model and usable semantics unchanged. No query impact.
+
+# Author: remediation agent. Written BEFORE any R10.1 execution (spec edit, fixture, runtime).
+# Binding ground truth declared by Owner (2026-12-26 directive, item 1):
+#   has_admin_privs_of_role(member, role) and is_admin_of_role(member, role):
+#   for a SUPERUSER source, both return true WITHOUT any ADMIN OPTION chain.
+# Scope rule (Owner item 6): V3 must NOT become a query that reports all DB roles;
+#   membership-path scope stays; ONLY the effective ADMIN flag semantics for superuser
+#   sources change, plus one independent, traceable flag column (src_is_superuser).
+# Column via_admin_edge_in_path keeps raw presence semantics (unchanged).
+# via_inherit / via_set / usable CTE / cycle-breaking / paths_found / min_depth: UNCHANGED.
+
+## E0 — hash/registration expectations
+- Only V3's text changes among the 49 registered queries. Expected hash deltas: V3 only.
+- V9e must remain byte-identical to R10 (`52ffdf68…`-class re-derived); INHERIT/SET semantics unchanged.
+- Spec sha256 and manifest sha256 MUST be recomputed after the edit (both change).
+
+## E1 — V3 output contract (new)
+- One NEW visible column: src_is_superuser boolean (bool_or over the path; constant per base).
+- For src_is_superuser=true rows: via_admin_grant=true AND via_admin_ddl=true (any path level).
+- For src_is_superuser=false rows: via_admin_grant/via_admin_ddl = existing R10 bool_or logic
+  (via_admin_grant = bool_or(admin_grant_path); via_admin_ddl = bool_or(admin_ddl_path)).
+- via_admin_edge_in_path, via_inherit, set_path_only, min_depth, paths_found: existing formulas.
+- NEG-OWN-9 (both-disabled edge path): V3 rows = 0; V9e rows = 0 — UNCHANGED.
+
+## E2 — SUP scenarios (pre-registered; engines PG16.16 & PG17.12, fresh initdb, socket-only)
+SUP-01  r101_su = SUPERUSER; GRANT t101a TO r101_su WITH INHERIT TRUE, SET FALSE, ADMIN FALSE.   [A1: supersedes earlier both-disabled draft]
+  V3(as r101_su):      rolname=t101a -> via_inherit=t set_path_only=f via_admin_edge_in_path=f via_admin_grant=t via_admin_ddl=t src_is_superuser=t
+  engine probe P10:    SET SESSION AUTHORIZATION r101_su; GRANT t101a TO r10grant; -> GRANT OK (then REVOKE)   [pre-registered: OK]
+SUP-02  multi-hop: r101_su -> r101_h1 (INHERIT TRUE ADMIN FALSE); r101_h1 -> t101b (INHERIT TRUE ADMIN FALSE).
+  V3(as r101_su):      rolname=t101b -> via_inherit=t via_admin_edge_in_path=f via_admin_grant=t via_admin_ddl=t src_is_superuser=t min_depth=2
+  engine probe P11:    SET SESSION AUTHORIZATION r101_su; GRANT t101b TO r10grant; -> GRANT OK (then REVOKE)   [pre-registered: OK]
+SUP-03  r101_esu = NON-superuser WITH CREATEROLE; GRANT t101c TO r101_esu WITH INHERIT TRUE ADMIN TRUE.
+  V3(as r101_esu):     rolname=t101c -> via_inherit=t via_admin_edge_in_path=t via_admin_grant=t via_admin_ddl=t src_is_superuser=f
+  engine probe P12:    SET SESSION AUTHORIZATION r101_esu; GRANT t101c TO r10grant; -> GRANT OK (then REVOKE)   [pre-registered: OK]
+SUP-04  broken-prefix gate for the GRANT model: r101_esu -> r101_ds (INHERIT FALSE, SET TRUE, ADMIN FALSE);
+        r101_ds -> t101d (INHERIT FALSE, SET FALSE, ADMIN TRUE).
+  V3(as r101_esu):     rolname=t101d -> via_inherit=f, set_path_only=f (admin-only usable path), via_admin_edge_in_path=t, via_admin_grant=f, via_admin_ddl=t, src_is_superuser=f   [A4: corrected]
+  engine probe P13:    SET SESSION AUTHORIZATION r101_esu; GRANT t101d TO r10grant; -> ERROR: permission denied to grant role t101d    [pre-registered: ERROR]
+  engine probe P14:    SET SESSION AUTHORIZATION r101_esu; ALTER ROLE t101d SET work_mem='1MB'; -> ALTER ROLE (OK)                     [pre-registered: OK]
+        (P14 proves is_admin_of_role ignores inherit/set prefix; traverses ALL edges; needs admin edge into target + CREATEROLE)
+        then: ALTER ROLE t101d RESET work_mem;
+SUP-05  engine-vs-V3 comparison report (must match or FAIL):
+  P10..P14 + superuser DDL P15: SET SESSION AUTHORIZATION r101_su; ALTER ROLE t101a SET work_mem='1MB'; -> ALTER ROLE (OK) [pre-registered: OK]; then RESET.
+
+## E3 — DDL-ADMIN block (R10-2 completion attempt; r101_ddl NON-superuser WITH CREATEROLE)
+  GRANT r101_dl1 TO r101_ddl WITH INHERIT FALSE, SET FALSE, ADMIN FALSE
+  GRANT r101_dlt TO r101_dl1 WITH INHERIT FALSE, SET FALSE, ADMIN TRUE      (admin into target, broken prefix on purpose)
+  GRANT r101_dlt2 TO r101_ddl WITH INHERIT FALSE, SET FALSE, ADMIN FALSE    (control: NO admin anywhere)
+  r101_nocre = NON-superuser NOCREATEROLE; GRANT r101_dlt4 TO r101_nocre WITH INHERIT TRUE, SET TRUE, ADMIN TRUE
+  engine probe P16:    SET SESSION AUTHORIZATION r101_ddl; ALTER ROLE r101_dlt  SET work_mem='1MB'; -> ALTER ROLE (OK)   [pre-registered: OK]; then RESET
+  engine probe P17:    SET SESSION AUTHORIZATION r101_ddl; ALTER ROLE r101_dlt2 SET work_mem='1MB'; -> ERROR: permission denied to alter role r101_dlt2  [pre-registered: ERROR]
+  engine probe P18:    SET SESSION AUTHORIZATION r101_nocre; ALTER ROLE r101_dlt4 SET work_mem='1MB'; -> ERROR: permission denied (CREATEROLE required)  [pre-registered: ERROR]
+  V3(as r101_ddl):     r101_dlt  -> via_admin_ddl=t via_admin_grant=f src_is_superuser=f
+                       r101_dlt2 -> NO ROW (both-disabled edge => not usable)   [A5: corrected]
+  If P16/P17/P18 all execute as pre-registered => R10-2 is upgraded to ENGINE-EXECUTED on PG16/PG17
+  (documented as such; not generalized beyond the tested probes).
+  If any probe fails to run => keep claim SOURCE-DERIVED and mark that probe BLOCKED.
+
+## E4 — Regression expectations
+- R8/R9 fixture suites re-run green (7/7 'PUBLIC' errors, 7/7 'public' OK, cyclic-GRANT rejected, NEG-OWN-9 asserts 0).
+- Dependency-order PASS; forbidden-construct scan clean; PUBLIC-spelling check OK.
+- Manifest (6 PHASE_02 docs) rebuilt AFTER the last PHASE_02 change; 6/6 OK.
+- Frozen pins: FRESH CLONE check (git clone file:///home/user/r4-clone /tmp/r101-clone) sha256sum -c -> 7/7 OK REQUIRED.
+- Phase 01 / frozen artifacts: git diff empty vs f8e742e on PHASE_01 + pin hashes match.
+- Secret scan on the final diff: 0 token-like matches.
+
+## E5 — Push posture (authorized for the whole matter)
+- Commit locally first (R10.1 implementation + evidence sync + push-record if needed), THEN push
+  the full local set (db802a7 + R10.1 commits) per explicit Owner instruction ("پوش کن", 2026-12-26).
+- PR #1 body/title re-synced to the pushed tip afterwards (Owner instruction "بروز کن" extended to R10.1).
+- Token destroyed post-use; MERGE remains NOT AUTHORIZED; H1/T BLOCKED.

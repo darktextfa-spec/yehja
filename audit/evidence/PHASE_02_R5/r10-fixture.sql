@@ -80,3 +80,34 @@ ALTER FUNCTION r10fix.f_r10() OWNER TO r10_a;
 \echo '=== r10-fixture: engine probes role ==='
 CREATE ROLE r10grant NOLOGIN;                                        -- probe-only target (engine checks)
 \echo '=== r10-fixture: done ==='
+-- ================= R10.1 (2026-12-26): superuser semantics + DDL-ADMIN (SUP-01..05, P10..P18) =================
+-- Pre-registered expectations: r101-EXPECTED.txt (written before execution).
+-- Ground truth (Owner 2026-12-26): has_admin_privs_of_role / is_admin_of_role return true
+-- for a SUPERUSER source without any ADMIN OPTION chain. V3 must reflect this on reported rows.
+\echo '=== r10.1-fixture: roles ==='
+CREATE ROLE r101_su   SUPERUSER NOLOGIN;                    -- SUP-01/02 superuser source
+CREATE ROLE r101_h1   NOLOGIN;                               -- SUP-02 mid hop
+CREATE ROLE r101_esu  NOLOGIN CREATEROLE;                   -- SUP-03/04 non-super, CREATEROLE
+CREATE ROLE r101_ds   NOLOGIN;                               -- SUP-04 mid (SET-usable, non-inheritable prefix)
+CREATE ROLE r101_ddl  NOLOGIN CREATEROLE;                   -- E3 non-super CREATEROLE, multi-hop admin DDL
+CREATE ROLE r101_dl1  NOLOGIN;                               -- E3 mid hop
+CREATE ROLE t101a     NOLOGIN;                               -- SUP-01 target
+CREATE ROLE t101b     NOLOGIN;                               -- SUP-02 target
+CREATE ROLE t101c     NOLOGIN;                               -- SUP-03 target
+CREATE ROLE t101d     NOLOGIN;                               -- SUP-04 target
+CREATE ROLE r101_dlt  NOLOGIN;                               -- E3 target (admin edge into target)
+CREATE ROLE r101_dlt2 NOLOGIN;                               -- E3 control (NO admin anywhere)
+CREATE ROLE r101_dlt4 NOLOGIN;                               -- E3 target for the NOCREATEROLE control
+CREATE ROLE r101_nocre NOLOGIN NOCREATEROLE;                 -- E3 control: ADMIN edge but NO CREATEROLE
+\echo '=== r10.1-fixture: grants ==='
+GRANT t101a  TO r101_su   WITH INHERIT TRUE,  SET FALSE, ADMIN FALSE;  -- SUP-01 (no ADMIN anywhere; usable path)
+GRANT r101_h1 TO r101_su  WITH INHERIT TRUE,  SET FALSE, ADMIN FALSE;  -- SUP-02 hop A (inheritable)
+GRANT t101b  TO r101_h1   WITH INHERIT TRUE,  SET FALSE, ADMIN FALSE;  -- SUP-02 hop B (inheritable)
+GRANT t101c  TO r101_esu  WITH INHERIT TRUE,  SET FALSE, ADMIN TRUE;   -- SUP-03 direct ADMIN, inheritable prefix
+GRANT r101_ds TO r101_esu WITH INHERIT FALSE, SET TRUE,  ADMIN FALSE;  -- SUP-04 hop A (prefix NOT inheritable; SET-usable)
+GRANT t101d  TO r101_ds   WITH INHERIT FALSE, SET FALSE, ADMIN TRUE;   -- SUP-04 edge INTO target (ADMIN)
+GRANT r101_dl1 TO r101_ddl WITH INHERIT FALSE, SET FALSE, ADMIN FALSE; -- E3 hop A (prefix broken on purpose)
+GRANT r101_dlt TO r101_dl1 WITH INHERIT FALSE, SET FALSE, ADMIN TRUE;  -- E3 edge INTO target (ADMIN)
+GRANT r101_dlt2 TO r101_ddl WITH INHERIT FALSE, SET FALSE, ADMIN FALSE; -- E3 control: direct, no ADMIN
+GRANT r101_dlt4 TO r101_nocre WITH INHERIT TRUE, SET TRUE, ADMIN TRUE;  -- E3: ADMIN edge but NOCREATEROLE
+\echo '=== r10.1-fixture: done ==='
