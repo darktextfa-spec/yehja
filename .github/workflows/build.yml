@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - launch/storefront-cod-checkout
+      - main
   pull_request:
     branches:
       - main
@@ -23,3 +24,20 @@ jobs:
       - run: npm run build
       - name: Build Chabokan production image
         run: docker build --file Dockerfile --tag yehja-store:test .
+      - name: Deploy to Chabokan (main only, after successful build)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CHABOKAN_DEPLOY_ENABLED == 'true'
+        env:
+          CHABOKAN_TOKEN: ${{ secrets.CHABOKAN_TOKEN }}
+          CHABOKAN_SERVICE: ${{ vars.CHABOKAN_SERVICE }}
+        run: |
+          if [ -z "$CHABOKAN_TOKEN" ]; then
+            echo "CHABOKAN_TOKEN secret is missing."
+            exit 1
+          fi
+          if [ -z "$CHABOKAN_SERVICE" ]; then
+            echo "CHABOKAN_SERVICE repository variable is missing."
+            exit 1
+          fi
+          npm install -g @chabokan.net/cli
+          chabok login -t "$CHABOKAN_TOKEN"
+          chabok deploy -s "$CHABOKAN_SERVICE"
