@@ -157,7 +157,7 @@ export interface Txn {
   gateway: string
   amount: number
   refId: string
-  status: 'success' | 'failed' | 'refunded'
+  status: 'pending' | 'success' | 'failed' | 'refunded'
   createdAt: number
 }
 
