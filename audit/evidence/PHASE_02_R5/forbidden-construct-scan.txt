@@ -1,11 +1,11 @@
-# forbidden-construct-scan.txt — PHASE_02_R9 (2026-12-25)
+# forbidden-construct-scan.txt — PHASE_02_R10 (2026-12-25)
 # Query lines must contain no md5/string_agg/role_*_grants and no non-'public' PUBLIC pseudo-role.
 
 --- md5/string_agg/role_*_grants inside query lines (must be NONE):
 NONE
 --- non-'public' PUBLIC pseudo-role / bare public pseudo-role in query lines (must be NONE):
 NONE
---- static regression check output (R8-inverted verifier, re-run at R9 after V3/V9e edit):
+--- static regression check output (re-run at R10 after V3 edit):
 has_*_privilege quoted role literals checked: 19
 query lines checked: 49
 PUBLIC spelling regression check: OK (all spellings exactly 'public'; grantee = 0 integer form)

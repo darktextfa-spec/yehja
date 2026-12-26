@@ -99,3 +99,13 @@ Status legend: **R8-ADR** = addressed in R8 documentation/evidence, **awaiting i
 | R9-3 | **Evidence regenerated from scratch** | Both runtime logs rewritten from fresh initdb; spec sha256 `b78f06d21070fcb288f455fa19a1044007e559847b114843a0e5a22eb2be12de`; manifest sha256 `94881b6e861f0f9e0ccf2c0f06f21123029082949b943e0321f19bf92780cc24` (6/6 OK); 49/49 query hashes; 49/49 parse on all three parsers; forbidden-scan clean; dependency-order PASS unchanged. |
 
 **Nothing is closed.** Verification = pending independent verdict + Owner ruling. ERRATA-R14/R15/R16 remain OPEN; D1–D13 UNDECIDED; OARs PENDING_OWNER; H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN.
+
+## E⁵ R10 — ADMIN OPTION semantics repaired in V3 (2026-12-25; query-level + engine-proven)
+
+| # | Item | Disposition |
+|---|---|---|
+| R10-1 | **`via_admin_option` conflated raw admin presence with effective administration power** | **FIXED (query repair executed; engine-verified)** — V3 now reports three precise columns: `via_admin_edge_in_path` (raw presence, old behavior renamed), **`via_admin_grant`** (= `has_admin_privs_of_role()`: inheritable-prefix chain + admin edge into the destination), **`via_admin_ddl`** (= `is_admin_of_role()`: admin edge into destination, any-edge traversal; ALTER/DROP/RENAME also require `CREATEROLE`). Verified on fresh throwaway PG16.16/PG17.12 clusters with 12 asserts + 9 live `SET SESSION AUTHORIZATION` GRANT probes (P1–P9: P2/P3/P5/P7 succeed; P1/P4/P6/P8/P9 rejected exactly when the inheritable prefix is broken). `vi_inherit`/`set_path_only`/`paths_found` semantics unchanged; NEG-OWN-9 still 0 in both engines. Evidence: `R10_CHANGES.md`, `r10-fixture.sql`, `verification-runtime-pg16/17.txt`, `verification-query-hashes.txt` (V3 hash `31b27741…`), `verification-manifest-check.txt`. |
+| R10-2 | **Finality claim on R10 semantics** | The ALTER/DROP/RENAME (`is_admin_of_role`) branch is documented from PG16/PG17 source (`ROLERECURSE_MEMBERS`) and encoded as `via_admin_ddl`, but was **not** engine-executed end-to-end this round (would require CREATEROLE on a probe role and DDL mutation of fixture roles). Explicitly flagged — do not read `via_admin_ddl` as engine-proven capability; it is source-derived. |
+| R10-3 | **Superuser exemption** | Grant/Revoke authorization is waived for superusers in both engines; V3's `via_admin_grant` reflects that for superuser-based bases (true). Reviewers should treat superuser rows accordingly. |
+
+**Nothing is closed.** Verification = pending independent verdict + Owner ruling. ERRATA-R14/R15/R16 remain OPEN; D1–D13 UNDECIDED; OARs PENDING_OWNER; H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN.

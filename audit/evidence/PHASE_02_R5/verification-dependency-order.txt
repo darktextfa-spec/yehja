@@ -1,5 +1,5 @@
-# verification-dependency-order.txt — PHASE_02_R9 (2026-12-25)
-# Re-run after the R9 V3/V9e query-text change (no DAG change expected). Real output below.
+# verification-dependency-order.txt — PHASE_02_R10 (2026-12-25)
+# Re-run after the R10 V3 query-text change (no DAG change expected). Real output below.
 
 nodes: 12 | edges: 21
 topological order: raw_evidence -> M1 -> gate_report -> op_attest -> op_sig -> rev_attest -> rev_sig -> owner_attest -> owner_sig -> M2 -> gate_report_append -> AGGREGATE_MANIFEST(P9)

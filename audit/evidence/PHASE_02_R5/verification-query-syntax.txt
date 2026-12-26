@@ -1,6 +1,6 @@
-# verification-query-syntax.txt — PHASE_02_R9 (2026-12-25)
+# verification-query-syntax.txt — PHASE_02_R10 (2026-12-25)
 # Supplementary parse with pglast 8.9 (libpg_query PostgreSQL 18.6 grammar — PG18 OUT OF SCOPE, informational only).
-# R9: re-run after the V3/V9e query-text change (R8-F2 repair). Real output below.
+# R10: re-run after the V3 query-text change (R10 ADMIN OPTION semantics repair). Real output below.
 
 parser: pglast v8.9 (libpg_query PostgreSQL 18.6 grammar)
 PASS RQ   parsed 1 stmt

@@ -1,7 +1,7 @@
-# verification-manifest-check.txt — PHASE_02_R9 (2026-12-25)
-# Rebuilt AFTER the last PHASE_02 change (R9 spec edit: V3/V9e repair). sha256sum -c output:
-# spec sha256: b78f06d21070fcb288f455fa19a1044007e559847b114843a0e5a22eb2be12de
-# manifest sha256: 94881b6e861f0f9e0ccf2c0f06f21123029082949b943e0321f19bf92780cc24
+# verification-manifest-check.txt — PHASE_02_R10 (2026-12-25)
+# Rebuilt AFTER the last PHASE_02 change (R10 spec edit: V3 ADMIN OPTION semantics repair). sha256sum -c output:
+# spec sha256: 7caf7a8916a6d30a3fabd5d4190c1adc630096390703c36310a758accb612689
+# manifest sha256: ef8251da4572e84eb7202ee2102407379f3b0259ef501f1808666099fa976755
 BASELINE_VERIFICATION.md: OK
 CONTROLLED_T_EXECUTION_PLAN.md: OK
 N1_N145_READINESS_MATRIX.md: OK

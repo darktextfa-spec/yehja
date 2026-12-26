@@ -1,0 +1,99 @@
+# R10_CHANGES — تصحیح معنایی ADMIN OPTION در V3 و ممیزی مستقل — 2026-12-25
+
+**Cycle:** R10 (branch `remediation/r4-phase02-evidence`; PR #1) · **Trigger:** ماموریت صریح Owner (R10) — رفع گزارش اشتباه/مبهم `via_admin_option` در V3 (defect-of-meaning, همان ریشهٔ بخشی از خوانش‌های اشتباه پیرامون NEG-OWN-3).
+**Binding (بدون تغییر): H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED.** هیچ Push در این تحویل انجام نشد؛ push نیازمند دستور صریح جداگانهٔ Owner است.
+
+## ۱) یافته (ریشهٔ خطا) — پاسخ به ۵ پرسش مأموریت
+
+SQL واقعی V3 (R9، ثبت‌شدهٔ قبلی) ستون `via_admin` را به‌صورت `p.via_admin OR COALESCE(m.admin_option,false)` روی تمام یال‌های مسیر **OR** می‌کرد و خروجی را با نام `via_admin_option` گزارش می‌داد. قرارداد مستند (R5) صریحاً آن را «وجود admin_option در مسیر» تعریف کرده بود، ولی متن‌های بعدی آن را معادل قدرت «grant-reachable» جلوه دادند. دقیق:
+
+1. **via_admin چگونه ساخته می‌شود؟** OR-انباشتی روی همهٔ یال‌های مسیر (در پایهٔ مستقیم: `COALESCE(m.admin_option,false)`؛ در بازگشتی: `p.via_admin OR COALESCE(...)`) — نه AND-انباشتی و نه مشروط به یال ورودی به مقصد.
+2. **آیا به کل مسیر پایین‌دستی انتشار پیدا می‌کند؟** از نظر «presence» بله (OR) — یعنی هر یال admin در هر نقطهٔ مسیر پرچم را روشن می‌کند.
+3. **آیا `via_admin_option=true` اختیار مؤثر کاربر برای مدیریت عضویتِ نقشِ مقصد است؟** **خیر.** قدرت واقعی GRANT/REVOKE نقش R روی PG16/17 با `has_admin_privs_of_role(member, R)` سنجیده می‌شود (src/backend/commands/user.c: `check_role_membership_authorization` (≈line 2148)؛ src/backend/utils/adt/acl.c `has_admin_privs_of_role`): پیمایش **فقط از یال‌های `inherit_option=true`** (`ROLERECURSE_PRIVS`) و سپس یالِ مستقیمِ هر یال ‌اسکن‌شده به R با `admin_option=true`. INHERIT-بودن یال ورودی به R ملاک نیست؛ SET گزینه اصلاً نقشی ندارد؛ superuser همیشه مجاز است. پس صرف وجود admin روی یک یال داخلیِ مسیر (غیرقابل‌پیمایش یا بی‌ربط به R) هیچ مجوزی برای GRANT/REVOKE نقش R نمی‌دهد.
+4. **آیا ADMIN با INHERIT/SET اشتباه گرفته می‌شد؟** عملاً بله — ستون واحد `via_admin_option` با پرچم‌های دقیق‌تر `via_inherit`/`set_path_only` اشتباه‌خوانده‌می‌شد و در قرارداد «SET-خاردار» نام‌گذاری شد؛ علاوه بر آن، هر سه مدل مجوز (`has_privs_of_role`/`member_can_set_role`/`has_admin_privs_of_role` + `is_admin_of_role` برای ALTER/DROP/RENAME با `ROLERECURSE_MEMBERS` یعنی هر یال + مصادرهٔ `CREATEROLE`) ردیابی نمی‌شدند.
+5. **paths_found و min(depth)؟** آن‌ها مسیرهای *usable* را می‌شمارند که شامل via_admin (در هر جای مسیر) بود؛ پس یک مسیر «فقط با admin بی‌اثر در انتهای مسیر شکست‌خورده» گزارش می‌شد و paths_found تورمی کاذب می‌داشت — برای هر تقاطعِ قرارداد این نادقيق بود.
+
+**نتیجهٔ ممیزی:** گزارش R9 که می‌گفت «مسیرهای ADMIN-only مطابق قرارداد قبلی حفظ می‌شوند» از نظر نام‌بستنِ اختیار دقیق ناکافی بود؛ ستون `via_admin_option` هرگز نباید به‌عنوان «اختیار مؤثر» خوانده می‌شد. این یک نقص معنایی واقعی است، نه صِرف پاک‌سازی متن.
+
+## ۲) تصمیم طراحی (Option الف) — و چرا
+
+گزینه‌های مجاز: (الف) الگوریتم را طوری اصلاح کن که ADMIN فقط در محدودهٔ واقعی PostgreSQL گزارش شود؛ (ب) اطلاعات خام مسیر را نگه دار ولی نام/قرارداد ستون را طوری بنویس که صرفاً «حضور admin در یال/مسیر» باشد.
+**تصمیم: ترکیب الف با حداقلِ صادقانهٔ ب** — نه صرفاً تغییر نام:
+- ستون خامِ قدیمی با نام صریح **`via_admin_edge_in_path`** حفظ می‌شود (حضور admin در مسیر؛ هیچ اختیار مؤثری اثبات نمی‌کند).
+- دو ستون جدید موتور‌دقیق افزوده شد:
+  - **`via_admin_grant`** = معادل `has_admin_privs_of_role(member, dest)`: true iff روی مسیر، یال‌های **پیش از یالِ ورودیِ مقصد** همگی `inherit_option=true` و یالِ ورودی به مقصد `admin_option=true` (OR-تجمیع روی مسیرها؛ برای superuser مقدار true گزارش می‌شود چون موتور همیشه superuser را معاف می‌داند — سازگار با منابع).
+  - **`via_admin_ddl`** = معادل `is_admin_of_role(member, dest)`: true iff یالِ ورودی به مقصد `admin_option=true` (پیمایش all-edges؛ بی‌قید inherit/set). ALTER/DROP/RENAME نقش به‌علاوه نیازمند `CREATEROLE` (یا superuser) روی کاربر منبع است.
+- `usable` = `via_inherit OR via_set OR admin_all` (پوشش قبلی حفظ شد؛ هیچ ردیف‌ دید‌پذیری حذف نشد)؛ `paths_found`/`min(depth)` همان‌طور فقط روی usable محاسبه می‌شوند؛ `via_inherit`/`set_path_only`/چرخه‌شکنی بدون تغییر؛ **INHERIT/SET هیچ تغییری نکردند و NEG-OWN-9 صفر است.**
+- **Option ب به‌تنهایی کافی نبود** چون ادعای «grant-reachable» را بی‌اثبات می‌گذاشت؛ **Option الف به‌تنهایی هم کافی نبود** چون visibility مسیرهای فقط-admin را حذف می‌کرد. ترکیب، ادعا را دقیق و دید را کامل نگه می‌دارد.
+- **`set_path_only` بدون تغییر** (قرارداد R6-R9 حفظ شد).
+
+پیاده‌سازی بازگشتی: ستون‌های `admin_all` (OR کل مسیر؛ مثل قبل)، `admin_grant_path` (در پایهٔ مستقیم: `admin(edge)`; در بازگشت: `via_inherit AND admin(new edge)`), `admin_ddl_path` (= `admin(last edge)`)؛ خروجی `bool_or` هرکدام؛ `WHERE NOT m.roleid = ANY (p.path)` بدون تغییر.
+
+## ۳) diff واقعی V3 (قبل/بعد — تنها این query متن عوض شد؛ ۴۸ query دیگر بدون تغییر)
+
+```diff
+-V3 | WITH RECURSIVE membership(base, roleid, depth, path, via_inherit, via_set, via_admin) AS (... via_admin OR COALESCE(m.admin_option,false) ...
+-  ), usable AS (SELECT * FROM membership WHERE via_inherit OR via_set OR via_admin)
+-   SELECT base, r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication,
+-          bool_or(p.via_inherit) AS via_inherit, bool_or(NOT p.via_inherit AND p.via_set) AS set_path_only,
+-          bool_or(p.via_admin) AS via_admin_option, min(p.depth) AS min_depth, count(*) AS paths_found
++V3 | WITH RECURSIVE membership(base, roleid, depth, path, via_inherit, via_set, admin_all, admin_grant_path, admin_ddl_path) AS (... (ثلاث) ...)
++  ), usable AS (SELECT * FROM membership WHERE via_inherit OR via_set OR admin_all)
++   SELECT base, r.rolname, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication,
++          bool_or(p.via_inherit) AS via_inherit, bool_or(NOT p.via_inherit AND p.via_set) AS set_path_only,
++          bool_or(p.admin_all) AS via_admin_edge_in_path,
++          bool_or(p.admin_grant_path) AS via_admin_grant,
++          bool_or(p.admin_ddl_path) AS via_admin_ddl,
++          min(p.depth) AS min_depth, count(*) AS paths_found
+```
+(متن کامل قبل/بعد: `git diff 9c850c5..<R10a commit> -- PHASE_02/T_INDEPENDENT_GATE_SPEC.md`)
+
+## ۴) Hashها — قبل/بعد
+
+- **V3:** `f835671c7826ba48bf560d91665bb7068e40fc3c082aae281ba565bb31398365` → **`31b27741f176475ce1be1a711d5f7b55c64a3a88f5f11e89e5df14c4dc9e1e13`** (تنها query تغییرکرده؛ ۴۸ query دیگر بدون تغییر؛ verify_query_hashes.py → **MATCH 49/49**، integrity OK)
+- **spec:** `e9027e64…` (R8) → `b78f06d2…` (R9) → **`7caf7a8916a6d30a3fabd5d4190c1adc630096390703c36310a758accb612689`** (R10)
+- **manifest SHA256SUMS-PHASE_02.txt:** rebuilt AFTER last PHASE_02 change → **`ef8251da4572e84eb7202ee2102407379f3b0259ef501f1808666099fa976755`** (6/6 OK)
+
+## ۵) Fixture و اجرا — PostgreSQL 16.16 / 17.12 (کلاسترهای دورریختنی محلی؛ فقط unix socket؛ هیچ TCP/شبکه؛ هیچ Prod/Supabase/Staging)
+
+`r10-fixture.sql` (commit این دور) سناریوهای الزام مأموریت را پياده می‌کند (➕ شاهدهای مرزی extra):
+
+| # | سناریو | fixture | انتظار | PG16 | PG17 |
+|---|---|---|---|---|---|
+| A | ADMIN مستقیم + prefix شکست‌خورده؛ hop B بدون admin | `r10_u→r10_a (adm T,inh F,set F)`, `r10_a→r10_b` | dest r10_a: grant=t,ddl=t; dest r10_b: grant=f,ddl=f, **edge=t**، paths_found=1 | ✅ (لاگ) | ✅ (لاگ) |
+| A′ | prefix inheritable + admin INTO target | `r10u1→r10a1 (adm T,inh T)`, `r10a1→r10b1 (adm T,inh F)` | dest r10b1: grant=t,ddl=t | ✅ | ✅ |
+| A″ | prefix غیرِinheritable + admin INTO target (کنترل) | `r10u2→r10a2 (adm T,inh F)`, `r10a2→r10b2 (adm T,inh F)` | dest r10b2: grant=f,ddl=t,edge=t | ✅ | ✅ |
+| B | ADMIN مستقیم (B_DIRECT) | `r10bu→r10b (adm T)` | dest r10b: grant=t,ddl=t, inh=f, set=f | ✅ | ✅ |
+| C | multi-hop INHERIT | `r10cu→r10ci2→r10ca (INH)` | both inherit=t; r10ca depth=2 | ✅ | ✅ |
+| D | multi-hop SET-only | `r10du→r10ds2→r10da (SET)` | both inh=f, set_path_only=t; r10da depth=2 | ✅ | ✅ |
+| E | alternate paths (INHERIT + SET) | `r10eu→r10ea (INH)` + `r10eu→r10es2→r10ea (SET)` | r10ea: inherit=t, set_path_only=t, **paths_found=2** | ✅ | ✅ |
+| F | both-disabled (NEG-OWN-9) | `r10fu→r10fa (INH F, SET F)` | V3=0 ردیف؛ V9e=0 | ✅ | ✅ |
+| G | SET-hop سپس admin INTO destination | `r10gu→r10ga (SET)`, `r10ga→r10gb (adm T)` | dest r10gb: inh=f, set_path_only=f, edge=t, **grant=f**, ddl=t | ✅ | ✅ |
+| H1 | inheritable prefix → admin INTO target | `r10h1u→r10h1a (INH)`, `r10h1a→r10h1t (ADM)` | dest r10h1t: inh=t, grant=t, ddl=t | ✅ | ✅ |
+| H2 | broken prefix → admin INTO target | `r10h2u→r10h2a (inh F)`, `r10h2a→r10h2t (adm T)` | dest r10h2t: inh=f, grant=f, ddl=t, edge=t (ردیف میانی r10h2a به‌دلیل فیلتر usable اصلاً تولید نمی‌شود — NEG-OWN-9-class) | ✅ | ✅ |
+
+**engine probes واقعی (SET SESSION AUTHORIZATION؛ هیچ تغییری در fixture پایدار نکرد — هر probe موفق با REVOKE بلافاصله برگشت داده شد):** P1 (u grant r10_b) ⇒ **ERROR**؛ P2 (u grant r10_a) ⇒ **GRANT OK**؛ P3 (A′) ⇒ **OK**؛ P4 (A″) ⇒ **ERROR**؛ P5 (H1) ⇒ **OK**؛ P6 (H2) ⇒ **ERROR**؛ P7 (B) ⇒ **OK**؛ P8 (F) ⇒ **ERROR**؛ P9 (G) ⇒ **ERROR** — همگی دقیقاً برآوردهٔ `has_admin_privs_of_role()` هستند. نکتهٔ بازگردان: پیام خطا از موتور: `Only roles with the ADMIN option on role R may grant this role.` (وقتی prefix شکست‌خورده باشد).
+
+**ساختار خروجی:** هر دو لاگ PG16/PG17 از اجرای from-scratch؛ به‌جز بنرهای نسخه/پورت **بایت‌به‌بایت یکسان** (diff normalize شده — تأیید این session). مجموع 169 بخش `exit=` در هر لاگ: 156×exit=0 + 7 `'PUBLIC'` شکست‌خوردهٔ مستند + 1 ردّ cyclic GRANT + 5 probe ردشدهٔ engine — همگی انتظار و مستند.
+
+## ۶) باز-اجرای R8/R9 (regression) — همگی در همان لاگ‌ها از ابتدا اجرا شدند
+
+- R8 regression: probeهای `'PUBLIC'` ⇒ 7/7 ERROR؛ `'public'` ⇒ 7/7 OK؛ V4d/V4f/V6b as-written OK؛ default-ACL anchors OK؛ dependency-order PASS (بدون تغییر DAG)؛ forbidden-construct scan clean؛ frozen pins 7/7 fresh clone (در فینال این دور دوباره بررسی می‌شود).
+- R9 regression (NEG-OWN-9): `v9e_rows_r9_none=0` و `v3_rows_r9_none=0` در هر دو سرور (داخل همین لاگ‌های بازتولیدشده). **باقی PASS.**
+
+## ۷) اسناد/evidence به‌روزشده این دور
+
+Spec (R10 note + title + 2 bullet + NEG-OWN-3 + V3 متن + recorded hash V3) · manifest بازساخته · `verification-runtime-pg16.txt`/`-pg17.txt` (regenerated، ۱۴ line exit هر کدام؛ یکسان به‌جز بنرها) · `verification-query-hashes.txt`/`verification-query-syntax*.txt`/`forbidden-construct-scan.txt`/`verification-dependency-order.txt` regenerated · **`r10-fixture.sql` (new)** · `R10_CHANGES.md` (این فایل) · `UNRESOLVED_FINDINGS.md` (E⁵ اضافه شد) · `PR_CHECKLIST.md` (بلاک R10) · `audit/INDEPENDENT_REVIEW_PACKET.md` (sync جداگانهٔ evidence-only پس از commit این دور).
+
+## ۸) محدودیت‌ها و مرزهای اثبات (مهم)
+
+- **`is_admin_of_role()` (مدل ALTER/DROP/RENAME + CREATEROLE):** معنا از منبع PG16/17 (`is_admin_of_role`، `ROLERECURSE_MEMBERS`) و از مستندات استخراج و در ستون `via_admin_ddl` تجسم یافته است؛ **end-to-end اجرایی (ALTER ROLE واقعی به‌عنوان کاربر fixture) این دور اجرا نشد** — نیازمند تغییر fixture (CREATEROLE روی نقش probe) و جهیدن فراتر از دامنهٔ حداقلی مأموریت بود؛ صریحاً اعلام می‌شود و فقط یک claimِ منبع‌بنیاد است، نه اثبات موتور. ممیزی DDL ADMIN باید با دسترسی CREATEROLE مجزا و زیر fixture اختیاری دنبال شود.
+- **`via_admin_grant` روی کاربر منبع superuser:** در منابع، superuser همیشه از این قید معاف است؛ V3 به‌صورت آگاهانه رفتار گروه‌برداری/usable را (هر دو پایه session_user و current_user) همراه با `via_admin_grant=true` استخراج می‌کند؛ اما superuser معمولاً در نقش‌های هدف ظاهر نمی‌شود (کافی است: نتیجه همچنان صحیح است).
+- **`via_admin_grant`/`ddl` is_path-derived:** استنتاج از لیست تمام مسیرهای سادهٔ usable مطابق enumeration بازگشتی؛ برای هر (N, edge N→R) با simple path به N، موتور به‌طور کامل پوشش داده می‌شود (چرخهٔ واقعی قابل‌ساخت نیست — GRANT رد می‌شود).
+- fixture این دور فقط ماتریس ten-ish سناریوی R10 را کالیبره می‌کند؛ **gate/drill انجام نشد**؛ fixture جایگزین Production نیست.
+- V9e بدون تغییر (هیچ ADMIN در آن نیست) و عیناً re-verify شد؛ V5m binding روی PG16 پایدار است.
+- **Phase 01 و Frozen Artifacts دست‌نخورده** (بررسی fresh clone این دور).
+- **PR description:** بدون دسترسی/مجوز این دور قابل بازخوانی/تغییر نیست؛ هر مغایرتی باید در تحویل نهایی توسط Owner اصلاح شود؛ متن پیشنهادی در گزارش نهایی ارائه شده است.
+- **closure یافتهٔ R10:** نیازمند re-verdict مستقل و حکم Owner؛ تا آن زمان Bindings بدون تغییر.
+
+**Nothing pushed. H1 = BLOCKED · T = BLOCKED · PRODUCTION = FORBIDDEN · MERGE = NOT AUTHORIZED.**
