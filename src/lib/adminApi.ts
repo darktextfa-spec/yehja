@@ -14,8 +14,10 @@ async function call<T>(action: string, params?: Record<string, string>, body?: u
   if (!token) throw new Error('برای دیدن این بخش، با «رمز عبور» یا «کد پیامک» وارد شوید.')
   const qs = new URLSearchParams({ action, ...(params ?? {}) })
   const controller = new AbortController()
+  // مهلت ۲۵ ثانیه‌ای کلِ درخواست را پوشش می‌دهد — از بازشدن اتصال تا پایان خواندن بدنهٔ پاسخ
   const timeoutId = globalThis.setTimeout(() => controller.abort(), 25_000)
   let res: Response
+  let text = ''
   try {
     res = await fetch(`${FN_URL}?${qs.toString()}`, {
       method: body ? 'POST' : 'GET',
@@ -23,6 +25,7 @@ async function call<T>(action: string, params?: Record<string, string>, body?: u
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     })
+    text = await res.text()
   } catch (e) {
     if ((e as Error)?.name === 'AbortError') {
       throw new Error('زمان پاسخ‌گویی سرور به پایان رسید؛ سفارش ممکن است ثبت شده باشد — دوباره همان اقدام را بزنید تا سفارش تکراری ساخته نشود.')
@@ -31,7 +34,6 @@ async function call<T>(action: string, params?: Record<string, string>, body?: u
   } finally {
     globalThis.clearTimeout(timeoutId)
   }
-  const text = await res.text().catch(() => '')
   let data: T & { error?: string }
   try { data = JSON.parse(text) as T & { error?: string } } catch { data = { error: text } as T & { error?: string } }
   if (!res.ok) {
@@ -43,11 +45,11 @@ async function call<T>(action: string, params?: Record<string, string>, body?: u
           ? 'این بخش فقط برای شمارهٔ مالک فروشگاه است.'
           : code === 'blocked'
             ? 'حساب شما مسدود شده است.'
-            : code === 'internal error'
+            : code === 'internal error' || code === 'خطای داخلی سرور رخ داد؛ لحظه‌ای دیگر دوباره تلاش کنید.'
               ? 'خطای داخلی سرور رخ داد؛ لحظه‌ای دیگر دوباره تلاش کنید.'
               : code === 'unknown action'
                 ? 'این قابلیت هنوز در سرور فعال نیست؛ با تیم فنی تماس بگیرید.'
-                : code || `خطای سرور (${res.status})`
+                : (code && code.length <= 300 ? code : `خطای سرور (${res.status})`)
     throw new Error(fa)
   }
   return data
@@ -321,6 +323,7 @@ export interface SecretItem {
   updated_at: string | null
   updated_by?: string | null
   value?: string
+  env_only?: boolean
 }
 export const secretsApi = {
   list: () => call<{ secrets: SecretItem[] }>('secrets_list'),

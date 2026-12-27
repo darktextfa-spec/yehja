@@ -1,30 +1,70 @@
 // آزمون یکپارچهٔ handler مسیر place_order در admin-api با stub کاملاً داخل حافظه‌ای.
 // بدون دیتابیس، بدون شبکهٔ واقعی، بدون secret. اجرا:
 //   deno test --allow-env --allow-net supabase/tests/admin_api_place_order_test.ts
-// نکتهٔ صریح: تست هم‌زمانیِ همان کلید جدید (race اتمیک) بدون Migration قابل تضمین نیست و
-// با `ignore: true` علامت‌گذاری شده — سبز گزارش نمی‌شود (مانع مستقل نیازمند مجوز مالک).
+// نکتهٔ صریح: اثبات اتمی‌بودنِ ثبت سفارش تحت هم‌زمانی واقعی فقط با PostgreSQL واقعی ممکن است
+// (supabase/tests/race_place_order_local.mjs) — این فایل هرگز جایگزین آن نیست.
 
 const stubState = {
-  failOrdersQuery: false,
-  insertMode: 'ok' as 'ok' | 'error' | 'unique_violation',
+  rpcMode: 'ok' as 'ok' | 'http_500' | 'network_throw',
   stock: new Map<string, number>([['prod-1', 10]]),
   orders: [] as Record<string, unknown>[],
-  decrementCalls: 0,
-  incrementCalls: 0,
-  insertCalls: 0,
+  rpcCalls: 0,
+  abandonedCartCalls: 0,
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-function makeOrderRow(o: Record<string, unknown>) {
-  return {
-    id: String(o.id), order_number: String(o.order_number), user_id: String(o.user_id),
-    customer_name: String(o.customer_name ?? ''), customer_phone: String(o.customer_phone ?? ''),
-    total_amount: Number(o.total_amount ?? 0), payment_provider: 'cod', payment_status: 'pending', status: 'pending',
-    data: o.data, created_at: String(o.created_at ?? ''), updated_at: String(o.updated_at ?? ''),
+// شبیه‌سازیِ in-memory همان قراردادی که migration تراکنشی ارائه می‌دهد:
+// dedup روی (user_id, data->>'idempotencyKey') + کسر موجودی + درج سفارش — اتمیک در سطح stub
+function stubTransactionalRpc(bodyText: string): Response {
+  let p: Record<string, unknown>
+  try { p = JSON.parse(bodyText) } catch { return jsonRes({ code: '22023', message: 'invalid idempotency key' }, 400) }
+  const key = String(p.p_idempotency_key ?? '')
+  if (key.length < 8 || key.length > 80 || !/^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/.test(key)) {
+    return jsonRes({ code: '22023', message: 'invalid idempotency key' }, 400)
   }
+  const userId = String(p.p_user_id ?? '')
+  const phone = String(p.p_customer_phone ?? '')
+  const prior = stubState.orders.find((o) => {
+    const d = o.data as Record<string, unknown> | null
+    return String(o.user_id) === userId && d && String(d.idempotencyKey ?? '') === key
+  })
+  if (prior) return jsonRes({ deduplicated: true, order: clone(prior) })
+  const items = Array.isArray(p.p_items) ? p.p_items as { id: string; qty: number }[] : []
+  if (items.length === 0) return jsonRes({ code: '22023', message: 'invalid items' }, 400)
+  const lines: Record<string, unknown>[] = []
+  let subtotal = 0
+  for (const it of items) {
+    const qty = Math.floor(Number(it.qty))
+    const cur = stubState.stock.get(String(it.id)) ?? 0
+    if (cur < qty) return jsonRes({ code: 'P0001', message: 'insufficient stock for: محصول تست' }, 400)
+    lines.push({ id: String(it.id), title: 'محصول تست', qty, unitPrice: 100000 })
+    subtotal += 100000 * qty
+  }
+  for (const it of items) stubState.stock.set(String(it.id), (stubState.stock.get(String(it.id)) ?? 0) - Math.floor(Number(it.qty)))
+  const order = {
+    id: 'o-' + crypto.randomUUID().slice(0, 12),
+    order_number: 'YHJ-STUB01',
+    user_id: userId,
+    customer_name: String(p.p_customer_name ?? ''),
+    customer_phone: phone,
+    total_amount: subtotal,
+    payment_provider: 'cod',
+    payment_status: 'pending',
+    status: 'pending',
+    data: {
+      items: lines, subtotal, shippingCost: 0, shippingMethod: 'ارسال استاندارد فروشگاه یه جا',
+      shippingMethodId: p.p_shipping_method_id || null, discount: 0, couponCode: null,
+      addressLine: String(p.p_address_line ?? ''), note: String(p.p_note ?? ''),
+      idempotencyKey: key, createdAt: Date.now(),
+    },
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  }
+  stubState.orders.push(clone(order))
+  return jsonRes({ deduplicated: false, order: clone(order) })
 }
 
 interface TestProfile { authId: string; profile: { id: string; auth_user_id: string; phone: string; name: string; role: string; wallet_balance: number; data: Record<string, unknown> } }
@@ -49,65 +89,25 @@ function installFetchStub() {
       return Promise.resolve(jsonRes({ id: p.authId, phone: '+98' + String(p.profile.phone).slice(1) }))
     }
     if (path === '/rest/v1/yehja_users') {
-      const a = qs.get('auth_user_id') // 'eq.auth-1'
+      const a = qs.get('auth_user_id')
       const found = Object.values(PROFILES).map((x) => x.profile).filter((pr) => `eq.${String(pr.auth_user_id)}` === a)
       return Promise.resolve(jsonRes(found))
     }
-    if (path === '/rest/v1/yehja_products') {
-      const inParam = qs.get('id') ?? ''
-      const ids = (inParam.match(/\(([^)]*)\)/)?.[1] ?? '').split(',').map(decodeURIComponent).filter(Boolean)
-      return Promise.resolve(jsonRes(ids.map((id) => ({ id, title: 'محصول تست', price: 100000, stock: stubState.stock.get(id) ?? 0, is_active: true, data: {} }))))
+    if (path === '/rest/v1/rpc/yehja_place_order_transactional') {
+      stubState.rpcCalls++
+      if (stubState.rpcMode === 'network_throw') return Promise.reject(new TypeError('fetch failed'))
+      if (stubState.rpcMode === 'http_500') return Promise.resolve(jsonRes({ message: 'connection terminated unexpectedly' }, 500))
+      return Promise.resolve(stubTransactionalRpc(bodyText))
     }
-    if (path === '/rest/v1/yehja_misc') return Promise.resolve(jsonRes([]))
-    if (path === '/rest/v1/yehja_settings') return Promise.resolve(jsonRes([]))
-    if (path === '/rest/v1/yehja_abandoned_carts') return Promise.resolve(jsonRes(null, 204))
+    if (path === '/rest/v1/yehja_abandoned_carts') {
+      stubState.abandonedCartCalls++
+      return Promise.resolve(jsonRes(null, 204))
+    }
     if (path === '/rest/v1/yehja_audit_logs') return Promise.resolve(jsonRes(null, 201))
-    if (path === '/rest/v1/rpc/yehja_decrement_stock') {
-      stubState.decrementCalls++
-      try {
-        const { p_id, p_qty } = JSON.parse(bodyText) as { p_id: string; p_qty: number }
-        const cur = stubState.stock.get(p_id) ?? 0
-        if (cur < p_qty) return Promise.resolve(jsonRes(false))
-        stubState.stock.set(p_id, cur - p_qty)
-        return Promise.resolve(jsonRes(true))
-      } catch { return Promise.resolve(jsonRes(false)) }
-    }
-    if (path === '/rest/v1/rpc/yehja_increment_stock') {
-      stubState.incrementCalls++
-      try {
-        const { p_id, p_qty } = JSON.parse(bodyText) as { p_id: string; p_qty: number }
-        stubState.stock.set(p_id, (stubState.stock.get(p_id) ?? 0) + p_qty)
-      } catch { /* ignore */ }
-      return Promise.resolve(jsonRes(true))
-    }
-    if (path === '/rest/v1/rpc/yehja_bump_coupon') return Promise.resolve(jsonRes(true))
     if (path === '/rest/v1/yehja_orders') {
-      if (method === 'POST') {
-        stubState.insertCalls++
-        const row = JSON.parse(bodyText) as Record<string, unknown>
-        if (stubState.insertMode === 'error') return Promise.resolve(jsonRes({ message: 'db down' }, 500))
-        if (stubState.insertMode === 'unique_violation') {
-          // رقیب با همان کلید همین لحظه commit کرد (بعد از pre-check ما)
-          const competing = makeOrderRow({ ...row, id: 'o-competing', order_number: 'YHJ-COMPETING', user_id: String(row.user_id), customer_phone: String(row.customer_phone ?? '') })
-          if (!stubState.orders.some((o) => String(o.id) === 'o-competing')) stubState.orders.push(competing)
-          return Promise.resolve(jsonRes({ code: '23505', message: 'duplicate key value violates unique constraint' }, 409))
-        }
-        const stored = makeOrderRow(row)
-        stubState.orders.push(stored)
-        return Promise.resolve(jsonRes([stored], 201))
-      }
-      // GET: حالت اولیهٔ pre-check مسیر customer_phone (کوپن خوشامدگویی) جداست
+      // فقط برای بررسیِ سفارش اول (کد خوشامدگویی)
       if (qs.get('customer_phone')) return Promise.resolve(jsonRes([]))
-      if (stubState.failOrdersQuery) return Promise.resolve(jsonRes({ message: 'db down' }, 500))
-      const idem = qs.get('data->>idempotencyKey') // 'eq.xxx'
-      const userId = qs.get('user_id')
-      const key = (idem ?? '').replace(/^eq\./, '')
-      const uid_ = (userId ?? '').replace(/^eq\./, '')
-      const rows = stubState.orders.filter((o) => {
-        const d = o.data as Record<string, unknown> | null
-        return String(o.user_id) === uid_ && d && String(d.idempotencyKey ?? '') === key
-      })
-      return Promise.resolve(jsonRes(clone(rows)))
+      return Promise.resolve(jsonRes([]))
     }
     return Promise.resolve(jsonRes({ message: 'stub: unhandled ' + method + ' ' + path }, 404))
   }
@@ -122,13 +122,11 @@ installFetchStub()
 const { handler } = await import('../functions/admin-api/index.ts')
 
 const RESET = () => {
-  stubState.failOrdersQuery = false
-  stubState.insertMode = 'ok'
+  stubState.rpcMode = 'ok'
   stubState.stock = new Map([['prod-1', 10]])
   stubState.orders = []
-  stubState.decrementCalls = 0
-  stubState.incrementCalls = 0
-  stubState.insertCalls = 0
+  stubState.rpcCalls = 0
+  stubState.abandonedCartCalls = 0
 }
 const post = (tok: string, body: unknown) =>
   handler(new Request('https://stub.invalid/functions/v1/admin-api?action=place_order', {
@@ -138,32 +136,33 @@ const post = (tok: string, body: unknown) =>
   }))
 const orderBody = (key: unknown) => ({ items: [{ id: 'prod-1', qty: 2 }], addressLine: 'تهران، خیابان ولیعصر، کوچه بهار، پلاک ۱۲', idempotencyKey: key })
 
-Deno.test('۱) درخواست اول با کلید معتبر → سفارش ثبت می‌شود و موجودی کم می‌شود', async () => {
+Deno.test('۱) درخواست اول با کلید معتبر → RPC تراکنشی صدا می‌خورد؛ سفارش ثبت می‌شود', async () => {
   RESET()
   const res = await post('tok-user1', orderBody('idem-test-0001-aaaa-bbbb-cccc-dddddddddddd'))
   assertEquals(res.status, 200)
   const data = await res.json()
   assertEquals(data.ok, true)
+  assertEquals(stubState.rpcCalls, 1)
   assertEquals(stubState.orders.length, 1)
   assertEquals(stubState.stock.get('prod-1'), 8)
 })
 
-Deno.test('۲) درخواست تکراری با همان کلید و همان کاربر → dedup، بدون کسر دوبارهٔ موجودی، بدون سفارش دوم', async () => {
+Deno.test('۲) تلاش مجدد با همان کلید → dedup؛ بدون RPC دوبارهٔ موفق؛ هیچ اثر جانبی تکرار نمی‌شود', async () => {
   RESET()
   const body = orderBody('idem-test-0002-aaaa-bbbb-cccc-dddddddddddd')
   const r1 = await post('tok-user1', body)
   assertEquals(r1.status, 200)
-  const decAfterFirst = stubState.decrementCalls
+  const cartCallsAfterFirst = stubState.abandonedCartCalls
   const r2 = await post('tok-user1', body)
   const d2 = await r2.json()
   assertEquals(r2.status, 200)
   assertEquals(d2.deduplicated, true)
-  assertEquals(stubState.decrementCalls, decAfterFirst)
-  assertEquals(stubState.insertCalls, 1)
   assertEquals(stubState.orders.length, 1)
+  assertEquals(stubState.stock.get('prod-1'), 8) // موجودی دوباره کم نشد
+  assertEquals(stubState.abandonedCartCalls, cartCallsAfterFirst) // اثر جانبی دوم نداشت
 })
 
-Deno.test('۳) همان کلید برای کاربر دیگر → سفارش مجزا برای همان کاربر (بدون دسترسی متقاطع و بدون نشت داده)', async () => {
+Deno.test('۳) همان کلید برای کاربر دیگر → سفارش مجزا (بدون دسترسی متقاطع و بدون نشت داده)', async () => {
   RESET()
   const key = 'idem-test-0003-aaaa-bbbb-cccc-dddddddddddd'
   const r1 = await post('tok-user1', orderBody(key))
@@ -171,20 +170,20 @@ Deno.test('۳) همان کلید برای کاربر دیگر → سفارش م�
   const r2 = await post('tok-user2', orderBody(key))
   const d2 = await r2.json()
   assertEquals(r2.status, 200)
-  assertEquals(d2.deduplicated !== true, true) // dedup user دیگر نیست
+  assertEquals(d2.deduplicated !== true, true)
   assertEquals(d2.order.id !== first.id, true)
   assertEquals(stubState.orders.length, 2)
 })
 
-Deno.test('۴) بدون کلید → ۴۰۰، بدون ثبت و بدون کسر موجودی', async () => {
+Deno.test('۴) بدون کلید → ۴۰۰؛ RPC حتی صدا نمی‌خورد', async () => {
   RESET()
   const res = await post('tok-user1', { items: [{ id: 'prod-1', qty: 1 }], addressLine: 'تهران، خیابان ولیعصر، پلاک ۱۲' })
   assertEquals(res.status, 400)
+  assertEquals(stubState.rpcCalls, 0)
   assertEquals(stubState.orders.length, 0)
-  assertEquals(stubState.decrementCalls, 0)
 })
 
-Deno.test('۵) کلید خالی و کلید نامعتبر → ۴۰۰', async () => {
+Deno.test('۵) کلید خالی/غیرمعتبر → ۴۰۰', async () => {
   RESET()
   for (const bad of ['', '   ', 'bad key!!', 'abc']) {
     const res = await post('tok-user1', orderBody(bad))
@@ -200,39 +199,38 @@ Deno.test('۶) کلید بیش از ۸۰ کاراکتر → ۴۰۰', async () =>
   assertEquals(stubState.orders.length, 0)
 })
 
-Deno.test('۷) خطای دیتابیس در استعلام اولیه (fail-closed) → ۵۰۰؛ موجودی کم نمی‌شود، سفارشی درج نمی‌شود', async () => {
+Deno.test('۷) خطای شبکه هنگام فراخوانی RPC (پاسخ نامشخص) → ۵۰۰ با tracking؛ «ثبت نشد» ادعا نمی‌شود؛ کلید حفظ می‌شود', async () => {
   RESET()
-  stubState.failOrdersQuery = true
+  stubState.rpcMode = 'network_throw'
   const res = await post('tok-user1', orderBody('idem-test-0007-aaaa-bbbb-cccc-dddddddddddd'))
-  assertEquals(res.status, 500)
-  assertEquals(stubState.decrementCalls, 0)
-  assertEquals(stubState.insertCalls, 0)
-  assertEquals(stubState.stock.get('prod-1'), 10)
-})
-
-Deno.test('۸) خطای دیتابیس هنگام درج سفارش → ۵۰۰؛ موجودی به‌طور کامل جبران می‌شود؛ سفارش موفق گزارش نمی‌شود', async () => {
-  RESET()
-  stubState.insertMode = 'error'
-  const res = await post('tok-user1', orderBody('idem-test-0008-aaaa-bbbb-cccc-dddddddddddd'))
-  assertEquals(res.status, 500)
-  assertEquals(stubState.decrementCalls, stubState.incrementCalls) // هر کاهش دقیقاً یک‌بار برگردانده شد
-  assertEquals(stubState.stock.get('prod-1'), 10)
-  assertEquals(stubState.orders.length, 0)
-})
-
-Deno.test('۹) تضاد یکتایی هنگام درج (رقیب commit کرده) → همان سفارش قبلیِ همین کاربر برگردانده می‌شود؛ موجودی ما جبران می‌شود', async () => {
-  RESET()
-  stubState.insertMode = 'unique_violation'
-  const res = await post('tok-user1', orderBody('idem-test-0009-aaaa-bbbb-cccc-dddddddddddd'))
   const data = await res.json()
-  assertEquals(res.status, 200)
-  assertEquals(data.deduplicated, true)
-  assertEquals(data.order.id, 'o-competing')
-  assertEquals(stubState.incrementCalls, stubState.decrementCalls) // جبران کامل
-  assertEquals(stubState.orders.length, 1) // فقط سفارش رقیب — سفارش دومی ساخته نشد
+  assertEquals(res.status, 500)
+  assertEquals(typeof data.tracking, 'string')
+  assertEquals(stubState.orders.length, 0)
+  assertEquals(stubState.stock.get('prod-1'), 10)
 })
 
-Deno.test('۱۰) دو درخواست با کلیدهای متفاوت → دو سفارش مستقل', async () => {
+Deno.test('۸) خطای HTTP ۵۰۰ از RPC → ۵۰۰ با tracking id؛ سفارشی ثبت نمی‌شود', async () => {
+  RESET()
+  stubState.rpcMode = 'http_500'
+  const res = await post('tok-user1', orderBody('idem-test-0008-aaaa-bbbb-cccc-dddddddddddd'))
+  const data = await res.json()
+  assertEquals(res.status, 500)
+  assertEquals(typeof data.tracking, 'string')
+  assertEquals(stubState.orders.length, 0)
+  assertEquals(stubState.stock.get('prod-1'), 10)
+})
+
+Deno.test('۹) موجودی کافی نیست (P0001 از تراکنش) → ۴۰۹؛ هیچ چیزی ثبت/کم نمی‌شود', async () => {
+  RESET()
+  stubState.stock.set('prod-1', 1)
+  const res = await post('tok-user1', orderBody('idem-test-0009-aaaa-bbbb-cccc-dddddddddddd'))
+  assertEquals(res.status, 409)
+  assertEquals(stubState.orders.length, 0)
+  assertEquals(stubState.stock.get('prod-1'), 1)
+})
+
+Deno.test('۱۰) دو کلید متفاوت → دو سفارش مستقل', async () => {
   RESET()
   const r1 = await post('tok-user1', orderBody('idem-test-0010-aaaa-bbbb-cccc-ddddddddddda'))
   const r2 = await post('tok-user1', orderBody('idem-test-0010-aaaa-bbbb-cccc-dddddddddddb'))
@@ -241,25 +239,19 @@ Deno.test('۱۰) دو درخواست با کلیدهای متفاوت → دو �
   assertEquals(stubState.orders.length, 2)
 })
 
-Deno.test('۱۱) توکن نامعتبر → ۴۰۱؛ هیچ سفارشی ثبت نمی‌شود', async () => {
+Deno.test('۱۱) توکن نامعتبر → ۴۰۱؛ RPC صدا نمی‌خورد', async () => {
   RESET()
   const res = await post('tok-forged', orderBody('idem-test-0011-aaaa-bbbb-cccc-dddddddddddd'))
   assertEquals(res.status, 401)
-  assertEquals(stubState.orders.length, 0)
+  assertEquals(stubState.rpcCalls, 0)
 })
 
-// هم‌زمانیِ دو درخواست با کلید جدید یکسان: بدون قید یکتای دیتابیس قابل تضمین نیست.
-// تست عمداً نادیده گرفته شده؛ نتیجهٔ آن هرگز سبز گزارش نمی‌شود.
+// هم‌زمانیِ دو درخواست با کلید جدید یکسان (RACE): با PostgreSQL واقعی در
+// supabase/tests/race_place_order_local.mjs اثبات می‌شود — نه اینجا.
 Deno.test({
-  name: '۱۲) دو درخواست هم‌زمان با کلید جدید یکسان (RACE) — KNOWN LIMITATION: نیازمند Migration ایندکس یکتا؛ بدون Migration تضمینی وجود ندارد',
+  name: '۱۲) RACE اتمیک — به supabase/tests/race_place_order_local.mjs (PostgreSQL واقعی) منتقل شد؛ اینجا تکرار نمی‌شود',
   ignore: true,
-  fn: async () => {
-    RESET()
-    const body = orderBody('idem-race-0012-aaaa-bbbb-cccc-dddddddddddd')
-    const [r1, r2] = await Promise.all([post('tok-user1', body), post('tok-user1', body)])
-    assertEquals([r1.status, r2.status], [200, 200])
-    assertEquals(stubState.orders.length, 1) // بدون Migration ضمانتی نیست → این assert ممکن است fail شود
-  },
+  fn: () => Promise.resolve(),
 })
 
 function assertEquals<T>(actual: T, expected: T, msg?: string) {

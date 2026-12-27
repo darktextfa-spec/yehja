@@ -1,0 +1,420 @@
+-- 20261227081555_place_order_transactional.sql
+-- ساخته‌شده با «supabase migration new» (Supabase CLI v3.8.0)؛ روی دیتابیس production اجرا نشده است.
+-- ثبت سفارش تراکنشی برای فروشگاه یه‌جا — آمادهٔ بازبینی مالک؛ روی دیتابیس واقعی اجرا نشده است.
+--
+-- اهداف:
+--  ۱) قید یکتای دیتابیس روی (user_id, data->>'idempotencyKey') برای سفارش‌های دارای کلید.
+--  ۲) RPC واحد و تراکنشی برای ثبت سفارش: قفل‌گذاری هم‌زمانی کلید، تشخیص سفارش قبلی،
+--     اعتبارسنجی و کسر موجودی با FOR UPDATE، اعتبارسنجی کوپن و ارسال، درج سفارش — همگی در یک تراکنش.
+--  ۳) شکست هر مرحله ⇒ Rollback کامل (هیچ موجودی‌ای بدون سفارش ثبت نمی‌ماند).
+--  اگر کلیدهای تکراری موجود باشند، مرحلهٔ ۱ با خطا متوقف می‌شود و هیچ داده‌ای دست نمی‌خورد.
+--
+-- نکات امنیتی:
+--  - هر دو تابع با SECURITY INVOKER ساخته می‌شوند (نه DEFINER): مجوزهای واقعیِ فراخوانی‌کننده حاکم است؛
+--    service_role در Supabase از RLS عبور می‌کند و فقط همان نقش EXECUTE دارد ⇒ مسیر anon/authenticated
+--    حتی در صورت اشتباه در مجوزها هم با RLS/نبودِ GRANT روی جدول‌ها fail-closed می‌ماند.
+--  - search_path روی رشتهٔ خالی تنظیم شده و همهٔ اشیاء با public. کوالیفای شده‌اند.
+--  - خطاهای کنترلی با errcode: 22023 ورودی نامعتبر · P0001 موجودی ناکافی · P0002 کوپن · P0003 روش ارسال · P0004 محصول · P0005 تنظیمات ارسال
+--  - تریگر legacy «yehja_orders_decrement_stock» (AFTER INSERT روی yehja_orders) در این Migration دست نمی‌خورد:
+--    بر اساس ممیزی داخلی، این تریگر عملاً بدون‌اثر است (به‌دنبال item->>'productId' می‌گردد، ولی اقلام با کلید «id» ذخیره می‌شوند).
+--    اگر روزی کلید اقلام به productId تغییر کرد، این تریگر ناگهان فعال می‌شود و کسر موجودی تکراری رخ می‌دهد — قبل از چنین تغییری با مالک هماهنگ شود.
+--  - search_path خالی است و همهٔ اشیاء با public. کوالیفای شده‌اند.
+--  - هیچ دادهٔ کاربری یا secret در متن تابع وجود ندارد.
+
+-- ---------- مرحلهٔ ۱: پیش‌بررسی تکراری‌ها (بدون هیچ تغییری؛ در صورت وجود تکرار فقط abort) ----------
+DO $$
+DECLARE
+  dup_groups integer;
+BEGIN
+  SELECT count(*) INTO dup_groups
+  FROM (
+    SELECT user_id, data->>'idempotencyKey' AS k
+    FROM public.yehja_orders
+    WHERE jsonb_typeof(data) = 'object' AND data ? 'idempotencyKey'
+    GROUP BY user_id, k
+    HAVING count(*) > 1
+  ) d;
+  IF dup_groups > 0 THEN
+    RAISE EXCEPTION 'migration aborted: % duplicate (user_id, idempotencyKey) group(s) found; no data was changed', dup_groups;
+  END IF;
+END $$;
+
+-- ---------- مرحلهٔ ۲: قید یکتای جزئی (فقط ردیف‌های دارای کلید معتبر) ----------
+CREATE UNIQUE INDEX IF NOT EXISTS yehja_orders_user_idempotency_key
+  ON public.yehja_orders (user_id, (data->>'idempotencyKey'))
+  WHERE jsonb_typeof(data) = 'object' AND data ? 'idempotencyKey';
+
+-- ---------- مرحلهٔ ۳: تابع کوپن تراکنشی (منبع واحد حقیقت برای اعتبارسنجی کوپن) ----------
+CREATE OR REPLACE FUNCTION public.yehja_quote_coupon(p_code text, p_subtotal bigint, p_phone text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $func$
+DECLARE
+  v_code text := upper(trim(coalesce(p_code, '')));
+  v_coupon record;
+  v_cd jsonb;
+  v_used integer;
+  v_limit integer;
+  v_min bigint;
+  v_exp timestamptz;
+  v_audience text;
+  v_phones jsonb;
+  v_max_per_phone integer;
+  v_used_by jsonb;
+  v_count integer;
+  v_type text;
+  v_val numeric;
+  v_discount bigint := 0;
+  v_cap bigint;
+BEGIN
+  IF v_code = '' THEN
+    RETURN jsonb_build_object('ok', true, 'discount', 0, 'code', '');
+  END IF;
+
+  SELECT id, code, is_active, data INTO v_coupon
+  FROM public.yehja_coupons
+  WHERE code = v_code
+  LIMIT 1;
+
+  IF NOT FOUND OR v_coupon.is_active = false THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف نامعتبر است.');
+  END IF;
+
+  v_cd := coalesce(v_coupon.data, '{}'::jsonb);
+  v_used := coalesce(nullif(v_cd->>'usedCount', '')::integer, 0);
+  v_limit := coalesce(nullif(v_cd->>'usageLimit', '')::integer, 0);
+  IF v_limit > 0 AND v_used >= v_limit THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'ظرفیت این کد تخفیف تکمیل شده است.');
+  END IF;
+
+  v_min := coalesce(nullif(v_cd->>'minOrderAmount', '')::bigint, 0);
+  IF p_subtotal < v_min THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'حداقل خرید برای این کد ' || v_min::text || ' تومان است.');
+  END IF;
+
+  IF coalesce(v_cd->>'expiresAt', '') <> '' THEN
+    BEGIN
+      v_exp := (v_cd->>'expiresAt')::timestamptz;
+      IF v_exp < now() THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف منقضی شده است.');
+      END IF;
+    EXCEPTION WHEN others THEN
+      NULL; -- تاریخ مخدوش: کد رد شود نه سفارش
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف نامعتبر است.');
+    END;
+  END IF;
+
+  v_audience := coalesce(nullif(v_cd->>'audience', ''), 'all');
+  IF v_audience = 'new' THEN
+    IF EXISTS (
+      SELECT 1 FROM public.yehja_orders
+      WHERE customer_phone = p_phone AND status NOT IN ('cancelled', 'refunded')
+      LIMIT 1
+    ) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'این کد فقط برای اولین خرید شما معتبر است.');
+    END IF;
+  ELSIF v_audience = 'phone' THEN
+    v_phones := case when jsonb_typeof(v_cd->'phones') = 'array' then v_cd->'phones' else '[]'::jsonb END;
+    IF jsonb_array_length(v_phones) > 0 AND NOT (v_phones @> to_jsonb(p_phone)) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.');
+    END IF;
+  END IF;
+
+  v_max_per_phone := coalesce(nullif(v_cd->>'maxUsesPerPhone', '')::integer, 0);
+  IF v_max_per_phone > 0 THEN
+    v_used_by := case when jsonb_typeof(v_cd->'usedByPhones') = 'array' then v_cd->'usedByPhones' else '[]'::jsonb END;
+    SELECT count(*) INTO v_count FROM jsonb_array_elements_text(v_used_by) AS t(p) WHERE t.p = p_phone;
+    IF v_count >= v_max_per_phone THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف قبلاً برای این شماره استفاده شده است.');
+    END IF;
+  END IF;
+
+  v_type := coalesce(nullif(v_cd->>'type', ''), 'percent');
+  BEGIN
+    v_val := (v_cd->>'value')::numeric;
+  EXCEPTION WHEN others THEN
+    v_val := -1;
+  END;
+
+  IF v_type = 'percent' THEN
+    IF v_val IS NULL OR v_val < 1 OR v_val > 100 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف نامعتبر است.');
+    END IF;
+    v_discount := floor((p_subtotal * v_val) / 100);
+    v_cap := coalesce(nullif(v_cd->>'maxDiscountAmount', '')::bigint, 0);
+    IF v_cap > 0 AND v_discount > v_cap THEN
+      v_discount := v_cap;
+    END IF;
+  ELSE
+    IF v_val IS NULL OR v_val < 1000 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف نامعتبر است.');
+    END IF;
+    v_discount := least(round(v_val)::bigint, p_subtotal);
+  END IF;
+
+  RETURN jsonb_build_object('ok', true, 'discount', v_discount, 'code', v_code);
+END;
+$func$;
+
+-- ---------- مرحلهٔ ۴: ثبت سفارش تراکنشی ----------
+CREATE OR REPLACE FUNCTION public.yehja_place_order_transactional(
+  p_user_id text,
+  p_customer_name text,
+  p_customer_phone text,
+  p_items jsonb,
+  p_address_line text,
+  p_note text,
+  p_shipping_method_id text,
+  p_coupon_code text,
+  p_idempotency_key text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $func$
+DECLARE
+  v_key text := trim(coalesce(p_idempotency_key, ''));
+  v_now timestamptz := now();
+  v_order_id text;
+  v_code text;
+  v_item jsonb;
+  v_id text;
+  v_qty integer;
+  v_prod record;
+  v_sale numeric;
+  v_price bigint;
+  v_unit bigint;
+  v_subtotal bigint := 0;
+  v_lines jsonb := '[]'::jsonb;
+  v_quote jsonb;
+  v_discount bigint := 0;
+  v_coupon_code text := upper(trim(coalesce(p_coupon_code, '')));
+  v_settings jsonb;
+  v_misc jsonb;
+  v_methods jsonb;
+  v_free_threshold bigint := 0;
+  v_default_cost bigint := 0;
+  v_shipping_cost bigint := 0;
+  v_shipping_name text := 'ارسال استاندارد فروشگاه یه جا';
+  v_shipping_method_id text := trim(coalesce(p_shipping_method_id, ''));
+  v_total bigint;
+  v_existing public.yehja_orders%ROWTYPE;
+  v_nrows integer;
+  v_used_by text[];
+BEGIN
+  -- (۱) کلید: الزامی و معتبر (هم‌ردیف با اعتبارسنجی Edge)
+  IF length(v_key) < 8 OR length(v_key) > 80 OR v_key !~ '^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$' THEN
+    RAISE EXCEPTION 'invalid idempotency key' USING errcode = '22023';
+  END IF;
+
+  -- (۲) سبد: ۱..۳۰ آیتم، qty ۱..۹۹
+  IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array'
+     OR jsonb_array_length(p_items) = 0 OR jsonb_array_length(p_items) > 30 THEN
+    RAISE EXCEPTION 'invalid items' USING errcode = '22023';
+  END IF;
+
+  -- (۳) قفل تراکنشی روی جفت (کاربر، کلید) — سریال‌سازی تلاش‌های هم‌زمان همین تلاش
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_user_id || ':' || v_key, 0));
+
+  -- (۴) سفارش قبلی همین کاربر با همین کلید → همان برگردد؛ هیچ تغییری انجام نمی‌شود
+  SELECT * INTO v_existing
+  FROM public.yehja_orders
+  WHERE user_id = p_user_id
+    AND jsonb_typeof(data) = 'object'
+    AND data ? 'idempotencyKey'
+    AND data->>'idempotencyKey' = v_key
+  LIMIT 1;
+  IF FOUND THEN
+    RETURN jsonb_build_object('deduplicated', true, 'order', to_jsonb(v_existing));
+  END IF;
+
+  -- (۵) محصولات: قفل FOR UPDATE با ترتیب id (جلوگیری از deadlock)، اعتبارسنجی و قیمت قطعی
+  FOR v_item IN
+    SELECT value FROM jsonb_array_elements(p_items) AS t(value) ORDER BY t.value->>'id'
+  LOOP
+    v_id := trim(coalesce(v_item->>'id', ''));
+    BEGIN
+      v_qty := (v_item->>'qty')::integer;
+    EXCEPTION WHEN others THEN
+      RAISE EXCEPTION 'invalid qty for item %', v_id USING errcode = '22023';
+    END;
+    IF length(v_id) = 0 OR length(v_id) > 120 OR v_qty IS NULL OR v_qty < 1 OR v_qty > 99 THEN
+      RAISE EXCEPTION 'invalid item' USING errcode = '22023';
+    END IF;
+
+    SELECT id, title, price, stock, is_active, data INTO v_prod
+    FROM public.yehja_products
+    WHERE id = v_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'product not found: %', v_id USING errcode = 'P0004';
+    END IF;
+    IF v_prod.is_active = false THEN
+      RAISE EXCEPTION 'product inactive: %', left(coalesce(v_prod.title, v_id), 80) USING errcode = 'P0004';
+    END IF;
+
+    v_price := greatest(0, coalesce(floor(coalesce(v_prod.price, 0))::bigint, 0));
+    v_unit := v_price;
+    BEGIN
+      v_sale := nullif(v_prod.data->>'salePrice', '')::numeric;
+      IF v_sale IS NOT NULL AND v_sale > 0 AND v_sale < v_price THEN
+        v_unit := floor(v_sale)::bigint;
+      END IF;
+    EXCEPTION WHEN others THEN
+      v_unit := v_price; -- دادهٔ مخدوش salePrice → قیمت مبنا
+    END;
+
+    IF v_prod.stock < v_qty THEN
+      RAISE EXCEPTION 'insufficient stock for: %', left(coalesce(v_prod.title, v_id), 80) USING errcode = 'P0001';
+    END IF;
+
+    UPDATE public.yehja_products
+    SET stock = stock - v_qty
+    WHERE id = v_id AND stock >= v_qty;
+    GET DIAGNOSTICS v_nrows = ROW_COUNT;
+    IF v_nrows <> 1 THEN
+      RAISE EXCEPTION 'insufficient stock for: %', left(coalesce(v_prod.title, v_id), 80) USING errcode = 'P0001';
+    END IF;
+
+    v_subtotal := v_subtotal + v_unit * v_qty;
+    v_lines := v_lines || jsonb_build_array(jsonb_build_object(
+      'id', v_id,
+      'title', left(coalesce(v_prod.title, 'محصول'), 180),
+      'qty', v_qty,
+      'unitPrice', v_unit
+    ));
+  END LOOP;
+
+  -- (۶) کوپن داخل همین تراکنش (منبع واحد حقیقت)
+  IF v_coupon_code <> '' THEN
+    v_quote := public.yehja_quote_coupon(v_coupon_code, v_subtotal, p_customer_phone);
+    IF (v_quote->>'ok')::boolean = false THEN
+      RAISE EXCEPTION '%', coalesce(v_quote->>'error', 'کد تخفیف نامعتبر است.') USING errcode = 'P0002';
+    END IF;
+    v_discount := coalesce((v_quote->>'discount')::bigint, 0);
+    v_coupon_code := coalesce(v_quote->>'code', v_coupon_code);
+  END IF;
+
+  -- (۷) ارسال: از تنظیمات/متادیتا خوانده می‌شود؛ روش ناشناختهٔ صریح = خطا (نه ارسال مجانی خاموش)
+  SELECT data INTO v_settings FROM public.yehja_settings WHERE id = 'main' LIMIT 1;
+  IF NOT FOUND THEN
+    -- بدون ردیف تنظیمات، «حمل مجانی خاموش» می‌شود — سفارش نباید با پیش‌فرض خاموش ثبت شود
+    RAISE EXCEPTION 'shipping settings unavailable' USING errcode = 'P0005';
+  END IF;
+  BEGIN
+    v_free_threshold := greatest(0, coalesce(nullif(v_settings->>'freeShippingThreshold', '')::bigint, 0));
+    v_default_cost := greatest(0, coalesce(nullif(v_settings->>'defaultShippingCost', '')::bigint, 0));
+  EXCEPTION WHEN others THEN
+    RAISE EXCEPTION 'shipping settings unreadable' USING errcode = 'P0005';
+  END;
+  v_shipping_cost := v_default_cost;
+
+  IF v_shipping_method_id <> '' THEN
+    SELECT data INTO v_misc FROM public.yehja_misc WHERE key = 'shippingMethods' LIMIT 1;
+    v_methods := case when v_misc IS NOT NULL AND jsonb_typeof(v_misc) = 'array' then v_misc else '[]'::jsonb END;
+    PERFORM 1
+    FROM jsonb_array_elements(v_methods) AS m
+    WHERE coalesce(m->>'id', '') = v_shipping_method_id
+      AND coalesce((m->>'isActive')::text, 'true') <> 'false'
+    LIMIT 1;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'invalid shipping method' USING errcode = 'P0003';
+    END IF;
+    SELECT greatest(0, coalesce(nullif(m->>'cost', '')::bigint, 0)),
+           left(coalesce(nullif(m->>'title', ''), v_shipping_name), 120)
+    INTO v_shipping_cost, v_shipping_name
+    FROM jsonb_array_elements(v_methods) AS m
+    WHERE coalesce(m->>'id', '') = v_shipping_method_id
+    LIMIT 1;
+  END IF;
+
+  IF v_free_threshold > 0 AND (v_subtotal - v_discount) >= v_free_threshold THEN
+    v_shipping_cost := 0;
+  END IF;
+
+  v_total := greatest(0, v_subtotal - v_discount + v_shipping_cost);
+  v_order_id := 'o-' || substr(gen_random_uuid()::text, 1, 12);
+  v_code := 'YHJ-' || floor(100000 + random() * 900000)::integer::text;
+
+  -- (۸) درج سفارش + مصرف اتمیک کوپن (usedCount و usedByPhones داخل همان تراکنش)
+  INSERT INTO public.yehja_orders (
+    id, order_number, user_id, customer_name, customer_phone,
+    total_amount, payment_provider, payment_status, status, data, created_at, updated_at
+  ) VALUES (
+    v_order_id, v_code, p_user_id, left(coalesce(p_customer_name, ''), 120), p_customer_phone,
+    v_total, 'cod', 'pending', 'pending',
+    jsonb_build_object(
+      'items', v_lines,
+      'subtotal', v_subtotal,
+      'shippingCost', v_shipping_cost,
+      'shippingMethod', v_shipping_name,
+      'shippingMethodId', nullif(v_shipping_method_id, ''),
+      'discount', v_discount,
+      'couponCode', nullif(v_coupon_code, ''),
+      'addressLine', p_address_line,
+      'note', coalesce(p_note, ''),
+      'idempotencyKey', v_key,
+      'createdAt', (extract(epoch from v_now) * 1000)::bigint,
+      'note_internal', 'پرداخت هنگام تحویل — تأیید نهایی بعد از دریافت وجه توسط تیم یه جا'
+    ),
+    v_now, v_now
+  )
+  RETURNING * INTO v_existing;
+
+  IF v_coupon_code <> '' THEN
+    SELECT coalesce(array_agg(p ORDER BY ord), '{}') INTO v_used_by
+    FROM (
+      SELECT jsonb_array_elements_text(
+               CASE WHEN jsonb_typeof(data->'usedByPhones') = 'array' THEN data->'usedByPhones' ELSE '[]'::jsonb END
+             ) AS p,
+             row_number() OVER () AS ord
+      FROM public.yehja_coupons WHERE code = v_coupon_code
+    ) s;
+    IF NOT (p_customer_phone = ANY(v_used_by)) THEN
+      v_used_by := array_append(v_used_by, p_customer_phone);
+    END IF;
+    IF coalesce(array_length(v_used_by, 1), 0) > 1000 THEN
+      v_used_by := v_used_by[array_length(v_used_by, 1) - 999:array_length(v_used_by, 1)];
+    END IF;
+    UPDATE public.yehja_coupons
+    SET data = jsonb_set(
+          jsonb_set(coalesce(data, '{}'::jsonb), '{usedCount}',
+                    to_jsonb(coalesce(nullif(data->>'usedCount', '')::integer, 0) + 1), true),
+          '{usedByPhones}',
+          to_jsonb(v_used_by),
+          true
+        )
+    WHERE code = v_coupon_code;
+  END IF;
+
+  RETURN jsonb_build_object('deduplicated', false, 'order', to_jsonb(v_existing));
+
+EXCEPTION
+  WHEN unique_violation THEN
+    -- قید یکتا: رقیب با همین (کاربر، کلید) commit کرده؛ هیچ تغییری از این تراکنش نمی‌ماند
+    SELECT * INTO v_existing
+    FROM public.yehja_orders
+    WHERE user_id = p_user_id
+      AND jsonb_typeof(data) = 'object'
+      AND data ? 'idempotencyKey'
+      AND data->>'idempotencyKey' = v_key
+    LIMIT 1;
+    IF FOUND THEN
+      RETURN jsonb_build_object('deduplicated', true, 'order', to_jsonb(v_existing));
+    END IF;
+    RAISE;
+END;
+$func$;
+
+-- ---------- مرحلهٔ ۵: فقط نقش سروری می‌تواند اجرا کند ----------
+REVOKE ALL ON FUNCTION public.yehja_quote_coupon(text, bigint, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.yehja_place_order_transactional(text, text, text, jsonb, text, text, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yehja_quote_coupon(text, bigint, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.yehja_place_order_transactional(text, text, text, jsonb, text, text, text, text, text) TO service_role;
+
+COMMENT ON FUNCTION public.yehja_place_order_transactional IS
+  'ثبت سفارش COD به‌صورت تراکنشی: advisory lock (user, idempotencyKey) + dedup + FOR UPDATE روی محصولات + اعتبارسنجی کوپن/ارسال + درج سفارش؛ همه اتمیک. خطاها با errcode: 22023 ورودی نامعتبر، P0001 موجودی ناکافی، P0002 کوپن، P0003 روش ارسال، P0004 محصول، P0005 تنظیمات ارسال.';

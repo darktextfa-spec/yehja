@@ -453,7 +453,7 @@ export function SettingsPanel() {
               <label key={f.key} className={cx('text-[10px] font-black text-brand-900/75', (f.key === 'announcementBar' || f.key === 'slogan' || f.key === 'heroSubtitle' || f.key === 'address') && 'sm:col-span-2')}>{f.label}<input value={String(draft[f.key] ?? '')} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} className={fieldCls + ' mt-1'} /></label>
             ))}
           </div>
-          <p className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-[9px] leading-6 text-red-800"><b>کلیدها و سرویس‌ها (فقط مالک):</b> مقدارهای این بخش در جدول سرویس‌رُل «yehja_secrets» داخل همین پروژهٔ Supabase ذخیره می‌شوند و از پنل به هیچ کاربری (حتی مدیر/فروشنده) نمایش داده نمی‌شوند. غیرحساس‌ها (مثل آدرس AI) مقدار فعلی را نشان می‌دهند؛ حساس‌ها فقط وضعیت تنظیم/منبع را نشان می‌دهند. پس از ذخیره، درخواست‌های بعدی (ایمیل/پیامک/هوش مصنوعی) بدون دیپلوی مجدد از همین مقدارها استفاده می‌کنند.</p>
+          <p className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-[9px] leading-6 text-red-800"><b>کلیدها و سرویس‌ها (فقط مالک):</b> مقدارهای این بخش در جدول سرویس‌رُل «yehja_secrets» داخل همین پروژهٔ Supabase ذخیره می‌شوند و از پنل به هیچ کاربری (حتی مدیر/فروشنده) نمایش داده نمی‌شوند. غیرحساس‌ها (مثل آدرس AI) مقدار فعلی را نشان می‌دهند؛ حساس‌ها فقط وضعیت تنظیم/منبع را نشان می‌دهند. کلید «شمارهٔ مجاز مالک» (OWNER_PHONE) فقط از ENV خوانده می‌شود: فقط وضعیت تنظیم/عدم تنظیم نمایش داده می‌شود و از این پنل قابل تغییر یا حذف نیست. پس از ذخیره، درخواست‌های بعدی (ایمیل/پیامک/هوش مصنوعی) بدون دیپلوی مجدد از همین مقدارها استفاده می‌کنند.</p>
           {secretErr && <p className="mt-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-[10px] leading-6 text-red-700">{secretErr}</p>}
           <div className="mt-3 space-y-3">
             {(['email', 'sms', 'payment', 'ai', 'security'] as const).map((cat) => {
@@ -464,7 +464,19 @@ export function SettingsPanel() {
                 <details key={cat} open={cat === 'ai' || cat === 'email' || cat === 'sms'} className="rounded-2xl border border-brand-900/10 bg-cream/60">
                   <summary className="flex cursor-pointer items-center justify-between px-4 py-3 text-[11px] font-black text-brand-950"><span className="flex items-center gap-2"><KeyRound size={15} className="text-saffron-600" />{title}</span><span className="text-[8.5px] font-bold text-brand-800/55">{toFaDigits(items.length)} کلید</span></summary>
                   <div className="grid gap-2 border-t border-brand-900/10 p-3 md:grid-cols-2">
-                    {items.map((item) => (
+                    {items.map((item) => item.env_only ? (
+                      <div key={item.key} className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-black text-brand-950">{item.label}</p>
+                            <p className="mt-0.5 font-mono text-[8px] text-brand-800/55" dir="ltr">{item.key}</p>
+                            <p className="mt-1 text-[8.5px] leading-5 text-brand-800/60">{item.description}</p>
+                          </div>
+                          <span className={cx('shrink-0 rounded-full px-2 py-0.5 text-[8px] font-black', item.is_set ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500')}>{item.is_set ? 'Edge ✓' : 'تنظیم نشده'}</span>
+                        </div>
+                        <p className="mt-2 rounded-xl border border-amber-200 bg-white/70 px-3 py-2 text-[8.5px] leading-5 text-amber-900">فقط وضعیت نمایش داده می‌شود؛ مقدار از ENV خوانده می‌شود و از این پنل نه قابل نمایش، نه قابل تغییر و نه قابل حذف است.</p>
+                      </div>
+                    ) : (
                       <div key={item.key} className="rounded-2xl border border-brand-900/10 bg-white p-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">

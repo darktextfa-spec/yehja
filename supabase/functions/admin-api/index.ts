@@ -72,11 +72,14 @@ const SECRET_REGISTRY = [
   { key: 'OPENAI_BASE_URL', label: 'آدرس پایهٔ OpenAI (سازگار)', category: 'ai', sensitive: false, description: 'پیش‌فرض https://api.openai.com/v1' },
   { key: 'OPENAI_MODEL', label: 'مدل OpenAI (سازگار)', category: 'ai', sensitive: false, description: 'مثلاً gpt-4o-mini' },
   { key: 'SECURITY_WEBHOOK_SECRET', label: 'secret وب‌هوک امنیتی', category: 'security', sensitive: true, description: 'برای اعتبارسنجی رویدادهای امنیتی/سیستمی' },
-  { key: 'OWNER_PHONE', label: 'شمارهٔ مجاز مالک', category: 'security', sensitive: false, description: 'شمارهٔ مجاز عملیات only-owner؛ فقط از ENV/Secret خوانده می‌شود؛ هیچ مقدار پیش‌فرضی در کد وجود ندارد' },
+  { key: 'OWNER_PHONE', label: 'شمارهٔ مجاز مالک', category: 'security', sensitive: true, description: 'فقط از ENV تنظیمات Edge Function خوانده می‌شود؛ ذخیرهٔ جدولی آن هیچ اثری ندارد؛ از پنل قابل تغییر/حذف نیست؛ مقدارش هرگز نمایش داده نمی‌شود' },
 ] as const
+// کلیدهایی که فقط از ENV می‌آیند و ذخیرهٔ جدولی برایشان بی‌اثر است؛ نوشتن/حذف از پنل ممنوع
+const ENV_ONLY_KEYS: Set<string> = new Set(['OWNER_PHONE'])
 const SECRET_KEYS: Set<string> = new Set(SECRET_REGISTRY.map((x) => x.key))
 const secretCache = new Map<string, string>()
 async function getSecret(key: string): Promise<string> {
+  if (ENV_ONLY_KEYS.has(key)) return Deno.env.get(key) ?? ''
   if (secretCache.has(key)) return secretCache.get(key) ?? ''
   let value = ''
   try {
@@ -94,16 +97,17 @@ async function secretStatus(profileId: string | undefined) {
   const rows = (r.ok ? await r.json() : []) as { key: string; value?: string; updated_at?: string; updated_by?: string | null }[]
   const byKey = new Map(rows.map((x) => [x.key, x]))
   return Promise.all(SECRET_REGISTRY.map(async (item) => {
-    const row = byKey.get(item.key)
+    const envOnly = ENV_ONLY_KEYS.has(item.key)
     const envValue = Deno.env.get(item.key) ?? ''
+    const row = envOnly ? undefined : byKey.get(item.key)
     const dbValue = typeof row?.value === 'string' ? row.value : ''
-    const effective = dbValue || envValue
+    const effective = envOnly ? envValue : (dbValue || envValue)
     const entry: Record<string, unknown> = {
       key: item.key, label: item.label, category: item.category, sensitive: item.sensitive,
       description: item.description, is_set: !!effective, source: dbValue ? 'supabase' : (envValue ? 'edge' : 'none'),
-      updated_at: row?.updated_at ?? null, updated_by: row?.updated_by ?? null,
+      updated_at: row?.updated_at ?? null, updated_by: row?.updated_by ?? null, env_only: envOnly,
     }
-    if (!item.sensitive) entry.value = effective
+    if (!item.sensitive && !envOnly) entry.value = effective
     return entry
   }))
 }
@@ -313,7 +317,7 @@ function sanitizeAssistantAction(raw: unknown): Record<string, unknown> | null {
   } else if (kind === 'secret_update') {
     const src = asObj(a.args)
     const key = cleanStr(src.key, 120)
-    if (!key || !SECRET_KEYS.has(key)) return null
+    if (!key || !SECRET_KEYS.has(key) || ENV_ONLY_KEYS.has(key)) return null
     args = { key, value: typeof src.value === 'string' ? src.value.slice(0, 4000) : '' }
     if (!args.value) return null
   } else if (kind === 'team_create') {
@@ -1067,30 +1071,6 @@ const handler = async (req: Request): Promise<Response> => {
       const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/
       if (!IDEMPOTENCY_KEY_RE.test(rawIdem)) return json({ error: 'فرمت کلید idempotency نامعتبر است.' }, 400)
       const idem = rawIdem
-      const idemQuery = `yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`
-      // بررسی سفارش قبلی: هر خطا = توقف کامل (fail-closed)؛ «سفارشی نیست» هرگز از «دیتابیس در دسترس نبود» استنباط نمی‌شود
-      let ex: Response
-      try {
-        ex = await rest(idemQuery)
-      } catch (e) {
-        console.error('idempotency pre-check fetch error', e)
-        return json({ error: 'internal error' }, 500)
-      }
-      if (!ex.ok) {
-        console.error('idempotency pre-check http error', ex.status)
-        return json({ error: 'internal error' }, 500)
-      }
-      let exRows: Record<string, unknown>[]
-      try {
-        const parsed: unknown = await ex.json()
-        if (!Array.isArray(parsed)) throw new Error('unexpected shape')
-        exRows = parsed as Record<string, unknown>[]
-      } catch (e) {
-        console.error('idempotency pre-check parse error', e)
-        return json({ error: 'internal error' }, 500)
-      }
-      const existing = exRows[0]
-      if (existing) return json({ ok: true, deduplicated: true, order: placedOrderFromRow(existing as { id: string; order_number?: string | null; total_amount?: number | null; data?: unknown }) })
       const addressLine = cleanStr(body?.addressLine, 500)
       if (!addressLine || addressLine.length < 5) return json({ error: 'نشانی تحویل الزامی است.' }, 400)
       const note = cleanStr(body?.note, 500) ?? ''
@@ -1098,6 +1078,7 @@ const handler = async (req: Request): Promise<Response> => {
       const couponCode = cleanStr(body?.couponCode, 32)?.toUpperCase() ?? ''
       const rawItems = Array.isArray(body?.items) ? body.items as unknown[] : []
       if (rawItems.length === 0 || rawItems.length > 30) return json({ error: 'سبد خرید خالی است.' }, 400)
+      // ادغام آیتم‌های تکراری و اعتبارسنجی اولیه؛ قیمت/موجودی/تخفیف/ارسال فقط داخل تراکنش قطعی می‌شود
       const qtyById = new Map<string, number>()
       for (const raw of rawItems) {
         const it = asObj(raw)
@@ -1106,138 +1087,60 @@ const handler = async (req: Request): Promise<Response> => {
         if (!id || !Number.isFinite(qty) || qty < 1 || qty > 99) return json({ error: 'آیتم نامعتبر در سبد خرید.' }, 400)
         qtyById.set(id, (qtyById.get(id) ?? 0) + qty)
       }
-      const ids = [...qtyById.keys()]
-      const pRes = await rest('yehja_products?select=id,title,price,stock,is_active,data&id=in.(' + ids.map(encodeURIComponent).join(',') + ')')
-      const pRows = (pRes.ok ? await pRes.json() : []) as { id: string; title: string; price: number; stock: number; is_active: boolean; data: Record<string, unknown> | null }[]
-      const byId = new Map(pRows.map((r) => [r.id, r]))
-      if (ids.some((id) => !byId.has(id))) return json({ error: 'برخی کالاها دیگر موجود نیستند.' }, 400)
-      const lines: { id: string; title: string; qty: number; unitPrice: number }[] = []
-      let subtotal = 0
-      for (const [id, qty] of qtyById) {
-        const p = byId.get(id)!
-        if (!p.is_active) return json({ error: '«' + String(p.title).slice(0, 80) + '» در حال حاضر غیرفعال است.' }, 400)
-        const d = asObj(p.data)
-        const sale = Number(d?.salePrice)
-        const priceN = Math.max(0, Math.round(Number(p.price) || 0))
-        const unitPrice = Number.isFinite(sale) && sale > 0 && sale < priceN ? Math.round(sale) : priceN
-        lines.push({ id, title: String(p.title).slice(0, 180), qty, unitPrice })
-        subtotal += unitPrice * qty
+      const newTracking = () => 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      // ---------- ثبت تراکنشی: قفل هم‌زمانی + احراز هویت کلید + کسر موجودی + درج سفارش، همگی در یک تراکنش ----------
+      const rpcPayload = {
+        p_user_id: String(profile.id),
+        p_customer_name: String(profile.name ?? '').slice(0, 120),
+        p_customer_phone: phone,
+        p_items: [...qtyById].map(([id, qty]) => ({ id, qty })),
+        p_address_line: addressLine,
+        p_note: note,
+        p_shipping_method_id: shippingMethodId,
+        p_coupon_code: couponCode,
+        p_idempotency_key: idem,
       }
-      // coupon (optional) — fully validated server-side; client amounts are never trusted
-      let discount = 0
-      let appliedCoupon = ''
-      if (couponCode) {
-        const q = await couponQuote(couponCode, subtotal, phone)
-        if (!q.ok) return json({ error: q.error }, 400)
-        discount = q.discount
-        appliedCoupon = q.code
-      }
-      // shipping — read from misc/settings on the server; client values are ignored
-      const [miscRes, setRes] = await Promise.all([
-        rest('yehja_misc?key=eq.shippingMethods&select=data&limit=1'),
-        rest('yehja_settings?id=eq.main&select=data&limit=1'),
-      ])
-      const shipRows = miscRes.ok ? await miscRes.json() : []
-      const methods = Array.isArray(shipRows?.[0]?.data) ? shipRows[0].data as unknown[] : []
-      const setRows = setRes.ok ? await setRes.json() : []
-      const sd = asObj(setRows?.[0]?.data)
-      const freeThreshold = Number(sd?.freeShippingThreshold ?? 0) || 0
-      let shippingCost = Number(sd?.defaultShippingCost ?? 0) || 0
-      let shippingName = 'ارسال استاندارد فروشگاه یه جا'
-      if (shippingMethodId) {
-        const m = methods.map(asObj).find((x) => String(x.id ?? '') === shippingMethodId && x.isActive !== false)
-        if (m) { shippingCost = Math.max(0, Math.round(Number(m.cost) || 0)); shippingName = String(m.title ?? shippingName).slice(0, 120) }
-      }
-      if (freeThreshold > 0 && (subtotal - discount) >= freeThreshold) shippingCost = 0
-      const total = Math.max(0, subtotal - discount + shippingCost)
-      // atomic stock decrement with compensation on failure
-      const decremented: { id: string; qty: number }[] = []
-      for (const [id, qty] of qtyById) {
-        const r = await rest('rpc/yehja_decrement_stock', { method: 'POST', body: JSON.stringify({ p_id: id, p_qty: qty }) })
-        const ok = r.ok ? (await r.json()) === true : false
-        if (!ok) {
-          for (const d of decremented) {
-            await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
-          }
-          const title = String(byId.get(id)?.title ?? 'محصول').slice(0, 80)
-          return json({ error: 'موجودی «' + title + '» کافی نیست.' }, 409)
-        }
-        decremented.push({ id, qty })
-      }
-      const nowIso = new Date().toISOString()
-      const orderId = 'o-' + crypto.randomUUID().slice(0, 12)
-      const code = 'YHJ-' + Math.floor(100000 + Math.random() * 900000)
-      const row = {
-        id: orderId,
-        order_number: code,
-        user_id: String(profile.id),
-        customer_name: String(profile.name ?? '').slice(0, 120),
-        customer_phone: phone,
-        total_amount: total,
-        payment_provider: 'cod',
-        payment_status: 'pending',
-        status: 'pending',
-        data: {
-          items: lines, subtotal, shippingCost, shippingMethod: shippingName, shippingMethodId,
-          discount, couponCode: appliedCoupon || null, addressLine, note,
-          idempotencyKey: idem,
-          createdAt: Date.now(),
-          note_internal: 'پرداخت هنگام تحویل — تأیید نهایی بعد از دریافت وجه توسط تیم یه جا',
-        },
-        created_at: nowIso,
-        updated_at: nowIso,
-      }
-      const iRes = await rest('yehja_orders', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=representation' } })
-      const iText = await iRes.text().catch(() => '')
-      let iRows: Record<string, unknown>[] = []
+      let rpcRes: Response
       try {
-        const parsed: unknown = iText ? JSON.parse(iText) : []
-        if (Array.isArray(parsed)) iRows = parsed as Record<string, unknown>[]
-      } catch { iRows = [] }
-      if (!iRes.ok || iRows.length !== 1) {
-        const uniqueViolation = iRes.status === 409 || /23505|duplicate key/i.test(iText)
-        if (uniqueViolation) {
-          // تضاد یکتایی: فقط اگر سفارش قبلیِ همان کاربر با همان کلید موجود باشد همان را برمی‌گردانیم؛
-          // موجودیِ کاهشیِ ما که سفارش نساخت حتماً برگردانده می‌شود (هر مقدار دقیقاً یک‌بار)
-          let prior: Record<string, unknown> | null = null
-          try {
-            const ex = await rest(idemQuery)
-            if (ex.ok) {
-              const parsed: unknown = await ex.json()
-              if (Array.isArray(parsed) && parsed.length === 1 && parsed[0] && typeof parsed[0] === 'object') prior = parsed[0] as Record<string, unknown>
-            }
-          } catch { prior = null }
-          for (const d of decremented) {
-            await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
-          }
-          if (prior) return json({ ok: true, deduplicated: true, order: placedOrderFromRow(prior as { id: string; order_number?: string | null; total_amount?: number | null; data?: unknown }) })
-          console.error('idempotency recovery: unique violation but prior order not readable for this user')
-          return json({ error: 'internal error' }, 500)
-        }
-        // سایر خطاها: جبران موجودی (هر کاهشی دقیقاً یک‌بار برگردانده می‌شود) و توقف — هیچ سفارشی موفق گزارش نمی‌شود
-        for (const d of decremented) {
-          await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
-        }
-        console.error('order insert failed', iRes.status, iText.slice(0, 200))
-        return json({ error: 'internal error' }, 500)
+        rpcRes = await rest('rpc/yehja_place_order_transactional', { method: 'POST', body: JSON.stringify(rpcPayload) })
+      } catch (e) {
+        const t = newTracking()
+        console.error('place_order rpc network failure', t, e)
+        return json({ error: 'ثبت سفارش با خطای موقت شبکه روبه‌رو شد؛ نتیجه نامشخص است. کلید تلاش مجدد حفظ شد؛ چند لحظه دیگر دوباره تلاش کنید.', tracking: t }, 500)
       }
-      await audit(profile, 'order_place', orderId, { code, total, items: lines.length, coupon: appliedCoupon || null })
-      if (appliedCoupon) {
-        try { await rest('rpc/yehja_bump_coupon', { method: 'POST', body: JSON.stringify({ p_code: appliedCoupon }) }) } catch { /* best effort */ }
-        try {
-          const cR = await rest('yehja_coupons?select=data&code=eq.' + encodeURIComponent(appliedCoupon) + '&limit=1')
-          const cRows = cR.ok ? await cR.json() : []
-          const cd2 = asObj(cRows?.[0]?.data)
-          const usedBy = Array.isArray(cd2?.usedByPhones) ? (cd2.usedByPhones as unknown[]).map(String) : []
-          if (!usedBy.includes(phone)) {
-            await rest('yehja_coupons?code=eq.' + encodeURIComponent(appliedCoupon), {
-              method: 'PATCH',
-              body: JSON.stringify({ data: { ...cd2, usedByPhones: [...usedBy, phone].slice(-1000) } }),
-              headers: { Prefer: 'return=minimal' },
-            })
-          }
-        } catch (e) { console.error('coupon usedByPhones update failed', e) }
+      if (!rpcRes.ok) {
+        const raw = await rpcRes.text().catch(() => '')
+        let errCode = '', errMsg = ''
+        try { const p = JSON.parse(raw) as Record<string, unknown>; errCode = String(p?.code ?? ''); errMsg = String(p?.message ?? '') } catch { /* raw keeps '' */ }
+        // خطاهای کنترلی تراکنش → پاسخ ایمن با پیام خودِ تراکنش (بدون دادهٔ حساس)
+        if (errCode === 'P0001') return json({ error: errMsg || 'موجودی کافی نیست.' }, 409)
+        if (errCode === 'P0002' || errCode === 'P0003') return json({ error: errMsg || 'درخواست سفارش نامعتبر است.' }, 400)
+        if (errCode === 'P0004') return json({ error: errMsg || 'برخی کالاها دیگر موجود نیستند.' }, 400)
+        if (errCode === '22023') return json({ error: 'ورودی سفارش نامعتبر است.' }, 400)
+        const t = newTracking()
+        console.error('place_order rpc failed', t, rpcRes.status, raw.slice(0, 300))
+        // پاسخ نامشخص/خطای سرور → کلید برای تلاش مجدد حفظ می‌شود؛ «سفارشی ثبت نشد» هرگز ادعا نمی‌شود
+        const status = errCode === 'P0005' ? 500 : 500
+        return json({ error: 'ثبت سفارش با خطای موقت پایگاه‌داده روبه‌رو شد. کلید تلاش مجدد حفظ شد؛ دوباره تلاش کنید.', tracking: t }, status)
       }
+      let rpcParsed: Record<string, unknown> | null = null
+      try { rpcParsed = await rpcRes.json() } catch { rpcParsed = null }
+      const orderRow = asObj(rpcParsed?.order)
+      if (!rpcParsed || typeof rpcParsed.deduplicated !== 'boolean' || !orderRow || typeof orderRow.id !== 'string') {
+        const t = newTracking()
+        console.error('place_order rpc returned unexpected payload', t)
+        return json({ error: 'پاسخ نامشخص از پایگاه‌داده؛ نتیجهٔ سفارش مشخص نیست. کلید تلاش مجدد حفظ شد.', tracking: t }, 500)
+      }
+      const placed = placedOrderFromRow(orderRow as { id: string; order_number?: string | null; total_amount?: number | null; data?: unknown })
+      if (rpcParsed.deduplicated === true) {
+        // سفارش عیناً تکراری: هیچ اثر جانبی‌ای (کسر موجودی/ایمیل/ممیزی) دوباره اجرا نمی‌شود
+        return json({ ok: true, deduplicated: true, order: placed })
+      }
+      const orderId = placed.id
+      const code = placed.code
+
+      // کوپن (usedCount / usedByPhones) داخل همان تراکنش ثبت شد؛ اینجا هیچ به‌روزرسانی کوپنی نمی‌ماند
+      await audit(profile, 'order_place', orderId, { code, total: placed.total, items: placed.items.length, coupon: couponCode || null })
       try {
         await rest('yehja_abandoned_carts?user_id=eq.' + encodeURIComponent(String(profile.id)), {
           method: 'PATCH',
@@ -1285,7 +1188,7 @@ const handler = async (req: Request): Promise<Response> => {
           }
         }
       } catch (e) { console.error('welcome coupon failed', e) }
-      return json({ ok: true, order: { id: orderId, code, subtotal, shippingCost, shippingMethod: shippingName, discount, total, paymentProvider: 'cod', status: 'pending', items: lines.map((l) => ({ id: l.id, title: l.title, qty: l.qty, unitPrice: l.unitPrice })) }, welcomeCode })
+      return json({ ok: true, order: placed, welcomeCode })
     }
 
     // ---------------- self-service: استعلام کد تخفیف (برای نمایش تخفیف قبل از ثبت سفارش) ----------------
@@ -1375,34 +1278,61 @@ const handler = async (req: Request): Promise<Response> => {
       }
       const oid = encodeURIComponent(String(body.id))
       const prevRes = await rest('yehja_orders?select=status&id=eq.' + oid + '&limit=1')
-      const prevRows = prevRes.ok ? await prevRes.json() : []
+      if (!prevRes.ok) throw new Error('rest failure: ' + prevRes.status)
+      const prevRows = await prevRes.json()
       const prevStatus = String(prevRows?.[0]?.status ?? '')
+      if (!prevStatus) return json({ error: 'order not found' }, 404)
+      const target = String(body.status)
+      if (target === 'cancelled') {
+        // گذار اتمیک به cancelled فقط از وضعیت‌های غیرنهایی؛ مقایسه-و-تنظیم در دیتابیس
+        // دو لغو هم‌زمان → دقیقاً یکی موفق می‌شود و فقط همان یکی موجودی را برمی‌گرداند
+        if (['cancelled', 'refunded'].includes(prevStatus)) {
+          return json({ ok: true, noop: true })
+        }
+        if (['shipped', 'delivered'].includes(prevStatus) && !isAdmin) {
+          return json({ error: 'این سفارش دیگر قابل لغو نیست.' }, 409)
+        }
+        const res = await rest('yehja_orders?id=eq.' + oid + '&status=not.in.(cancelled,refunded)', {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'cancelled', updated_at: new Date().toISOString() }),
+          headers: { Prefer: 'return=representation' },
+        })
+        if (!res.ok) throw new Error('rest failure: ' + res.status)
+        const updatedRows = (await res.json().catch(() => [])) as unknown[]
+        if (!Array.isArray(updatedRows) || updatedRows.length !== 1) {
+          // رقیب همین لحظه وضعیت را نهایی کرد؛ هیچ موجودی‌ای دوبار برنمی‌گردد
+          return json({ error: 'این سفارش دیگر قابل لغو نیست.' }, 409)
+        }
+        if (!['shipped', 'delivered'].includes(prevStatus)) {
+          // فقط سفارش‌های ارسال‌نشده موجودی را برمی‌گردانند (رفتار قبلی حفظ شد)
+          try {
+            const oRes = await rest('yehja_orders?select=data&id=eq.' + oid + '&limit=1')
+            const oRows = oRes.ok ? await oRes.json() : []
+            const items = Array.isArray(oRows?.[0]?.data?.items) ? (oRows[0].data.items as { id?: unknown; qty?: unknown }[]) : []
+            let restocked = 0
+            for (const it of items) {
+              const pid = String(it?.id ?? '')
+              const qty = Math.max(0, Math.floor(Number(it?.qty) || 0))
+              if (pid && qty > 0) {
+                await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: pid, p_qty: qty }) }).catch(() => undefined)
+                restocked += 1
+              }
+            }
+            await audit(profile, 'order_restock', String(body.id), { items: restocked, from: prevStatus })
+          } catch (e) { console.error('restock on cancel failed', e) }
+        }
+        await audit(profile, 'order_status', String(body.id), { from: prevStatus, to: 'cancelled' })
+        if (prevStatus !== 'cancelled') await maybeSendOrderEmail(String(body.id), 'cancelled')
+        return json({ ok: true })
+      }
       const res = await rest('yehja_orders?id=eq.' + oid, {
         method: 'PATCH',
-        body: JSON.stringify({ status: body.status, updated_at: new Date().toISOString() }),
+        body: JSON.stringify({ status: target, updated_at: new Date().toISOString() }),
         headers: { Prefer: 'return=minimal' },
       })
       if (!res.ok) throw new Error('rest failure: ' + res.status)
-      // لغو پرداخت‌ناموفق/لغو سفارش پیش از ارسال: موجودی رزروشده به انبار برمی‌گردد
-      if (String(body.status) === 'cancelled' && !['cancelled', 'refunded', 'shipped', 'delivered'].includes(prevStatus)) {
-        try {
-          const oRes = await rest('yehja_orders?select=data&id=eq.' + oid + '&limit=1')
-          const oRows = oRes.ok ? await oRes.json() : []
-          const items = Array.isArray(oRows?.[0]?.data?.items) ? (oRows[0].data.items as { id?: unknown; qty?: unknown }[]) : []
-          let restocked = 0
-          for (const it of items) {
-            const pid = String(it?.id ?? '')
-            const qty = Math.max(0, Math.floor(Number(it?.qty) || 0))
-            if (pid && qty > 0) {
-              await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: pid, p_qty: qty }) }).catch(() => undefined)
-              restocked += 1
-            }
-          }
-          await audit(profile, 'order_restock', String(body.id), { items: restocked, from: prevStatus })
-        } catch (e) { console.error('restock on cancel failed', e) }
-      }
-      await audit(profile, 'order_status', String(body.id), { from: prevStatus, to: String(body.status) })
-      if (prevStatus !== String(body.status)) await maybeSendOrderEmail(String(body.id), String(body.status))
+      await audit(profile, 'order_status', String(body.id), { from: prevStatus, to: target })
+      if (prevStatus !== target) await maybeSendOrderEmail(String(body.id), target)
       return json({ ok: true })
     }
 
@@ -2102,6 +2032,7 @@ const handler = async (req: Request): Promise<Response> => {
       const body = await req.json().catch(() => ({}))
       const key = s(body?.key, 120)
       if (!key || !SECRET_KEYS.has(key)) return json({ error: 'کلید معتبر نیست.' }, 400)
+      if (ENV_ONLY_KEYS.has(key)) return json({ error: 'این کلید فقط از ENV تنظیم می‌شود؛ ذخیرهٔ جدول روی آن اثری ندارد و از پنل قابل تغییر/حذف نیست.' }, 400)
       const value = typeof body?.value === 'string' ? body.value : ''
       if (value.length > 4000) return json({ error: 'مقدار خیلی بلند است.' }, 400)
       const meta = SECRET_REGISTRY.find((x) => x.key === key)!
@@ -2121,6 +2052,7 @@ const handler = async (req: Request): Promise<Response> => {
       const body = await req.json().catch(() => ({}))
       const key = s(body?.key, 120)
       if (!key || !SECRET_KEYS.has(key)) return json({ error: 'کلید معتبر نیست.' }, 400)
+      if (ENV_ONLY_KEYS.has(key)) return json({ error: 'این کلید فقط از ENV تنظیم می‌شود و از پنل قابل حذف نیست.' }, 400)
       const res = await rest('yehja_secrets?key=eq.' + encodeURIComponent(key), { method: 'DELETE', headers: { Prefer: 'return=representation' } })
       if (!res.ok) throw new Error('secret clear failed: ' + res.status)
       secretCache.delete(key)

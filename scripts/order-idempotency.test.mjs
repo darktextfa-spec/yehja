@@ -103,3 +103,33 @@ test('cyrb53 قطعی و نسبت به تغییرات حساس است', () => {
   assert.equal(cyrb53('abc'), cyrb53('abc'))
   assert.notEqual(cyrb53('abc'), cyrb53('abd'))
 })
+
+test('ورودی ذخیره‌شدهٔ جعلی (fp متفاوت) رد می‌شود؛ کلید تازه ساخته می‌شود؛ هرگز کلیدِ تلاشِ دیگری برنمی‌گردد', () => {
+  const s = mem()
+  const fpA = orderFingerprint('u1', ITEMS, 'addr', 'ship-1', '')
+  const keyA = loadOrCreateKey(fpA, s)
+  const storageKey = storageKeyFor(fpA)
+  // جعل: مقدار ذخیره‌شده را با هضم fingerprint دیگر بازنویسی می‌کنیم (شبیه‌سازی برخورد/دستکاری)
+  const tampered = JSON.stringify({ v: 1, key: 'idem-THIRD-PARTY-KEY-xxxxxxxx', fp: 'deadbeef0badc0de' })
+  s._map.set(storageKey, tampered)
+  const keyB = loadOrCreateKey(fpA, s)
+  assert.notEqual(keyB, 'idem-THIRD-PARTY-KEY-xxxxxxxx')
+  assert.notEqual(keyB, keyA)
+  // پس از بازنگارش، مقدار ذخیره‌شدهٔ جدید معتبر است و همان کلید تازه برمی‌گردد
+  const keyC = loadOrCreateKey(fpA, s)
+  assert.equal(keyC, keyB)
+  // مقادیر legacy خام «idem-…» همچنان سازگار بازیابی می‌شوند
+  s._map.set(storageKey, 'idem-legacy-raw-key-12345678')
+  const keyD = loadOrCreateKey(fpA, s)
+  assert.equal(keyD, 'idem-legacy-raw-key-12345678')
+})
+
+test('هضم دوگانهٔ storageKeyFor عرض بیشتری از cyrb53 تکی دارد و بدون PII خام است', () => {
+  const fp = orderFingerprint('u1-phone-09121234567', ITEMS, 'خیابان ولیعصر، پلاک ۱۲، تهران', 'ship-1', 'MYSECRETCODE')
+  const sk = storageKeyFor(fp)
+  // فرمت: yehja:order-idem:<هگزدسیمال (دو هضم الحاقی)>
+  assert.match(sk, /^yehja:order-idem:[0-9a-f]{14,30}$/)
+  assert.equal(sk.includes('09121234567'), false)
+  assert.equal(sk.includes('ولیعصر'), false)
+  assert.equal(sk.includes('MYSECRETCODE'), false)
+})
