@@ -1405,6 +1405,7 @@ const handler = async (req: Request): Promise<Response> => {
           const t = 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
           if (code === 'P0006') return json({ error: 'order not found' }, 404)
           if (code === 'P0007') return json({ error: 'این سفارش دیگر قابل لغو نیست.' }, 409)
+          if (code === 'P0009') return json({ error: 'این سفارش پرداخت‌شده است؛ لغو مستقیم ممکن نیست و مسیر استرداد وجه لازم است.' }, 409)
           if (code === 'P0004') {
             console.error('cancel order: restock failed', t, raw.slice(0, 200))
             return json({ error: 'برگشت موجودی با خطا روبه‌رو شد؛ هیچ تغییری اعمال نشد. دوباره تلاش کنید.', tracking: t }, 409)

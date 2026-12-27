@@ -130,6 +130,31 @@ async function main() {
   const hidden = (r) => !!(r?.err) || r?.rows?.[0]?.c === 0 // permission denied (بدون grant) یا ۰ ردیف (RLS بدون policy) — هر دو امن‌اند
   check('anon از coupons/misc/reviews هیچ ردیفی نمی‌بیند (بدون policy)', hidden(anonCoupons) && hidden(anonMisc) && hidden(anonReviews))
   check('anon نمی‌تواند مستقیم نظر ثبت کند (policy حذف شد)', anonReviewInsert.ok === false)
+  // authenticated هم دقیقاً مثل anon: نه خواندن، نه تغییر
+  await admin.query('SET ROLE authenticated')
+  const authReadCoupons = await admin.query(`SELECT count(*)::int AS c FROM public.yehja_coupons`).catch(e => ({ err: String(e.message), rows: null }))
+  const authReadMisc = await admin.query(`SELECT count(*)::int AS c FROM public.yehja_misc`).catch(e => ({ err: String(e.message), rows: null }))
+  const authReadReviews = await admin.query(`SELECT count(*)::int AS c FROM public.yehja_reviews`).catch(e => ({ err: String(e.message), rows: null }))
+  const authWriteCoupon = await admin.query(`INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES ('cpn-auth-x', 'AUTHX', true, '{}')`).then(() => ({ ok: true })).catch(e => ({ ok: false, err: String(e.message) }))
+  // روی کلیدِ ناموجود اجرا می‌شود تا حتی در سناریوی تئوریکِ داشتن مجوز هم دادهٔ واقعی دست نخورد؛ انتظار خطای مجوز است
+  const authUpdateMisc = await admin.query(`UPDATE public.yehja_misc SET data = '{}'::jsonb WHERE key = 'no-such-key-rls-test'`).then(() => ({ ok: true, rowCount: -1 })).catch(e => ({ ok: false, err: String(e.message) }))
+  const authDeleteReview = await admin.query(`DELETE FROM public.yehja_reviews WHERE id = 'rev-anon-x'`).then(() => ({ ok: true })).catch(e => ({ ok: false, err: String(e.message) }))
+  await admin.query('RESET ROLE')
+  check('authenticated از coupons/misc/reviews هیچ ردیفی نمی‌بیند', hidden(authReadCoupons) && hidden(authReadMisc) && hidden(authReadReviews))
+  check('authenticated نمی‌تواند در coupons بنویسد', authWriteCoupon.ok === false)
+  check('authenticated نمی‌تواند misc را تغییر دهد', authUpdateMisc.ok === false)
+  check('authenticated نمی‌تواند reviews را حذف کند', authDeleteReview.ok === false)
+  // service_role همچنان دسترسی کامل دارد (نوشتن + خواندن + حذف دادهٔ موقتی)
+  await admin.query('SET ROLE service_role')
+  const svcTmp = await admin.query(`INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES ('cpn-svc-tmp', 'SVCTMP1', true, '{"type":"percent","value":5,"usedByPhones":[]}')`).then(() => ({ ok: true })).catch(e => ({ ok: false, err: String(e.message) }))
+  const svcRead = await admin.query(`SELECT count(*)::int AS c FROM public.yehja_coupons WHERE code = 'SVCTMP1'`).catch(e => ({ err: String(e.message) }))
+  const svcUpdate = await admin.query(`UPDATE public.yehja_coupons SET data = jsonb_set(data, '{usedCount}', '1') WHERE code = 'SVCTMP1'`).then(() => ({ ok: true })).catch(e => ({ ok: false, err: String(e.message) }))
+  const svcReview = await admin.query(`INSERT INTO public.yehja_reviews (id, product_id, status, rating, data) VALUES ('rev-svc-tmp', 'prod-race', 'approved', 5, '{"title":"t","body":"b","userName":"تست"}')`).then(() => ({ ok: true })).catch(e => ({ ok: false, err: String(e.message) }))
+  const svcMisc = await admin.query(`INSERT INTO public.yehja_misc (key, data) VALUES ('rls-tmp-check', '{"v":1}')`).then(() => ({ ok: true })).catch(e => ({ ok: false, err: String(e.message) }))
+  await admin.query('RESET ROLE')
+  const svcCleanup = await admin.query(`DELETE FROM public.yehja_coupons WHERE code = 'SVCTMP1'`).then(() => admin.query(`DELETE FROM public.yehja_reviews WHERE id = 'rev-svc-tmp'`)).then(() => admin.query(`DELETE FROM public.yehja_misc WHERE key = 'rls-tmp-check'`)).then(() => ({ ok: true })).catch(e => ({ ok: false, err: String(e.message) }))
+  check('service_role در coupons/misc/reviews می‌نویسد و می‌خواند', svcTmp.ok === true && svcRead?.rows?.[0]?.c === 1 && svcUpdate.ok === true && svcReview.ok === true && svcMisc.ok === true)
+  check('دادهٔ موقتی تست RLS پاک شد', svcCleanup.ok === true)
 
   const mkClient = () => new Client({ host: '127.0.0.1', port: PORT, user: 'postgres', password: 'postgres', database: 'postgres' })
   const placeOrder = (client, { user, phone, items, key, coupon = '', ship = '' }) =>
@@ -255,6 +280,34 @@ async function main() {
   const raceAfterTwo = (await admin.query(`SELECT (data->>'usedCount')::int AS u, data->'usedByPhones' AS p FROM public.yehja_coupons WHERE code='RACE10'`)).rows[0]
   check('usedCount دقیقاً مطابق سفارش‌های قطعی است (=۴)', raceAfterTwo.u === 4)
   check('usedByPhones شامل هر دو شماره است', JSON.stringify(raceAfterTwo.p).includes('09126660001') && JSON.stringify(raceAfterTwo.p).includes('09126660002'))
+
+  log('== سناریوی ۶.۵: maxUsesPerPhone=2 → دو استفادهٔ متوالی مجاز، سومی رد می‌شود ==')
+  const m2p1 = await placeOrder(clients[0], { user: 'user-max2-a', phone: '09129998877', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-max2-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'MAX2' })
+  const m2p2 = await placeOrder(clients[1], { user: 'user-max2-b', phone: '09129998877', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-max2-0002-aaaa-bbbb-cccc-dddddddddddd', coupon: 'MAX2' })
+  let m2p3 = null
+  try {
+    await placeOrder(clients[2], { user: 'user-max2-c', phone: '09129998877', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-max2-0003-aaaa-bbbb-cccc-dddddddddddd', coupon: 'MAX2' })
+  } catch (e) { m2p3 = String(e.message) }
+  const max2row = (await admin.query(`SELECT (data->>'usedCount')::int AS u, jsonb_array_length(coalesce(data->'usedByPhones','[]'::jsonb)) AS n, data->'usedByPhones' AS p FROM public.yehja_coupons WHERE code='MAX2'`)).rows[0]
+  check('دو استفادهٔ اول با MAX2 موفق شدند', m2p1.deduplicated === false && m2p2.deduplicated === false)
+  check('استفادهٔ سوم با MAX2 رد شد (P0002)', !!m2p3 && /P0002|قبلاً برای این شماره/.test(m2p3))
+  check('usedByPhones دو occurrence برای این شماره دارد', max2row.n === 2 && JSON.stringify(max2row.p).split('09129998877').length === 3)
+  check('usedCount MAX2 دقیقاً ۲ است', max2row.u === 2)
+
+  log('== سناریوی ۶.۶: maxUsesPerPhone=3 → سه استفادهٔ متوالی مجاز، چهارمی رد می‌شود ==')
+  let max3ok = 0
+  for (let i = 1; i <= 3; i++) {
+    const r = await placeOrder(clients[i - 1], { user: 'user-max3-' + i, phone: '09129996655', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-max3-000' + i + '-aaaa-bbbb-cccc-dddddddddddd', coupon: 'MAX3' })
+    if (r.deduplicated === false) max3ok++
+  }
+  let m3p4 = null
+  try {
+    await placeOrder(clients[3], { user: 'user-max3-4', phone: '09129996655', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-max3-0004-aaaa-bbbb-cccc-dddddddddddd', coupon: 'MAX3' })
+  } catch (e) { m3p4 = String(e.message) }
+  const max3row = (await admin.query(`SELECT (data->>'usedCount')::int AS u FROM public.yehja_coupons WHERE code='MAX3'`)).rows[0]
+  check('سه استفادهٔ اول با MAX3 موفق شدند', max3ok === 3)
+  check('استفادهٔ چهارم با MAX3 رد شد (P0002)', !!m3p4 && /P0002|قبلاً برای این شماره/.test(m3p4))
+  check('usedCount MAX3 دقیقاً ۳ است', max3row.u === 3)
 
   log('== سناریوی ۷: ارسال اکسپرس نامشخص → P0003؛ بدون سفارش/بدون کسر ==')
   const stockBefore7 = (await admin.query(`SELECT stock::int AS s FROM public.yehja_products WHERE id='prod-race'`)).rows[0].s

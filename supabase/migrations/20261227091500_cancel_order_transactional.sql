@@ -10,8 +10,10 @@
 -- نکات:
 --  - لغو تکراری (cancelled/refunded) بدون هیچ اثری روی موجودی برمی‌گردد (idempotent).
 --  - سفارش‌های shipped/delivered از لغو رد می‌شوند (P0007).
+--  - سفارش‌های پرداخت‌شده (payment_status = 'paid') با لغو مستقیم رد می‌شوند (P0009)؛
+--    لغو آن‌ها نیازمند استرداد واقعی وجه است و باید از مسیر استرداد انجام شود، نه با برگرداندن خاموش موجودی.
 --  - SECURITY INVOKER، search_path خالی، EXECUTE فقط service_role.
---  - errcodeها: P0006 سفارش یافت نشد · P0007 وضعیت غیرقابل لغو · P0004 محصول برای برگشت یافت نشد · P0008 تضاد هم‌زمانی (به‌طور معمول رخ نمی‌دهد — قفل ردیف حاکم است) · 22023 ورودی نامعتبر.
+--  - errcodeها: P0006 سفارش یافت نشد · P0007 وضعیت غیرقابل لغو · P0004 محصول برای برگشت یافت نشد · P0008 تضاد هم‌زمانی (به‌طور معمول رخ نمی‌دهد — قفل ردیف حاکم است) · P0009 سفارش پرداخت‌شده (مسیر استرداد لازم است) · 22023 ورودی نامعتبر.
 
 -- ---------- مرحلهٔ ۱: لغو تراکنشی ----------
 CREATE OR REPLACE FUNCTION public.yehja_cancel_order(p_order_id text)
@@ -51,6 +53,12 @@ BEGIN
   -- (۳) سفارش ارسال‌شده/تحویل‌شده از لغو رد می‌شود
   IF v_order.status IN ('shipped', 'delivered') THEN
     RAISE EXCEPTION 'order not cancellable in status %', v_order.status USING errcode = 'P0007';
+  END IF;
+
+  -- (۳-ب) سفارشِ پرداخت‌شده با لغو مستقیم رد می‌شود: برگرداندن موجودی بدون استرداد وجه ناسازگاری مالی می‌سازد؛
+  -- مسیر درست، استرداد واقعی (refund) است و سپس لغو/بازپرداخت انجام می‌شود (تصمیم مالک برای درگاه/استرداد ثبت شود).
+  IF coalesce(v_order.payment_status, '') = 'paid' THEN
+    RAISE EXCEPTION 'order is paid; refund path required: %', v_id USING errcode = 'P0009';
   END IF;
 
   -- (۴) اقلام: قفل محصولات به ترتیب id (جلوگیری از deadlock) و برگشت موجودی
@@ -107,4 +115,4 @@ REVOKE ALL ON FUNCTION public.yehja_cancel_order(text) FROM PUBLIC, anon, authen
 GRANT EXECUTE ON FUNCTION public.yehja_cancel_order(text) TO service_role;
 
 COMMENT ON FUNCTION public.yehja_cancel_order IS
-  'لغو تراکنشی سفارش COD: قفل ردیف سفارش + بازبینی وضعیت (cancelled/refunded نهایی؛ shipped/delivered مردود) + برگشت موجودی با قفل محصولات (ترتیب id) + سپس cancelled؛ همه اتمیک.';
+  'لغو تراکنشی سفارش پرداخت‌نشده (COD): قفل ردیف سفارش + بازبینی وضعیت (cancelled/refunded نهایی؛ shipped/delivered مردود) + سفارش پرداخت‌شده با P0009 رد می‌شود (مسیر استرداد لازم است) + برگشت موجودی با قفل محصولات (ترتیب id) + سپس cancelled؛ همه اتمیک.';

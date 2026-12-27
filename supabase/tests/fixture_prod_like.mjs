@@ -115,5 +115,7 @@ INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES
   ('cpn-1', 'RACE10', true, '{"type":"percent","value":10,"usedCount":0,"usageLimit":100,"minOrderAmount":0,"usedByPhones":[]}'::jsonb),
   ('cpn-2', 'TOOHIGH', true, '{"type":"percent","value":10,"usedCount":0,"usageLimit":100,"minOrderAmount":999999999}'::jsonb),
   ('cpn-limit', 'LIMIT1', true, '{"type":"percent","value":10,"usedCount":0,"usageLimit":1,"minOrderAmount":0,"usedByPhones":[]}'::jsonb),
-  ('cpn-phone', 'PHONE1', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":1,"usedByPhones":[]}'::jsonb);
+  ('cpn-phone', 'PHONE1', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":1,"usedByPhones":[]}'::jsonb),
+  ('cpn-max2', 'MAX2', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":2,"usedByPhones":[]}'::jsonb),
+  ('cpn-max3', 'MAX3', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb);
 `

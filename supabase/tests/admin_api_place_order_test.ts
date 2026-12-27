@@ -6,7 +6,7 @@
 
 const stubState = {
   rpcMode: 'ok' as 'ok' | 'http_500' | 'network_throw',
-  cancelMode: 'ok' as 'ok' | 'p0006' | 'p0007' | 'p0004' | 'http_500' | 'dedup' | 'auto',
+  cancelMode: 'ok' as 'ok' | 'p0006' | 'p0007' | 'p0004' | 'p0009' | 'http_500' | 'dedup' | 'auto',
   cancelCalls: 0,
   // وضعیت سطر سفارش برای تست‌های CAS (مقایسه-و-تنظیم) قابل تغییر است
   orderRowStatus: 'pending',
@@ -115,6 +115,7 @@ function installFetchStub() {
       if (stubState.cancelMode === 'http_500') return Promise.resolve(jsonRes({ message: 'connection terminated unexpectedly' }, 500))
       if (stubState.cancelMode === 'p0006') return Promise.resolve(jsonRes({ code: 'P0006', message: 'order not found: o-x' }, 400))
       if (stubState.cancelMode === 'p0007') return Promise.resolve(jsonRes({ code: 'P0007', message: 'order not cancellable in status shipped' }, 400))
+      if (stubState.cancelMode === 'p0009') return Promise.resolve(jsonRes({ code: 'P0009', message: 'order is paid; refund path required: o-1' }, 400))
       if (stubState.cancelMode === 'p0004') return Promise.resolve(jsonRes({ code: 'P0004', message: 'product not found for restock: prod-1' }, 400))
       if (stubState.cancelMode === 'dedup') return Promise.resolve(jsonRes({ deduplicated: true, restocked: 0, order: { id: 'o-x', status: 'cancelled' } }))
       if (stubState.cancelMode === 'auto') {
@@ -516,4 +517,14 @@ Deno.test('۲۶) review_submit — «دیدگاه جدید»: نام پروفا�
   const listData = await listRes.json()
   const names = (listData.reviews as { userName: string }[]).map((r) => r.userName)
   assertEquals(names, ['کاربر ی.'])
+})
+
+Deno.test('۲۷) لغو سفارشِ پرداخت‌شده (P0009 از RPC) ⇒ ۴۰۹ با راهنمای مسیر استرداد؛ هیچ تغییری اعمال نمی‌شود', async () => {
+  RESET()
+  stubState.cancelMode = 'p0009'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(String(data.error).includes('استرداد'), true)
+  assertEquals(stubState.orderRowStatus, 'pending')
 })

@@ -15,9 +15,10 @@
 --  اگر کلیدهای تکراری موجود باشند، مرحلهٔ ۱ با خطا متوقف می‌شود و هیچ داده‌ای دست نمی‌خورد.
 --
 -- نکات امنیتی:
---  - هر دو تابع با SECURITY INVOKER ساخته می‌شوند (نه DEFINER): مجوزهای واقعیِ فراخوانی‌کننده حاکم است؛
---    service_role در Supabase از RLS عبور می‌کند و فقط همان نقش EXECUTE دارد ⇒ مسیر anon/authenticated
---    حتی در صورت اشتباه در مجوزها هم با RLS/نبودِ GRANT روی جدول‌ها fail-closed می‌ماند.
+--  - «yehja_quote_coupon» و «yehja_place_order_transactional» با SECURITY INVOKER ساخته می‌شوند (نه DEFINER):
+--    مجوزهای واقعیِ فراخوانی‌کننده حاکم است؛ service_role در Supabase از RLS عبور می‌کند و فقط همان نقش EXECUTE دارد ⇒
+--    مسیر anon/authenticated حتی در صورت اشتباه در مجوزها هم با RLS/نبودِ GRANT روی جدول‌ها fail-closed می‌ماند.
+--    (تابعِ legacy تریگر «public.yehja_decrement_stock()» عمداً SECURITY DEFINER نگه داشته می‌شود — به مرحلهٔ ۴.۱ نگاه کنید.)
 --  - search_path روی رشتهٔ خالی تنظیم شده و همهٔ اشیاء با public. کوالیفای شده‌اند.
 --  - خطاهای کنترلی با errcode: 22023 ورودی نامعتبر · P0001 موجودی ناکافی · P0002 کوپن · P0003 روش ارسال · P0004 محصول · P0005 تنظیمات ارسال
 --  - Trigger legacy «yehja_orders_decrement_stock» (AFTER INSERT روی yehja_orders) به تابع «public.yehja_decrement_stock()» وصل است؛
@@ -50,14 +51,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS yehja_orders_user_idempotency_key
   ON public.yehja_orders (user_id, (data->>'idempotencyKey'))
   WHERE jsonb_typeof(data) = 'object' AND data ? 'idempotencyKey';
 
--- ---------- مرحلهٔ ۲.۱: تأیید ساخت موفق ایندکس ترکیبی — بدون آن، حذف ایندکس قدیمی انجام نمی‌شود ----------
+-- ---------- مرحلهٔ ۲.۱: تأیید ساخت موفق و سلامت ایندکس ترکیبی — بدون آن، حذف ایندکس قدیمی انجام نمی‌شود ----------
+-- فقط «وجود» کافی نیست: باید ایندکس واقعاً معتبر، یکتا و روی همان تعریف (user_id, data->>'idempotencyKey') و جزئی باشد؛
+-- در برابر schema drift (تعویض/خرابی تعریف ایندکس) این Migration متوقف می‌شود و ایندکس قدیمی دست نمی‌خورد.
 DO $$
+DECLARE
+  v_valid boolean;
+  v_unique boolean;
+  v_def text;
 BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_indexes
-    WHERE schemaname = 'public' AND indexname = 'yehja_orders_user_idempotency_key'
-  ) THEN
+  SELECT i.indisvalid, i.indisunique, pg_get_indexdef(i.indexrelid)
+  INTO v_valid, v_unique, v_def
+  FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+  WHERE c.relname = 'yehja_orders_user_idempotency_key' AND c.relnamespace = 'public'::regnamespace;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'migration aborted: composite index yehja_orders_user_idempotency_key not present after creation; legacy index left untouched';
+  END IF;
+  IF v_valid IS DISTINCT FROM true OR v_unique IS DISTINCT FROM true
+     OR position('UNIQUE' in upper(v_def)) = 0
+     OR v_def NOT LIKE '%user_id%'
+     OR v_def NOT LIKE '%idempotencyKey%'
+     OR v_def NOT LIKE '%WHERE%' THEN
+    RAISE EXCEPTION 'migration aborted: composite index failed validation (valid=%, unique=%, def=%); legacy index left untouched', v_valid, v_unique, left(coalesce(v_def, ''), 160);
   END IF;
 END $$;
 
@@ -374,7 +390,8 @@ BEGIN
   END IF;
 
   v_total := greatest(0, v_subtotal - v_discount + v_shipping_cost);
-  v_order_id := 'o-' || substr(gen_random_uuid()::text, 1, 12);
+  -- شناسهٔ داخلی: uuid کامل بدون خط تیره (۱۲۸ بیت) — هیچ برخورد عملی ندارد؛ id موجود «o-...» فقط برای سفارش‌های قبلی حفظ می‌شود
+  v_order_id := 'o-' || replace(gen_random_uuid()::text, '-', '');
   -- شناسهٔ عمومی سفارش: ۱۶ رقم hex از uuid v4؛ نویسهٔ سیزدهم UUID ثابتِ نسخه («4») است،
   -- پس این ۱۶ نویسه عملاً ۶۰ بیت فضای تصادفی دارند (≈ ۱.۱۵×۱۰^۱۸ ترکیب — حدود ۱.۳×۱۰^۱۲ برابر بزرگ‌تر از ۶ رقم قبلی)؛
   -- یکتایی با ایندکس یکتای موجود order_number حفظ و تضمین می‌شود؛ هیچ سفارش موجودی بازنویسی نمی‌شود.
@@ -414,9 +431,9 @@ BEGIN
              row_number() OVER () AS ord
       FROM public.yehja_coupons WHERE code = v_coupon_code
     ) s;
-    IF NOT (p_customer_phone = ANY(v_used_by)) THEN
-      v_used_by := array_append(v_used_by, p_customer_phone);
-    END IF;
+    -- هر استفاده یک entry اضافه می‌کند؛ تعداد تکرار همان شماره = تعداد استفاده‌های ثبت‌شده (همان معنایی که
+    -- yehja_quote_coupon برای سقف maxUsesPerPhone می‌شمارد). استفاده‌های هم‌زمان/متوالی درست شمرده می‌شوند.
+    v_used_by := array_append(v_used_by, p_customer_phone);
     IF coalesce(array_length(v_used_by, 1), 0) > 1000 THEN
       v_used_by := v_used_by[array_length(v_used_by, 1) - 999:array_length(v_used_by, 1)];
     END IF;

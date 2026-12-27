@@ -25,6 +25,17 @@ ALTER TABLE public.yehja_tickets ADD COLUMN IF NOT EXISTS data jsonb NOT NULL DE
 ALTER TABLE public.yehja_tickets ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE public.yehja_tickets ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 
+-- ---------- مرحلهٔ ۱.۵: پیش‌بررسی مقدارهای status موجود پیش از افزودن قید — در صورت وجود مقدار نامعتبر، abort ----------
+DO $$
+DECLARE
+  v_bad integer;
+BEGIN
+  SELECT count(*) INTO v_bad FROM public.yehja_tickets WHERE status IS NULL OR status NOT IN ('open', 'answered', 'closed');
+  IF v_bad > 0 THEN
+    RAISE EXCEPTION 'migration aborted: % ticket(s) with unexpected status; no data was changed', v_bad;
+  END IF;
+END $$;
+
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'yehja_tickets_status_check' AND conrelid = 'public.yehja_tickets'::regclass) THEN

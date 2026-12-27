@@ -102,6 +102,18 @@ async function main() {
   check('موجودی سفارش shipped برنگشت', st4After === st4Before)
   check('وضعیت shipped دست‌نخورد', o4Row.status === 'shipped')
 
+  log('== سناریوی ۴-ب: لغو سفارشِ پرداخت‌شده (payment_status=paid) → P0009؛ موجودی و وضعیت دست نمی‌خورند ==')
+  const p4b = await svcPlace({ user: 'c-user-4b', phone: '09120000041', items: [{ id: 'prod-big', qty: 2 }], key: 'idem-cancel-0041-aaaa-bbbb-cccc-dddddddddddd' })
+  const o4b = p4b.order.id
+  await admin.query(`UPDATE public.yehja_orders SET payment_status='paid', status='processing', updated_at=now() WHERE id=$1`, [o4b])
+  const st4bBefore = (await admin.query(`SELECT stock::int AS s FROM public.yehja_products WHERE id='prod-big'`)).rows[0].s
+  const c4b = await svcCancel(o4b).then(() => ({ ok: true })).catch(e => ({ ok: false, err: String(e.message) }))
+  const o4bRow = (await admin.query(`SELECT status, payment_status FROM public.yehja_orders WHERE id=$1`, [o4b])).rows[0]
+  const st4bAfter = (await admin.query(`SELECT stock::int AS s FROM public.yehja_products WHERE id='prod-big'`)).rows[0].s
+  check('لغو سفارش paid با P0009 رد شد', c4b.ok === false && /P0009|refund/.test(c4b.err))
+  check('موجودی سفارش paid برنگشت', st4bAfter === st4bBefore)
+  check('وضعیت و payment_status دست نخوردند', o4bRow.status === 'processing' && o4bRow.payment_status === 'paid')
+
   log('== سناریوی ۵: لغو سفارش delivered → P0007 ==')
   const p5 = await svcPlace({ user: 'c-user-5', phone: '09120000005', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-cancel-0005-aaaa-bbbb-cccc-dddddddddddd' })
   const o5 = p5.order.id
