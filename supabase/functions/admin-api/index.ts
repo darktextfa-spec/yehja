@@ -577,8 +577,19 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
   }
   const maxPerPhone = Number(cd?.maxUsesPerPhone ?? 0) || 0
   if (maxPerPhone > 0) {
-    const usedBy = Array.isArray(cd?.usedByPhones) ? (cd.usedByPhones as unknown[]).map(String) : []
-    if (usedBy.filter((x) => x === phone).length >= maxPerPhone) return { ok: false, error: 'این کد تخفیف قبلاً برای این شماره استفاده شده است.' }
+    // منبع حقیقت: شمارندهٔ پایدار usedByPhoneCounts؛ اگر برای این شماره entry نباشد،
+    // از occurrenceهای آرایهٔ قدیمی usedByPhones استفاده می‌شود (همان منطق yehja_quote_coupon در migration).
+    const counts = cd?.usedByPhoneCounts && typeof cd.usedByPhoneCounts === 'object' && !Array.isArray(cd.usedByPhoneCounts)
+      ? cd.usedByPhoneCounts as Record<string, unknown>
+      : null
+    let usedByPhoneCount: number
+    if (counts && Object.prototype.hasOwnProperty.call(counts, phone)) {
+      usedByPhoneCount = Number(counts[phone] ?? 0) || 0
+    } else {
+      const usedBy = Array.isArray(cd?.usedByPhones) ? (cd.usedByPhones as unknown[]).map(String) : []
+      usedByPhoneCount = usedBy.filter((x) => x === phone).length
+    }
+    if (usedByPhoneCount >= maxPerPhone) return { ok: false, error: 'این کد تخفیف قبلاً برای این شماره استفاده شده است.' }
   }
   const ctype = cd?.type === 'fixed' ? 'fixed' : 'percent'
   const cval = Number(cd?.value ?? 0)
@@ -1817,7 +1828,10 @@ const handler = async (req: Request): Promise<Response> => {
       const exRows = readRes.ok ? await readRes.json() : []
       const usedCount = Number(exRows?.[0]?.data?.usedCount ?? 0) || 0
       const usedByPhones = Array.isArray(exRows?.[0]?.data?.usedByPhones) ? exRows[0].data.usedByPhones : []
-      const data = { id, code, type, title, value, isActive, expiresAt, usedCount, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc, audience, phones, maxUsesPerPhone, usedByPhones }
+      const usedByPhoneCounts = exRows?.[0]?.data?.usedByPhoneCounts && typeof exRows[0].data.usedByPhoneCounts === 'object' && !Array.isArray(exRows[0].data.usedByPhoneCounts)
+        ? exRows[0].data.usedByPhoneCounts as Record<string, number>
+        : undefined
+      const data = { id, code, type, title, value, isActive, expiresAt, usedCount, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc, audience, phones, maxUsesPerPhone, usedByPhones, ...(usedByPhoneCounts ? { usedByPhoneCounts } : {}) }
       const res = await rest('yehja_coupons?on_conflict=id', {
         method: 'POST',
         body: JSON.stringify({ id, code, is_active: isActive, data }),

@@ -70,6 +70,23 @@ async function main() {
   const legacyIdxBefore = (await admin.query(`SELECT count(*)::int AS c FROM pg_indexes WHERE indexname='yehja_orders_idempotency_key_idx'`)).rows[0].c
   check('ایندکس سراسری legacy (وضعیت تولید) ساخته شد', legacyIdxBefore === 1)
 
+  log('== سناریوی ۰.۵: ایندکس ترکیبی با تعریف اشتباه (نام درست، تعریف غلط) + ایندکس قدیمی موجود ⇒ Migration باید abort شود ==')
+  await admin.query(`CREATE INDEX yehja_orders_user_idempotency_key ON public.yehja_orders (user_id)`)
+  let driftAbort = false
+  try {
+    await admin.query(readFileSync(MIGRATION_PLACE, 'utf8'))
+    log('  خطا: Migration با ایندکس اشتباه اجرا شد (نباید رخ می‌داد)')
+  } catch (e) {
+    driftAbort = /failed validation/.test(String(e.message))
+    log('  پیام abort:', String(e.message).slice(0, 150))
+  }
+  check('Migration با ایندکس اشتباه متوقف شد', driftAbort === true)
+  const legacyAfterDrift = (await admin.query(`SELECT count(*)::int AS c FROM pg_indexes WHERE indexname='yehja_orders_idempotency_key_idx'`)).rows[0].c
+  check('ایندکس قدیمی پس از abort دست‌نخورده ماند', legacyAfterDrift === 1)
+  await admin.query(`DROP INDEX IF EXISTS public.yehja_orders_user_idempotency_key`)
+  const compositeGone = (await admin.query(`SELECT count(*)::int AS c FROM pg_indexes WHERE indexname='yehja_orders_user_idempotency_key'`)).rows[0].c
+  check('ایندکس اشتباه حذف شد (اعمال تمیز Migration ممکن شد)', compositeGone === 0)
+
   log('== اعمال Migration (place_order + cancel + tickets) روی اسکیمای پاک ==')
   await admin.query(readFileSync(MIGRATION_PLACE, 'utf8'))
   await admin.query(readFileSync(MIGRATION_CANCEL, 'utf8'))
@@ -308,6 +325,57 @@ async function main() {
   check('سه استفادهٔ اول با MAX3 موفق شدند', max3ok === 3)
   check('استفادهٔ چهارم با MAX3 رد شد (P0002)', !!m3p4 && /P0002|قبلاً برای این شماره/.test(m3p4))
   check('usedCount MAX3 دقیقاً ۳ است', max3row.u === 3)
+
+  log('== سناریوی ۶.۷: eviction تاریخچهٔ قدیمی — شمارندهٔ پایدار حفظ می‌شود ==')
+  const persistBase = (await admin.query(`SELECT (data->>'usedCount')::int AS u, jsonb_array_length(data->'usedByPhones') AS n, (data ? 'usedByPhoneCounts') AS has_counts FROM public.yehja_coupons WHERE code='EVICT'`)).rows[0]
+  check('کوپن EVICT با ۱۰۰۰ ورود قدیمی، usedCount=۱۰۰۰ و بدون شمارنده seed شد', persistBase.u === 1000 && persistBase.n === 1000 && persistBase.has_counts === false)
+  // استفادهٔ دومِ شماره سرشناس — باید مجاز باشد
+  const evA = await placeOrder(clients[0], { user: 'user-evict-a', phone: '09120001111', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-evict-a-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'EVICT' })
+  check('استفادهٔ دوم شماره سرشناس مجاز شد', evA.deduplicated === false)
+  const evAfterA = (await admin.query(`SELECT (data->'usedByPhoneCounts'->>'09120001111')::int AS pc, (data->>'usedCount')::int AS u, jsonb_array_length(data->'usedByPhones') AS n FROM public.yehja_coupons WHERE code='EVICT'`)).rows[0]
+  check('شمارندهٔ پایدار شماره سرشناس ۲ شد (۱ قدیمی + ۱ جدید)', evAfterA.pc === 2)
+  check('usedCount به ۱۰۰۱ رسید', evAfterA.u === 1001)
+  check('آرایهٔ قدیمی بریده شد (۱۰۰۰ ورود)', evAfterA.n === 1000)
+  // چند استفادهٔ دیگر برای eviction کامل occurrence اولیهٔ شماره سرشناس
+  const evB = await placeOrder(clients[1], { user: 'user-evict-b', phone: '09123332211', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-evict-b-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'EVICT' })
+  check('استفادهٔ شماره غیرسرشناس موفق بود', evB.deduplicated === false)
+  const evC = await placeOrder(clients[2], { user: 'user-evict-c', phone: '09120000500', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-evict-c-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'EVICT' })
+  check('استفادهٔ شماره seed با ۱ occurrence قدیمی مجاز بود', evC.deduplicated === false)
+  const evAfterC = (await admin.query(`SELECT (data->'usedByPhoneCounts'->>'09120000500')::int AS pc, (data->>'usedCount')::int AS u FROM public.yehja_coupons WHERE code='EVICT'`)).rows[0]
+  check('شمارندهٔ شماره seed از ۱-occurrence قدیمی ۱+۱=۲ شد', evAfterC.pc === 2)
+  check('usedCount دقیقاً ۱۰۰۳ است (= ۱۰۰۰ + ۳ استفادهٔ موفق)', evAfterC.u === 1003)
+  const evLegacy = (await admin.query(`SELECT count(*)::int AS c FROM jsonb_array_elements_text((SELECT data->'usedByPhones' FROM public.yehja_coupons WHERE code='EVICT')) t(p) WHERE p='09120001111'`)).rows[0].c
+  check('occurrence اولیهٔ شماره سرشناس از آرایهٔ قدیمی eviction شد (≤ ۱ occurrence اخیر)', evLegacy <= 1)
+  // استفادهٔ سوم شماره سرشناس — باید رد شود، حتی با نبود occurrence قدیمی
+  let evD = null
+  try {
+    await placeOrder(clients[3], { user: 'user-evict-d', phone: '09120001111', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-evict-d-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'EVICT' })
+  } catch (e) { evD = String(e.message) }
+  check('استفادهٔ سوم شماره سرشناس با P0002 رد شد', !!evD && /P0002|قبلاً برای این شماره/.test(evD))
+  const evAfterD = (await admin.query(`SELECT (data->'usedByPhoneCounts'->>'09120001111')::int AS pc, (data->>'usedCount')::int AS u FROM public.yehja_coupons WHERE code='EVICT'`)).rows[0]
+  check('پس از رد: شمارنده و usedCount تغییر نکردند (۲ و ۱۰۰۳)', evAfterD.pc === 2 && evAfterD.u === 1003)
+  // شماره seed هم اکنون در سقف ۲ است
+  let evE = null
+  try {
+    await placeOrder(clients[4], { user: 'user-evict-e', phone: '09120000500', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-evict-e-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'EVICT' })
+  } catch (e) { evE = String(e.message) }
+  check('استفادهٔ سوم شماره seed با P0002 رد شد', !!evE && /P0002|قبلاً برای این شماره/.test(evE))
+
+  log('== سناریوی ۶.۸: ارتقای کوپن legacy (usedByPhones بدون usedByPhoneCounts) ==')
+  let ug2 = null
+  try {
+    await placeOrder(clients[0], { user: 'user-upg-2', phone: '09121234567', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-upg2-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'UPGD2' })
+  } catch (e) { ug2 = String(e.message) }
+  check('کوپن legacy با ۲ occurrence و سقف ۲ ⇒ استفادهٔ جدید رد می‌شود (P0002)', !!ug2 && /P0002|قبلاً برای این شماره/.test(ug2))
+  const ug3a = await placeOrder(clients[1], { user: 'user-upg-3a', phone: '09121234567', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-upg3a-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'UPGD3' })
+  check('کوپن legacy با ۲ occurrence و سقف ۳ ⇒ اولین استفادهٔ جدید مجاز است', ug3a.deduplicated === false)
+  const ug3counts = (await admin.query(`SELECT (data->'usedByPhoneCounts'->>'09121234567')::int AS pc, (data->>'usedCount')::int AS u FROM public.yehja_coupons WHERE code='UPGD3'`)).rows[0]
+  check('شمارندهٔ ارتقایافته ۳ شد (۲ قدیمی + ۱ جدید) و usedCount=۳', ug3counts.pc === 3 && ug3counts.u === 3)
+  let ug3b = null
+  try {
+    await placeOrder(clients[2], { user: 'user-upg-3b', phone: '09121234567', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-upg3b-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'UPGD3' })
+  } catch (e) { ug3b = String(e.message) }
+  check('کوپن ارتقایافته در سقف ⇒ استفادهٔ بعدی رد می‌شود (P0002)', !!ug3b && /P0002|قبلاً برای این شماره/.test(ug3b))
 
   log('== سناریوی ۷: ارسال اکسپرس نامشخص → P0003؛ بدون سفارش/بدون کسر ==')
   const stockBefore7 = (await admin.query(`SELECT stock::int AS s FROM public.yehja_products WHERE id='prod-race'`)).rows[0].s

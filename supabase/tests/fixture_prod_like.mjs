@@ -1,3 +1,7 @@
+// کوپن EVICT: ۱۰۰۰ ورود تاریخی در usedByPhones (شمارهٔ سرشناس در ابتدا) + usedCount=1000 + سقف ۲ per phone + بدون شمارنده (وضعیت legacy)
+const evictPhones = ['09120001111', ...Array.from({ length: 999 }, (_, i) => '0912' + String(i + 1).padStart(7, '0'))]
+const EVICT_DATA = JSON.stringify({ type: 'percent', value: 10, usedCount: 1000, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: evictPhones })
+
 // Fixture منطبق با تولید برای تست‌های واقعی PostgreSQL ( Race / Cancel ) — بدون اتصال به production.
 // شامل: ساختار واقعی جداول + ایندکس یکتای سراسری legacy (در تنظیم هر سناریو ساخته می‌شود) +
 // تریگر SECURITY DEFINER legacy + RPCهای legacy + نقش‌های anon/authenticated/service_role + RLS + policyهای عمومی.
@@ -117,5 +121,8 @@ INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES
   ('cpn-limit', 'LIMIT1', true, '{"type":"percent","value":10,"usedCount":0,"usageLimit":1,"minOrderAmount":0,"usedByPhones":[]}'::jsonb),
   ('cpn-phone', 'PHONE1', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":1,"usedByPhones":[]}'::jsonb),
   ('cpn-max2', 'MAX2', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":2,"usedByPhones":[]}'::jsonb),
-  ('cpn-max3', 'MAX3', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb);
+  ('cpn-max3', 'MAX3', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb),
+  ('cpn-evict', 'EVICT', true, '${EVICT_DATA}'::jsonb),
+  ('cpn-upg2', 'UPGD2', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":2,"usedByPhones":["09121234567","09121234567"]}'::jsonb),
+  ('cpn-upg3', 'UPGD3', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567","09121234567"]}'::jsonb);
 `

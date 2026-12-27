@@ -7,11 +7,13 @@
 --  ۲) RPC واحد و تراکنشی برای ثبت سفارش: قفل‌گذاری هم‌زمانی کلید، تشخیص سفارش قبلی،
 --     اعتبارسنجی و کسر موجودی با FOR UPDATE، اعتبارسنجی کوپن (با قفل ردیف کوپن) و ارسال، درج سفارش — همگی در یک تراکنش.
 --  ۳) شکست هر مرحله ⇒ Rollback کامل (هیچ موجودی‌ای بدون سفارش ثبت نمی‌ماند).
---  ۴) ایندکس یکتای سراسری قدیمی «yehja_orders_idempotency_key_idx» فقط پس از ساخت و تأیید ایندکس ترکیبی حذف می‌شود؛
---     در صورت نبود ایندکس ترکیبی یا باقی‌ماندن ایندکس قدیمی، Migration با خطا متوقف می‌شود.
+--  ۴) ایندکس یکتای سراسری قدیمی «yehja_orders_idempotency_key_idx» فقط پس از ساخت و اعتبارسنجی ساختاریِ دقیقِ ایندکس ترکیبی حذف می‌شود؛
+--     تعریف اشتباه/ناقص/تنگ‌ترِ ایندکس ترکیبی یا باقی‌ماندن ایندکس قدیمی ⇒ Migration متوقف و هیچ داده‌ای تغییر نمی‌کند.
 --  ۵) تابع واقعی تریگر «public.yehja_decrement_stock()» (بدون آرگومان، RETURNS trigger) فقط از نظر امنیتی ایمن می‌شود
 --     (search_path خالی + اشیاء schema-qualified + REVOKE از PUBLIC)؛ امضا و رفتار کسر آن حفظ می‌شود؛
 --     تابعِ ساخته‌شدهٔ اشتباه «public.yehja_orders_decrement_stock()» حذف می‌شود.
+--  ۶) مصرف کوپن علاوه بر usedCount، در «usedByPhoneCounts» (شمارندهٔ پایدار per-phone) ثبت می‌شود؛
+--     آرایهٔ قدیمی «usedByPhones» فقط برای سازگاری عقب‌رو نگه داشته می‌شود و دیگر مبنای تصمیم نیست.
 --  اگر کلیدهای تکراری موجود باشند، مرحلهٔ ۱ با خطا متوقف می‌شود و هیچ داده‌ای دست نمی‌خورد.
 --
 -- نکات امنیتی:
@@ -51,29 +53,74 @@ CREATE UNIQUE INDEX IF NOT EXISTS yehja_orders_user_idempotency_key
   ON public.yehja_orders (user_id, (data->>'idempotencyKey'))
   WHERE jsonb_typeof(data) = 'object' AND data ? 'idempotencyKey';
 
--- ---------- مرحلهٔ ۲.۱: تأیید ساخت موفق و سلامت ایندکس ترکیبی — بدون آن، حذف ایندکس قدیمی انجام نمی‌شود ----------
--- فقط «وجود» کافی نیست: باید ایندکس واقعاً معتبر، یکتا و روی همان تعریف (user_id, data->>'idempotencyKey') و جزئی باشد؛
--- در برابر schema drift (تعویض/خرابی تعریف ایندکس) این Migration متوقف می‌شود و ایندکس قدیمی دست نمی‌خورد.
+-- ---------- مرحلهٔ ۲.۱: اعتبارسنجی ساختاریِ دقیق ایندکس ترکیبی — بدون آن، حذف ایندکس قدیمی انجام نمی‌شود ----------
+-- فقط «وجود» یا substring در definition کافی نیست؛ باید دقیقاً همان تعریفِ مورد انتظار را داشته باشد:
+--   * روی جدول public.yehja_orders؛ indisvalid و indisunique؛
+--   * دقیقاً دو key attribute (indnatts/indnkeyatts = 2) — نه بیشتر و نه کمتر؛
+--   * کلید اول دقیقاً ستون user_id؛ کلید دوم یک expression (indkey=0) با عبارت «data->>'idempotencyKey'»؛
+--   * predicate دقیقاً همان شرط جزئیِ مورد انتظار؛
+--   * هیچ attribute اضافی یا predicate محدودتری وجود نداشته باشد.
+-- مرجع: همان تعریف روی یک جدول موقتی ساخته و رندرینگ indexprs/indpred دو طرف مقایسه می‌شود (بدون وابستگی به قالب متن خام).
 DO $$
 DECLARE
-  v_valid boolean;
-  v_unique boolean;
-  v_def text;
+  v_idx pg_index%ROWTYPE;
+  v_keys smallint[];
+  v_user_attnum smallint;
+  v_real_expr text;
+  v_real_pred text;
+  v_tmp_expr text;
+  v_tmp_pred text;
 BEGIN
-  SELECT i.indisvalid, i.indisunique, pg_get_indexdef(i.indexrelid)
-  INTO v_valid, v_unique, v_def
+  SELECT i.* INTO v_idx
   FROM pg_index i
   JOIN pg_class c ON c.oid = i.indexrelid
   WHERE c.relname = 'yehja_orders_user_idempotency_key' AND c.relnamespace = 'public'::regnamespace;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'migration aborted: composite index yehja_orders_user_idempotency_key not present after creation; legacy index left untouched';
   END IF;
-  IF v_valid IS DISTINCT FROM true OR v_unique IS DISTINCT FROM true
-     OR position('UNIQUE' in upper(v_def)) = 0
-     OR v_def NOT LIKE '%user_id%'
-     OR v_def NOT LIKE '%idempotencyKey%'
-     OR v_def NOT LIKE '%WHERE%' THEN
-    RAISE EXCEPTION 'migration aborted: composite index failed validation (valid=%, unique=%, def=%); legacy index left untouched', v_valid, v_unique, left(coalesce(v_def, ''), 160);
+
+  IF v_idx.indisvalid IS DISTINCT FROM true OR v_idx.indisunique IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'migration aborted: composite index failed validation (valid=%, unique=%); legacy index left untouched', v_idx.indisvalid, v_idx.indisunique;
+  END IF;
+  IF v_idx.indrelid IS DISTINCT FROM 'public.yehja_orders'::regclass THEN
+    RAISE EXCEPTION 'migration aborted: composite index failed validation (wrong relation); legacy index left untouched';
+  END IF;
+  IF v_idx.indnatts IS DISTINCT FROM 2 OR v_idx.indnkeyatts IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'migration aborted: composite index failed validation (expected exactly 2 key attributes, got % attributes / % key attrs); legacy index left untouched', v_idx.indnatts, v_idx.indnkeyatts;
+  END IF;
+
+  -- int2vector::smallint[] آرایهٔ ۰-مبنایی می‌دهد؛ با string_to_array صریحاً ۱-مبنایی می‌گیریم
+  v_keys := string_to_array(v_idx.indkey::text, ' ')::smallint[];
+  SELECT a.attnum INTO v_user_attnum
+  FROM pg_attribute a
+  WHERE a.attrelid = 'public.yehja_orders'::regclass AND a.attname = 'user_id' AND NOT a.attisdropped;
+  IF v_user_attnum IS NULL OR v_keys[1] IS DISTINCT FROM v_user_attnum THEN
+    RAISE EXCEPTION 'migration aborted: composite index failed validation (first key attribute is not user_id); legacy index left untouched';
+  END IF;
+  IF v_keys[2] IS DISTINCT FROM 0 THEN
+    RAISE EXCEPTION 'migration aborted: composite index failed validation (second key is not an expression); legacy index left untouched';
+  END IF;
+
+  v_real_expr := pg_get_expr(v_idx.indexprs, v_idx.indrelid);
+  v_real_pred := pg_get_expr(v_idx.indpred, v_idx.indrelid);
+
+  -- مرجع: ساخت همان تعریف روی جدول موقتی و مقایسهٔ ساختاریِ رندرینگ
+  CREATE TEMP TABLE _yehja_idx_check (user_id text, data jsonb) ON COMMIT DROP;
+  CREATE UNIQUE INDEX _yehja_idx_check_idx
+    ON _yehja_idx_check (user_id, (data->>'idempotencyKey'))
+    WHERE jsonb_typeof(data) = 'object' AND data ? 'idempotencyKey';
+  SELECT pg_get_expr(i.indexprs, i.indrelid), pg_get_expr(i.indpred, i.indrelid)
+  INTO v_tmp_expr, v_tmp_pred
+  FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+  WHERE c.relname = '_yehja_idx_check_idx';
+  DROP TABLE _yehja_idx_check;
+
+  IF v_real_expr IS DISTINCT FROM v_tmp_expr THEN
+    RAISE EXCEPTION 'migration aborted: composite index failed validation (expression mismatch: %); legacy index left untouched', v_real_expr;
+  END IF;
+  IF v_real_pred IS DISTINCT FROM v_tmp_pred THEN
+    RAISE EXCEPTION 'migration aborted: composite index failed validation (predicate mismatch: %); legacy index left untouched', v_real_pred;
   END IF;
 END $$;
 
@@ -177,8 +224,14 @@ BEGIN
 
   v_max_per_phone := coalesce(nullif(v_cd->>'maxUsesPerPhone', '')::integer, 0);
   IF v_max_per_phone > 0 THEN
-    v_used_by := case when jsonb_typeof(v_cd->'usedByPhones') = 'array' then v_cd->'usedByPhones' else '[]'::jsonb END;
-    SELECT count(*) INTO v_count FROM jsonb_array_elements_text(v_used_by) AS t(p) WHERE t.p = p_phone;
+    -- منبع حقیقت: شمارندهٔ پایدار «usedByPhoneCounts»؛ اگر برای این شماره هنوز entry ندارد،
+    -- تعداد occurrenceهای آرایهٔ قدیمی «usedByPhones» مبنا قرار می‌گیرد (ارتقای کوپن‌های legacy).
+    IF jsonb_typeof(v_cd->'usedByPhoneCounts') = 'object' AND v_cd->'usedByPhoneCounts' ? p_phone THEN
+      v_count := coalesce(nullif(v_cd->'usedByPhoneCounts'->>p_phone, '')::integer, 0);
+    ELSE
+      v_used_by := case when jsonb_typeof(v_cd->'usedByPhones') = 'array' then v_cd->'usedByPhones' else '[]'::jsonb END;
+      SELECT count(*) INTO v_count FROM jsonb_array_elements_text(v_used_by) AS t(p) WHERE t.p = p_phone;
+    END IF;
     IF v_count >= v_max_per_phone THEN
       RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف قبلاً برای این شماره استفاده شده است.');
     END IF;
@@ -257,6 +310,9 @@ DECLARE
   v_existing public.yehja_orders%ROWTYPE;
   v_nrows integer;
   v_used_by text[];
+  v_coupon_data jsonb;
+  v_counts jsonb;
+  v_phone_count integer;
 BEGIN
   -- (۱) کلید: الزامی و معتبر (هم‌ردیف با اعتبارسنجی Edge)
   IF length(v_key) < 8 OR length(v_key) > 80 OR v_key !~ '^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$' THEN
@@ -390,14 +446,14 @@ BEGIN
   END IF;
 
   v_total := greatest(0, v_subtotal - v_discount + v_shipping_cost);
-  -- شناسهٔ داخلی: uuid کامل بدون خط تیره (۱۲۸ بیت) — هیچ برخورد عملی ندارد؛ id موجود «o-...» فقط برای سفارش‌های قبلی حفظ می‌شود
+  -- شناسهٔ داخلی: uuid کامل بدون خط تیره (نمایش ۱۲۸ بیتی UUIDv4 — ۱۲۲ بیت تصادفی) — هیچ برخورد عملی ندارد؛ id موجود «o-...» فقط برای سفارش‌های قبلی حفظ می‌شود
   v_order_id := 'o-' || replace(gen_random_uuid()::text, '-', '');
-  -- شناسهٔ عمومی سفارش: ۱۶ رقم hex از uuid v4؛ نویسهٔ سیزدهم UUID ثابتِ نسخه («4») است،
+  -- شناسهٔ عمومی سفارش: ۱۶ رقم hex نخستِ uuid v4؛ UUIDv4 در کل ۱۲۲ بیت تصادفی دارد، اما نویسهٔ سیزدهم UUID ثابتِ نسخه («4») است،
   -- پس این ۱۶ نویسه عملاً ۶۰ بیت فضای تصادفی دارند (≈ ۱.۱۵×۱۰^۱۸ ترکیب — حدود ۱.۳×۱۰^۱۲ برابر بزرگ‌تر از ۶ رقم قبلی)؛
   -- یکتایی با ایندکس یکتای موجود order_number حفظ و تضمین می‌شود؛ هیچ سفارش موجودی بازنویسی نمی‌شود.
   v_code := 'YHJ-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 16));
 
-  -- (۸) درج سفارش + مصرف اتمیک کوپن (usedCount و usedByPhones داخل همان تراکنش)
+  -- (۸) درج سفارش + مصرف اتمیک کوپن (usedCount + شمارندهٔ پایدار usedByPhoneCounts + آرایهٔ قدیمی usedByPhones) داخل همان تراکنش
   INSERT INTO public.yehja_orders (
     id, order_number, user_id, customer_name, customer_phone,
     total_amount, payment_provider, payment_status, status, data, created_at, updated_at
@@ -423,26 +479,50 @@ BEGIN
   RETURNING * INTO v_existing;
 
   IF v_coupon_code <> '' THEN
+    -- زیر همان قفل ردیف کوپنی که در «yehja_quote_coupon» گرفته شد، مصرف ثبت می‌شود.
+    -- منبع حقیقت: شمارندهٔ پایدار «usedByPhoneCounts» (شیء JSON: شماره → تعداد). بریده‌شدن آرایهٔ قدیمی
+    -- هیچ اثر کاهشی روی شمارنده ندارد.
+    SELECT coalesce(data, '{}'::jsonb) INTO v_coupon_data
+    FROM public.yehja_coupons WHERE code = v_coupon_code;
+    IF jsonb_typeof(v_coupon_data->'usedByPhoneCounts') = 'object' THEN
+      v_counts := v_coupon_data->'usedByPhoneCounts';
+    ELSE
+      v_counts := '{}'::jsonb;
+    END IF;
+    IF v_counts ? p_customer_phone THEN
+      v_phone_count := coalesce(nullif(v_counts->>p_customer_phone, '')::integer, 0);
+    ELSE
+      -- ارتقای کوپن legacy (بدون شمارنده): از occurrenceهای آرایهٔ قدیمی مقداردهی می‌شود
+      SELECT count(*) INTO v_phone_count
+      FROM jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(v_coupon_data->'usedByPhones') = 'array' THEN v_coupon_data->'usedByPhones' ELSE '[]'::jsonb END
+      ) AS t(p) WHERE t.p = p_customer_phone;
+    END IF;
+    v_phone_count := v_phone_count + 1;
+    v_counts := jsonb_set(v_counts, ARRAY[p_customer_phone], to_jsonb(v_phone_count), true);
+    -- آرایهٔ قدیمی فقط برای سازگاری عقب‌رو نگه داشته می‌شود (بریده به ۱۰۰۰ ورود)؛ هرگز مبنای تصمیم نیست
     SELECT coalesce(array_agg(p ORDER BY ord), '{}') INTO v_used_by
     FROM (
       SELECT jsonb_array_elements_text(
-               CASE WHEN jsonb_typeof(data->'usedByPhones') = 'array' THEN data->'usedByPhones' ELSE '[]'::jsonb END
+               CASE WHEN jsonb_typeof(v_coupon_data->'usedByPhones') = 'array' THEN v_coupon_data->'usedByPhones' ELSE '[]'::jsonb END
              ) AS p,
              row_number() OVER () AS ord
-      FROM public.yehja_coupons WHERE code = v_coupon_code
     ) s;
-    -- هر استفاده یک entry اضافه می‌کند؛ تعداد تکرار همان شماره = تعداد استفاده‌های ثبت‌شده (همان معنایی که
-    -- yehja_quote_coupon برای سقف maxUsesPerPhone می‌شمارد). استفاده‌های هم‌زمان/متوالی درست شمرده می‌شوند.
     v_used_by := array_append(v_used_by, p_customer_phone);
     IF coalesce(array_length(v_used_by, 1), 0) > 1000 THEN
       v_used_by := v_used_by[array_length(v_used_by, 1) - 999:array_length(v_used_by, 1)];
     END IF;
     UPDATE public.yehja_coupons
     SET data = jsonb_set(
-          jsonb_set(coalesce(data, '{}'::jsonb), '{usedCount}',
-                    to_jsonb(coalesce(nullif(data->>'usedCount', '')::integer, 0) + 1), true),
-          '{usedByPhones}',
-          to_jsonb(v_used_by),
+          jsonb_set(
+            jsonb_set(coalesce(data, '{}'::jsonb), '{usedCount}',
+                      to_jsonb(coalesce(nullif(data->>'usedCount', '')::integer, 0) + 1), true),
+            '{usedByPhones}',
+            to_jsonb(v_used_by),
+            true
+          ),
+          '{usedByPhoneCounts}',
+          v_counts,
           true
         )
     WHERE code = v_coupon_code;

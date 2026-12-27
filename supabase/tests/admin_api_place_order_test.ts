@@ -20,6 +20,8 @@ const stubState = {
   flipBeforePatch: null as null | (() => void),
   // دیدگاه‌های درج‌شده از طریق review_submit (برای بررسیٔ مسیرِ «دیدگاه جدید»)
   insertedReviews: [] as Record<string, unknown>[],
+  // کوپن‌ها برای تست‌های coupon_check / couponQuote
+  coupons: [] as { id: string; code: string; is_active: boolean; data: Record<string, unknown> }[],
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
@@ -139,6 +141,13 @@ function installFetchStub() {
       return Promise.resolve(jsonRes(null, 204))
     }
     if (path === '/rest/v1/yehja_audit_logs') return Promise.resolve(jsonRes(null, 201))
+    if (path === '/rest/v1/yehja_coupons') {
+      const codeFilter = qs.get('code') ?? ''
+      const m = codeFilter.match(/^eq\.(.+)$/)
+      let rows = stubState.coupons
+      if (m) rows = rows.filter((c) => c.code === m[1])
+      return Promise.resolve(jsonRes(rows.map((c) => ({ id: c.id, code: c.code, is_active: c.is_active, data: c.data }))))
+    }
     if (path === '/rest/v1/yehja_products') {
       // فقط بررسیِ وجود محصول برای review_submit
       const id = qs.get('id') ?? ''
@@ -205,6 +214,7 @@ const RESET = () => {
   stubState.reviews = []
   stubState.flipBeforePatch = null
   stubState.insertedReviews = []
+  stubState.coupons = []
 }
 const post = (tok: string, body: unknown) =>
   handler(new Request('https://stub.invalid/functions/v1/admin-api?action=place_order', {
@@ -527,4 +537,29 @@ Deno.test('۲۷) لغو سفارشِ پرداخت‌شده (P0009 از RPC) ⇒ 
   const data = await res.json()
   assertEquals(String(data.error).includes('استرداد'), true)
   assertEquals(stubState.orderRowStatus, 'pending')
+})
+
+const couponCheck = (subtotal: number, code: string) =>
+  postAdmin('tok-user1', 'coupon_check', { code, subtotal, phone: '09121234567' })
+
+Deno.test('۲۸) couponQuote — شمارندهٔ پایدار usedByPhoneCounts مبناست؛ fallback به آرایهٔ قدیمی', async () => {
+  RESET()
+  // (الف) شمارندهٔ پایدار در سقف است ⇒ رد، حتی اگر آرایهٔ قدیمی خالی باشد (وضعیت پس از eviction)
+  stubState.coupons = [{ id: 'c1', code: 'EVICTED', is_active: true, data: { type: 'percent', value: 10, usedCount: 1000, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: [], usedByPhoneCounts: { '09121234567': 2 } } }]
+  const a = await couponCheck(100000, 'EVICTED')
+  assertEquals(a.status, 400)
+  const aBody = await a.json()
+  assertEquals(String(aBody.error).includes('قبلاً برای این شماره'), true)
+  // (ب) شمارندهٔ پایدار زیر سقف ⇒ مجاز
+  stubState.coupons = [{ id: 'c2', code: 'ALMOST', is_active: true, data: { type: 'percent', value: 10, usedCount: 5, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: [], usedByPhoneCounts: { '09121234567': 1 } } }]
+  const b = await couponCheck(100000, 'ALMOST')
+  assertEquals(b.status, 200)
+  // (ج) کوپن legacy (بدون شمارنده): occurrenceهای آرایهٔ قدیمی شمار می‌شوند
+  stubState.coupons = [{ id: 'c3', code: 'LEGACY2', is_active: true, data: { type: 'percent', value: 10, usedCount: 2, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: ['09121234567', '09121234567'] } }]
+  const c = await couponCheck(100000, 'LEGACY2')
+  assertEquals(c.status, 400)
+  // (د) کوپن legacy زیر سقف ⇒ مجاز
+  stubState.coupons = [{ id: 'c4', code: 'LEGACY1', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: ['09121234567'] } }]
+  const d = await couponCheck(100000, 'LEGACY1')
+  assertEquals(d.status, 200)
 })
