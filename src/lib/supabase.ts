@@ -5,9 +5,6 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? 'https://mxoklchpsqhkzanaxcxt.supabase.co'
 const SUPABASE_PUBLISHABLE_KEY = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined) ?? 'sb_publishable_csnCl2deJ7IxM1HlTaVMFg_x2JDuN3p'
 
-// Owner/admin hint for the storefront UI. Real authorization must be enforced
-// server-side (RLS / service role); this only toggles the admin UI.
-export const OWNER_PHONE = (import.meta.env.VITE_OWNER_PHONE as string | undefined) ?? '09163835733'
 
 export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {

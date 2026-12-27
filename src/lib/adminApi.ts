@@ -13,15 +13,23 @@ async function call<T>(action: string, params?: Record<string, string>, body?: u
   const token = await accessToken()
   if (!token) throw new Error('برای دیدن این بخش، با «رمز عبور» یا «کد پیامک» وارد شوید.')
   const qs = new URLSearchParams({ action, ...(params ?? {}) })
+  const controller = new AbortController()
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 25_000)
   let res: Response
   try {
     res = await fetch(`${FN_URL}?${qs.toString()}`, {
       method: body ? 'POST' : 'GET',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
     })
-  } catch {
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError') {
+      throw new Error('زمان پاسخ‌گویی سرور به پایان رسید؛ سفارش ممکن است ثبت شده باشد — دوباره همان اقدام را بزنید تا سفارش تکراری ساخته نشود.')
+    }
     throw new Error('اتصال به سرور برقرار نشد؛ اینترنت خود را بررسی کنید و دوباره تلاش کنید.')
+  } finally {
+    globalThis.clearTimeout(timeoutId)
   }
   const text = await res.text().catch(() => '')
   let data: T & { error?: string }
@@ -290,8 +298,8 @@ export interface PlacedOrder {
 }
 export const orderApi = {
   /** ثبت سفارش با اعتبارسنجی سمت سرور (قیمت، موجودی، کوپن، ارسال). مبالغ از کلاینت خوانده نمی‌شود. */
-  /** `idempotencyKey` اختیاری: با همان کلید، ثبت تکراری روی سرور برگردانده می‌شود نه دوباره ساخته می‌شود. */
-  place: (body: { items: { id: string; qty: number }[]; addressLine: string; shippingMethodId?: string; shippingMethodName?: string; couponCode?: string; note?: string; idempotencyKey?: string }) =>
+  /** `idempotencyKey` الزامی است (سرور بدون کلید سفارش نمی‌سازد): با همان کلید، ثبت تکراری روی سرور برگردانده می‌شود نه دوباره ساخته می‌شود. */
+  place: (body: { items: { id: string; qty: number }[]; addressLine: string; shippingMethodId?: string; shippingMethodName?: string; couponCode?: string; note?: string; idempotencyKey: string }) =>
     call<{ ok: boolean; deduplicated?: boolean; order: PlacedOrder; welcomeCode?: string | null }>('place_order', undefined, body),
 }
 

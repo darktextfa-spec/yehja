@@ -8,7 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "prebuild": "node scripts/gen-sitemap.mjs",
-    "postbuild": "node scripts/prerender.mjs"
+    "postbuild": "node scripts/prerender.mjs",
+    "test": "node scripts/test-order-idempotency.mjs",
+    "test:admin-api": "deno test --allow-env --allow-net supabase/tests/admin_api_place_order_test.ts"
   },
   "dependencies": {
     "@fontsource/readex-pro": "^5.3.1",

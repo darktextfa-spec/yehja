@@ -1,6 +1,7 @@
 // Admin API for Yehja store — owner-only management + self-service profile API.
 // Auth: caller presents a Supabase Auth access_token (phone OTP). Verified via /auth/v1/user.
-// Management actions require yehja_users.role === 'owner' (row matched by auth_user_id).
+// Management actions require yehja_users.role === 'owner' AND the authenticated phone to equal the
+// ENV-configured OWNER_PHONE allow-list (fail-closed: when unset/invalid, no account is owner).
 // profile_* actions work for any signed-in user; each can only read/update their own row.
 // Written without regex escapes so the JSON payload needs no manual escaping.
 
@@ -71,7 +72,7 @@ const SECRET_REGISTRY = [
   { key: 'OPENAI_BASE_URL', label: 'آدرس پایهٔ OpenAI (سازگار)', category: 'ai', sensitive: false, description: 'پیش‌فرض https://api.openai.com/v1' },
   { key: 'OPENAI_MODEL', label: 'مدل OpenAI (سازگار)', category: 'ai', sensitive: false, description: 'مثلاً gpt-4o-mini' },
   { key: 'SECURITY_WEBHOOK_SECRET', label: 'secret وب‌هوک امنیتی', category: 'security', sensitive: true, description: 'برای اعتبارسنجی رویدادهای امنیتی/سیستمی' },
-  { key: 'OWNER_PHONE', label: 'شمارهٔ مالک', category: 'security', sensitive: false, description: 'شمارهٔ 09163835733 مالک؛ برای مستندسازی/هماهنگی فرانت' },
+  { key: 'OWNER_PHONE', label: 'شمارهٔ مجاز مالک', category: 'security', sensitive: false, description: 'شمارهٔ مجاز عملیات only-owner؛ فقط از ENV/Secret خوانده می‌شود؛ هیچ مقدار پیش‌فرضی در کد وجود ندارد' },
 ] as const
 const SECRET_KEYS: Set<string> = new Set(SECRET_REGISTRY.map((x) => x.key))
 const secretCache = new Map<string, string>()
@@ -618,7 +619,7 @@ async function authenticate(req: Request, c: Record<string, string>) {
   if (!phone) return { error: json({ error: 'no phone on account' }, 403) }
   let profile = await findProfile(String(user.id))
   if (!profile) profile = await autoProvision(String(user.id), phone)
-  return { user, phone, profile, token, ownerPhoneOk: phone === OWNER_PHONE_NORM }
+  return { user, phone, profile, token, ownerPhoneOk: OWNER_PHONE_NORM !== null && phone === OWNER_PHONE_NORM }
 }
 
 const pub = (p: Record<string, unknown>) => ({
@@ -653,12 +654,12 @@ const toAsciiDigits = (input: string): string =>
   }).join('')
 
 // ---------- Owner hard gate (defense in depth) ----------
-// نقش «owner» در yehja_users به‌تنهایی برای عملیات صاحبانِ امتیاز کافی نیست:
-// شمارهٔ تماس احرازشده نیز باید با شمارهٔ مجاز مالک یکی باشد (مقدار از ENV OWNER_PHONE؛
-// پیش‌فرض: شمارهٔ ثبت‌شدهٔ مالک فروشگاه). هیچ‌یک از عملیات only-owner با شمارهٔ دیگر اجرا نمی‌شود،
-// حتی اگر سطر پایگاه داده اشتباهاً role='owner' داشته باشد.
-const OWNER_PHONE_RAW = (Deno.env.get('OWNER_PHONE') ?? '09163835733').trim()
-const OWNER_PHONE_NORM = normalizePhone(OWNER_PHONE_RAW) ?? '09163835733'
+// نقش «owner» در yehja_users به‌تنهایی برای عملیات only-owner کافی نیست:
+// شمارهٔ تماس احرازشده نیز باید با شمارهٔ پیکربندی‌شده در ENV OWNER_PHONE یکی باشد.
+// هیچ شمارهٔ پیش‌فرضی در کد وجود ندارد؛ اگر OWNER_PHONE تنظیم/معتبر نباشد، OWNER_PHONE_NORM
+// برابر null می‌ماند و هیچ حسابی (حتی role='owner') واجد شرایط عملیات only-owner نمی‌شود (fail-closed).
+const OWNER_PHONE_RAW = (Deno.env.get('OWNER_PHONE') ?? '').trim()
+const OWNER_PHONE_NORM = OWNER_PHONE_RAW.length > 0 ? normalizePhone(OWNER_PHONE_RAW) : null
 
 const POSTAL_RE = /^[0-9]{10}$/
 // Returns undefined for non-string input, '' to clear, the 10-digit string when valid, null when invalid.
@@ -685,7 +686,7 @@ const isEmail = (e: string): boolean => {
   return true
 }
 
-Deno.serve(async (req: Request) => {
+const handler = async (req: Request): Promise<Response> => {
   const cors = corsFor(req)
   const json = (b: unknown, st = 200) => jsonWith(cors, b, st)
 
@@ -1059,13 +1060,37 @@ Deno.serve(async (req: Request) => {
     if (action === 'place_order' && req.method === 'POST') {
       if (blocked) return json({ error: 'blocked' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
-      const idem = cleanStr(body?.idempotencyKey, 80) ?? ''
-      if (idem) {
-        const ex = await rest(`yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`)
-        const exRows = ex.ok ? await ex.json() : []
-        const o = exRows?.[0]
-        if (o) return json({ ok: true, deduplicated: true, order: placedOrderFromRow(o) })
+      // idempotency الزامی است: کلید معتبر و احرازشده؛ هیچ مسیر ثبتی بدون کلید باقی نمی‌ماند
+      const rawIdem = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
+      if (rawIdem.length === 0) return json({ error: 'کلید idempotency الزامی است.' }, 400)
+      if (rawIdem.length > 80) return json({ error: 'کلید idempotency بیش از حد طولانی است.' }, 400)
+      const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/
+      if (!IDEMPOTENCY_KEY_RE.test(rawIdem)) return json({ error: 'فرمت کلید idempotency نامعتبر است.' }, 400)
+      const idem = rawIdem
+      const idemQuery = `yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`
+      // بررسی سفارش قبلی: هر خطا = توقف کامل (fail-closed)؛ «سفارشی نیست» هرگز از «دیتابیس در دسترس نبود» استنباط نمی‌شود
+      let ex: Response
+      try {
+        ex = await rest(idemQuery)
+      } catch (e) {
+        console.error('idempotency pre-check fetch error', e)
+        return json({ error: 'internal error' }, 500)
       }
+      if (!ex.ok) {
+        console.error('idempotency pre-check http error', ex.status)
+        return json({ error: 'internal error' }, 500)
+      }
+      let exRows: Record<string, unknown>[]
+      try {
+        const parsed: unknown = await ex.json()
+        if (!Array.isArray(parsed)) throw new Error('unexpected shape')
+        exRows = parsed as Record<string, unknown>[]
+      } catch (e) {
+        console.error('idempotency pre-check parse error', e)
+        return json({ error: 'internal error' }, 500)
+      }
+      const existing = exRows[0]
+      if (existing) return json({ ok: true, deduplicated: true, order: placedOrderFromRow(existing as { id: string; order_number?: string | null; total_amount?: number | null; data?: unknown }) })
       const addressLine = cleanStr(body?.addressLine, 500)
       if (!addressLine || addressLine.length < 5) return json({ error: 'نشانی تحویل الزامی است.' }, 400)
       const note = cleanStr(body?.note, 500) ?? ''
@@ -1155,7 +1180,7 @@ Deno.serve(async (req: Request) => {
         data: {
           items: lines, subtotal, shippingCost, shippingMethod: shippingName, shippingMethodId,
           discount, couponCode: appliedCoupon || null, addressLine, note,
-          ...(idem ? { idempotencyKey: idem } : {}),
+          idempotencyKey: idem,
           createdAt: Date.now(),
           note_internal: 'پرداخت هنگام تحویل — تأیید نهایی بعد از دریافت وجه توسط تیم یه جا',
         },
@@ -1163,23 +1188,38 @@ Deno.serve(async (req: Request) => {
         updated_at: nowIso,
       }
       const iRes = await rest('yehja_orders', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=representation' } })
-      const iRows = iRes.ok ? await iRes.json() : []
+      const iText = await iRes.text().catch(() => '')
+      let iRows: Record<string, unknown>[] = []
+      try {
+        const parsed: unknown = iText ? JSON.parse(iText) : []
+        if (Array.isArray(parsed)) iRows = parsed as Record<string, unknown>[]
+      } catch { iRows = [] }
       if (!iRes.ok || iRows.length !== 1) {
-        if (idem) {
-          const ex = await rest(`yehja_orders?select=id,order_number,total_amount,data&data->>idempotencyKey=eq.${encodeURIComponent(idem)}&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`)
-          const exRows = ex.ok ? await ex.json() : []
-          const o = exRows?.[0]
-          if (o) {
-            for (const d of decremented) {
-              await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
+        const uniqueViolation = iRes.status === 409 || /23505|duplicate key/i.test(iText)
+        if (uniqueViolation) {
+          // تضاد یکتایی: فقط اگر سفارش قبلیِ همان کاربر با همان کلید موجود باشد همان را برمی‌گردانیم؛
+          // موجودیِ کاهشیِ ما که سفارش نساخت حتماً برگردانده می‌شود (هر مقدار دقیقاً یک‌بار)
+          let prior: Record<string, unknown> | null = null
+          try {
+            const ex = await rest(idemQuery)
+            if (ex.ok) {
+              const parsed: unknown = await ex.json()
+              if (Array.isArray(parsed) && parsed.length === 1 && parsed[0] && typeof parsed[0] === 'object') prior = parsed[0] as Record<string, unknown>
             }
-            return json({ ok: true, deduplicated: true, order: placedOrderFromRow(o) })
+          } catch { prior = null }
+          for (const d of decremented) {
+            await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
           }
+          if (prior) return json({ ok: true, deduplicated: true, order: placedOrderFromRow(prior as { id: string; order_number?: string | null; total_amount?: number | null; data?: unknown }) })
+          console.error('idempotency recovery: unique violation but prior order not readable for this user')
+          return json({ error: 'internal error' }, 500)
         }
+        // سایر خطاها: جبران موجودی (هر کاهشی دقیقاً یک‌بار برگردانده می‌شود) و توقف — هیچ سفارشی موفق گزارش نمی‌شود
         for (const d of decremented) {
           await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: d.id, p_qty: d.qty }) }).catch(() => undefined)
         }
-        throw new Error('order insert failed: ' + iRes.status)
+        console.error('order insert failed', iRes.status, iText.slice(0, 200))
+        return json({ error: 'internal error' }, 500)
       }
       await audit(profile, 'order_place', orderId, { code, total, items: lines.length, coupon: appliedCoupon || null })
       if (appliedCoupon) {
@@ -1265,8 +1305,9 @@ Deno.serve(async (req: Request) => {
     const ownerPhoneOk = !!authCtx.ownerPhoneOk
     const isOwner = role === 'owner' && ownerPhoneOk
     if (role === 'owner' && !ownerPhoneOk) {
-      // اکانت با نقش owner ولی شمارهٔ غیرمجاز — تلاش دسترسی ثبت می‌شود و ۴۰۳ برمی‌گردد
-      try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'owner_phone_mismatch', severity: 'high', details: 'account ' + String(profile?.id ?? '') + ' holds role=owner but authenticated phone is not the allow-listed owner number' }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+      // اکانت با نقش owner بدون شمارهٔ مجاز: یا OWNER_PHONE پیکربندی‌نشده (fail-closed) یا شمارهٔ احرازشده مجاز نیست — هر دو ثبت و ۴۰۳
+      const why = OWNER_PHONE_NORM === null ? 'owner phone allow-list is NOT configured (fail-closed)' : 'authenticated phone does not match the allow-listed OWNER_PHONE'
+      try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'owner_phone_mismatch', severity: 'high', details: 'account ' + String(profile?.id ?? '') + ' role=owner denied: ' + why }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
       return json({ error: 'forbidden: owner only' }, 403)
     }
     const isAdmin = isOwner || role === 'admin'
@@ -2093,4 +2134,8 @@ Deno.serve(async (req: Request) => {
     console.error('admin-api error', err)
     return json({ error: 'internal error' }, 500)
   }
-})
+}
+
+Deno.serve(handler)
+// export handler for the integration tests (deno test supabase/tests/) — entry remains Deno.serve
+export { handler }

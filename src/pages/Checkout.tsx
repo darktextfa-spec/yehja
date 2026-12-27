@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   MapPin, Truck, TicketPercent, Wallet, ShieldCheck, CheckCircle2, Plus, Trash2,
@@ -39,6 +39,7 @@ export default function Checkout() {
   const [modalOpen, setModalOpen] = useState(false)
   const [note, setNote] = useState('')
   const [placing, setPlacing] = useState(false)
+  const placingRef = useRef(false) // محافظ هم‌زمانی چندکلیک (مستقل از رندر React)
 
   const lines = useMemo(() => cart.map((l) => ({ l, p: products.find((x) => x.id === l.productId)! })).filter((x) => x.p), [cart, products])
   const subtotal = lines.reduce((s, { p, l }) => s + (p.salePrice ?? p.price) * l.qty, 0)
@@ -174,6 +175,7 @@ export default function Checkout() {
   }
 
   const submit = () => {
+    if (placingRef.current) return
     if (!addressLine) { toast('ابتدا یک نشانی انتخاب یا ثبت کنید.', 'warn'); return }
     if (isDev) {
       if (!payment) { toast('روش پرداخت را انتخاب کنید.', 'warn'); return }
@@ -193,7 +195,8 @@ export default function Checkout() {
   const gatewayName = payment === 'wallet' ? 'کیف پول یه جا' : activeGateways.find((g) => g.id === payment)?.name ?? 'درگاه'
 
   const placeCodOrder = async () => {
-    if (placing) return
+    if (placingRef.current) return // قفل هم‌زمانی: چند کلیک سریع = فقط یک درخواست ثبت سفارش
+    placingRef.current = true
     const g = activeGateways.find((x) => x.id === payment)
     const installment = isDev && payment !== 'wallet' && !!g?.installments
     setPlacing(true)
@@ -211,6 +214,7 @@ export default function Checkout() {
         toast(res.error ?? 'خطا در ثبت سفارش', 'warn')
       }
     } finally {
+      placingRef.current = false
       setPlacing(false)
     }
   }

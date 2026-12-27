@@ -7,3 +7,6 @@ yehja-deploy.zip
 
 # Supabase CLI local temp/cache (contains project ref — never commit)
 supabase/.temp/
+
+# build artifacts of unit-test runner
+scripts/.test-dist/

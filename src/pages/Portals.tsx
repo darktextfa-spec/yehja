@@ -4,7 +4,7 @@ import {
   ShieldCheck, LayoutDashboard, ShoppingCart, Package, Users, LogOut, Plus, Ban,
   CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound, Copy, ExternalLink,
   FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot, BellRing, ListChecks} from 'lucide-react'
-import { supabase, OWNER_PHONE } from '../lib/supabase'
+import { supabase } from '../lib/supabase'
 import { profileApi, teamApi, type RemoteProfile } from '../lib/adminApi'
 import { useApp } from '../store/AppContext'
 import { cx, toFaDigits } from '../lib/format'
@@ -70,7 +70,7 @@ function PortalShell({ kind }: { kind: PortalKind }) {
     const d = normPhone(phone).replace(/^98/, '0')
     if (!/^09\d{9}$/.test(d)) { toast('شمارهٔ موبایل معتبر وارد کنید.', 'warn'); return }
     if (password.length < 6) { toast('رمز عبور حداقل ۶ کاراکتر است.', 'warn'); return }
-    if (kind === 'owner' && d !== OWNER_PHONE) { toast('این پنل فقط مخصوص شمارهٔ مالک فروشگاه است.', 'warn'); return }
+    // هیچ پیش‌بررسی فیلترِ شماره روی کلاینت وجود ندارد؛ نقشِ owner فقط از پروفایل سروری استخراج و همان‌جا اعمال می‌شود
     setBusy(true)
     const { error } = await supabase.auth.signInWithPassword({ phone: '+98' + d.slice(1), password })
     if (error) { setBusy(false); toast('شماره یا رمز اشتباه است.', 'warn'); return }

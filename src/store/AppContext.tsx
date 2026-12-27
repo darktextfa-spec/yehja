@@ -10,6 +10,7 @@ import { uid } from '../lib/format'
 import { supabase } from '../lib/supabase'
 import { profileApi, emailApi, orderApi, cartSyncApi } from '../lib/adminApi'
 import { track } from '../lib/analytics'
+import { orderFingerprint, loadOrCreateKey, clearKey } from '../lib/orderIdempotency'
 import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
@@ -85,22 +86,6 @@ async function devFixtureState(): Promise<Partial<SiteState>> {
     auditLog: [{ id: uid('al'), at: Date.now() - 2 * 864e5, actor: 'admin@yehja.ir', action: 'ورود به پنل مدیریت' }],
   }
 }
-
-// هش قطعی و کوتاه (cyrb53) برای کلید sessionStorage؛ اثرانگشت سبد ممکن است شامل متن نشانی باشد و نباید عیناً در کلید ذخیره شود
-const cyrb53 = (str: string, seed = 0): number => {
-  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed
-  for (let i = 0, ch; i < str.length; i++) {
-    ch = str.charCodeAt(i)
-    h1 = Math.imul(h1 ^ ch, 2654435761)
-    h2 = Math.imul(h2 ^ ch, 1597334677)
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507)
-  h1 = Math.imul(h1 ^ (h2 >>> 13), 3266489909)
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507)
-  h2 = Math.imul(h2 ^ (h1 >>> 13), 3266489909)
-  return 4294967296 * (2097151 & h2) + (h1 >>> 0)
-}
-const idemStorageKey = (fingerprint: string): string => 'yehja:order-idem:' + cyrb53(fingerprint).toString(16)
 
 function loadState(): SiteState {
   if (import.meta.env.PROD) {
@@ -194,7 +179,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>(import.meta.env.DEV ? 'ready' : 'loading')
   const [toasts, setToasts] = useState<Toast[]>([])
   const toastId = useRef(0)
-  const checkoutIdemRef = useRef<{ key: string; fingerprint: string } | null>(null)
 
   useEffect(() => {
     if (import.meta.env.PROD) return // فقط سبد و نشست در مرورگر نگه داشته می‌شود؛ بقیه سمت سرور است
@@ -474,30 +458,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const roughTotal = lines.reduce((sum, { product, line }) => sum + (product.salePrice ?? product.price) * line.qty, 0)
       if (u.wallet < roughTotal) return { ok: false, error: 'موجودی کیف پول کافی نیست.' }
     }
-    // کلید ناشناسیٔ پرداخت: تلاشِ دوباره با همان سبد/آدرس/کوپن همان کلید را می‌فرستد تا سرور سفارش تکراری نسازد
-    const fingerprint = JSON.stringify([
+    // کلید idempotency: تلاشِ دوباره با همان کاربر/سبد/نشانی/روش ارسال/کوپن همان کلید را می‌فرستد تا سرور سفارش تکراری نسازد.
+    // کلید در sessionStorage پایدار می‌ماند تا رفرش/بستن تب، همان تلاش را بازیابی کند؛ پس از خطا کلید حفظ می‌شود تا Retry سفارش دوم نسازد.
+    const fingerprint = orderFingerprint(
       u.id,
-      lines.map(({ line }) => [line.productId, line.qty]),
+      lines.map(({ line }) => ({ id: line.productId, qty: line.qty })),
       input.addressLine,
       input.shippingMethodId ?? '',
-      (input.couponCode ?? '').trim().toUpperCase(),
-    ])
-    if (!checkoutIdemRef.current || checkoutIdemRef.current.fingerprint !== fingerprint) {
-      const storageKey = idemStorageKey(fingerprint)
-      // پس از رفرش/بستن تب، کلید همان تلاش بازیابی می‌شود؛ در غیر این صورت سفارش تکراری ساخته می‌شد
-      let cachedKey: string | null = null
-      try { cachedKey = sessionStorage.getItem(storageKey) } catch { /* sessionStorage در دسترس نیست — فقط حافظه */ }
-      if (cachedKey) {
-        checkoutIdemRef.current = { key: cachedKey, fingerprint }
-      } else {
-        const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-        checkoutIdemRef.current = { key: `idem-${rand}`, fingerprint }
-        try { sessionStorage.setItem(storageKey, checkoutIdemRef.current.key) } catch { /* بهترین تلاش؛ سرور هم چک می‌کند */ }
-      }
-    }
-    const idempotencyKey = checkoutIdemRef.current.key
+      input.couponCode ?? '',
+    )
+    const idempotencyKey = loadOrCreateKey(fingerprint)
     let placed: Awaited<ReturnType<typeof orderApi.place>>['order']
     let welcomeCode: string | null | undefined = null
+    let deduplicated = false
     try {
       const res = await orderApi.place({
         items: lines.map(({ line }) => ({ id: line.productId, qty: line.qty })),
@@ -509,9 +482,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       })
       placed = res.order
       welcomeCode = res.welcomeCode ?? null
-      checkoutIdemRef.current = null
-      try { sessionStorage.removeItem(idemStorageKey(fingerprint)) } catch { /* ignore */ }
+      // در پاسخ dedup‌شده، هیچ اثر جانبی جدیدی (analytics/کیف پول/کسر موجودی محلی) تکرار نمی‌شود
+      deduplicated = res.deduplicated === true
     } catch (e) {
+      // پاسخ ناموفق/نامشخص = حفظ کلید؛ Retry با همان کلید به سرور می‌رسد و سرور dedup می‌کند
       return { ok: false, error: (e as Error).message }
     }
     const orderId = placed.id
@@ -524,38 +498,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addressLine: input.addressLine, status: 'pending', trackingCode: '', note: '', createdAt: Date.now(),
     }
     const refId = isDev ? (gatewayId === 'wallet' ? 'WALLET-' + Date.now().toString().slice(-8) : `${gatewayId.slice(3).toUpperCase()}-${Math.floor(1e8 + Math.random() * 9e8)}`) : `COD-${Date.now().toString().slice(-8)}`
-    void emailApi.orderReceived(order.id).catch(() => undefined)
+    if (!deduplicated) void emailApi.orderReceived(order.id).catch(() => undefined)
     setState((s) => {
-      const products = s.products.map((p) => {
+      // پاسخ dedup‌شده: سفارش قبلاً با همین کلید ثبت شده — اثرهای جانبی تکرار نمی‌شوند و لیست سفارش محلی دوباره شلوغ نمی‌شود
+      if (deduplicated && s.orders.some((o) => o.id === order.id)) return s
+      const sideEffects = !deduplicated
+      const products = sideEffects ? s.products.map((p) => {
         const line = cart.find((l) => l.productId === p.id)
         return line ? { ...p, stock: Math.max(0, p.stock - line.qty), sales: p.sales + line.qty } : p
-      })
-      const users = s.users.map((x) =>
-        gatewayId === 'wallet' && x.id === u.id ? { ...x, wallet: Math.max(0, x.wallet - placed.total) } : x,
-      )
-      const coupons = s.coupons.map((c) =>
+      }) : s.products
+      const users = (sideEffects && gatewayId === 'wallet') ? s.users.map((x) =>
+        x.id === u.id ? { ...x, wallet: Math.max(0, x.wallet - placed.total) } : x,
+      ) : s.users
+      const coupons = sideEffects ? s.coupons.map((c) =>
         input.couponCode && c.code.toUpperCase() === input.couponCode.toUpperCase() ? { ...c, used: c.used + 1 } : c,
-      )
-      const walletTxs: WalletTx[] = gatewayId === 'wallet'
+      ) : s.coupons
+      const walletTxs: WalletTx[] = (sideEffects && gatewayId === 'wallet')
         ? [{ id: uid('wt'), userId: u.id, type: 'purchase' as const, amount: -placed.total, title: `خرید سفارش ${code}`, createdAt: Date.now() }, ...s.walletTxs]
         : s.walletTxs
-      const txns: Txn[] = isDev ? [{
+      const txns: Txn[] = (sideEffects && isDev) ? [{
         id: uid('t'), orderId, orderCode: code, gateway: gatewayName, amount: placed.total, refId,
         status: 'pending' as const, createdAt: Date.now(), // DEV فقط: رسیدگیِ شبیه‌سازی؛ در واقع pending
       }, ...s.txns] : s.txns
+      const auditLog = sideEffects
+        ? [{ id: uid('al'), at: Date.now(), actor: u.email, action: `ثبت سفارش ${code} (${gatewayName})` }, ...s.auditLog]
+        : s.auditLog
       return maybeAutoCommit({
-        ...s, products, users, coupons, orders: [order, ...s.orders], walletTxs, txns,
-        auditLog: [{ id: uid('al'), at: Date.now(), actor: u.email, action: `ثبت سفارش ${code} (${gatewayName})` }, ...s.auditLog],
+        ...s, products, users, coupons, orders: [order, ...s.orders], walletTxs, txns, auditLog,
       }, `feat: سفارش ${code}`)
     })
     setCart([])
-    try {
-      track('order_placed', {
-        transaction_id: code, currency: 'IRR', value: placed.total, shipping: placed.shippingCost,
-        payment_status: 'pending',
-        items: placed.items.map((i) => ({ item_id: i.id, item_name: i.title, price: i.unitPrice, quantity: i.qty })),
-      })
-    } catch { /* noop */ }
+    // پاک‌سازی کلید فقط پس از ثبت قطعی + هم‌زمان با به‌روزرسانی سبد انجام می‌شود (نه قبل از setCart)
+    clearKey(fingerprint)
+    if (!deduplicated) {
+      try {
+        track('order_placed', {
+          transaction_id: code, currency: 'IRR', value: placed.total, shipping: placed.shippingCost,
+          payment_status: 'pending',
+          items: placed.items.map((i) => ({ item_id: i.id, item_name: i.title, price: i.unitPrice, quantity: i.qty })),
+        })
+      } catch { /* noop */ }
+    }
     return { ok: true, order, welcomeCode }
   }
 
