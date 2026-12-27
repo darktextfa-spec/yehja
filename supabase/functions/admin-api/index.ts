@@ -748,7 +748,7 @@ const handler = async (req: Request): Promise<Response> => {
         title: String(d.title ?? '').slice(0, 140),
         body: String(d.body ?? d.comment ?? '').slice(0, 2000),
         photos,
-        userName: String(d.userName ?? 'کاربر یه جا').slice(0, 60),
+        userName: maskDisplayName(String(d.userName ?? '')), // نام ذخیره‌شده هم هرگز خام برنمی‌گردد؛ خالی ⇒ «کاربر یه جا»
         verifiedPurchase: !!d.verifiedPurchase,
         created_at: x.created_at,
       }
@@ -1430,7 +1430,9 @@ const handler = async (req: Request): Promise<Response> => {
         if (target === prevStatus) return json({ ok: true, noop: true })
         return json({ error: 'وضعیت این سفارش نهایی است.' }, 409)
       }
-      const res = await rest('yehja_orders?id=eq.' + oid + '&status=not.in.(cancelled,refunded)', {
+      // مقایسه-و-تنظیم واقعی: علاوه بر «نهایی نبودن»، دقیقاً همان وضعیتی را شرط می‌کنیم که بالاتر خوانده‌ایم؛
+      // هر تغییر هم‌زمان وضعیت ⇒ ۰ ردیف برمی‌گردد ⇒ این درخواست می‌بازد (۴۰۹) و برنده فقط یکی است.
+      const res = await rest('yehja_orders?id=eq.' + oid + '&status=eq.' + encodeURIComponent(prevStatus), {
         method: 'PATCH',
         body: JSON.stringify({ status: target, updated_at: new Date().toISOString() }),
         headers: { Prefer: 'return=representation' },

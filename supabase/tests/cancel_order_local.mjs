@@ -1,5 +1,5 @@
 // اثبات تراکنشی‌بودن لغو سفارش روی PostgreSQL واقعی — نه stub/mock.
-// Fixture: supabase/tests/fixture_prod_like.mjs (مطابق تولید)؛ اتصال به production ندارد.
+// Fixture: supabase/tests/fixture_prod_like.mjs (مطابق دقیق Production: Trigger → public.yehja_decrement_stock() بدون آرگومان؛ Overload (p_id text, p_qty integer) RETURNS boolean)؛ اتصال به production ندارد.
 // اجرا:
 //   PG_TOOL=/tmp/pg-tool node supabase/tests/cancel_order_local.mjs
 // خروجی: "CANCEL-PROOF: PASS" یا خروج با کد ≠ ۰.

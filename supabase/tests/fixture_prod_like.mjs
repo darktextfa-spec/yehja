@@ -34,9 +34,11 @@ CREATE TABLE public.yehja_tickets (
   data jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now()
 );
 -- نکته: ایندکس سراسری legacy دقیقاً قبل از اعمال migration ساخته می‌شود (پایین‌تر؛ در «تنظیم وضعیت تولید») تا سناریوی abort روی دادهٔ تکراری قابل‌انجام باشد.
--- تریگر legacy: SECURITY DEFINER بدون search_path؛ به دنبال item->>'productId' می‌گردد (اقلام جدید کلیدِ id دارند ⇒ no-op)
-CREATE FUNCTION public.yehja_orders_decrement_stock() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER AS $t$
+-- تریگر legacy دقیقاً مطابق production (راستی‌آزمایی‌شده): Trigger «yehja_orders_decrement_stock»
+-- AFTER INSERT روی yehja_orders به public.yehja_decrement_stock() بدون آرگومان (RETURNS trigger) وصل است؛
+-- SECURITY DEFINER با search_path=public. به دنبال item->>'productId' می‌گردد (اقلام جدید کلیدِ id دارند ⇒ no-op).
+CREATE FUNCTION public.yehja_decrement_stock() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $t$
 DECLARE v_item jsonb;
 BEGIN
   FOR v_item IN SELECT value FROM jsonb_array_elements(coalesce(NEW.data->'items', '[]'::jsonb)) AS t(value) LOOP
@@ -48,20 +50,40 @@ BEGIN
 END;
 $t$;
 CREATE TRIGGER yehja_orders_decrement_stock AFTER INSERT ON public.yehja_orders
-FOR EACH ROW EXECUTE FUNCTION public.yehja_orders_decrement_stock();
--- RPCهای legacy (همان‌طور که در production ثبت شده‌اند)
-CREATE FUNCTION public.yehja_decrement_stock(p_product_id text, p_qty integer) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER AS $d$
-BEGIN UPDATE public.yehja_products SET stock = stock - p_qty WHERE id = p_product_id; END;
+FOR EACH ROW EXECUTE FUNCTION public.yehja_decrement_stock();
+-- RPCهای legacy با امضا و return type واقعی Production:
+--   yehja_decrement_stock(p_id text, p_qty integer) RETURNS boolean — SECURITY DEFINER, search_path=public, ACL postgres+service_role
+--   yehja_increment_stock(p_id text, p_qty integer) RETURNS boolean — جبران
+--   yehja_bump_coupon(p_code text) RETURNS void
+CREATE FUNCTION public.yehja_decrement_stock(p_id text, p_qty integer) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $d$
+DECLARE v_rows integer;
+BEGIN
+  UPDATE public.yehja_products SET stock = stock - p_qty WHERE id = p_id AND stock >= p_qty;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows = 1;
+END;
 $d$;
-CREATE FUNCTION public.yehja_increment_stock(p_product_id text, p_qty integer) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER AS $d$
-BEGIN UPDATE public.yehja_products SET stock = stock + p_qty WHERE id = p_product_id; END;
+CREATE FUNCTION public.yehja_increment_stock(p_id text, p_qty integer) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $d$
+DECLARE v_rows integer;
+BEGIN
+  UPDATE public.yehja_products SET stock = stock + p_qty WHERE id = p_id;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows = 1;
+END;
 $d$;
 CREATE FUNCTION public.yehja_bump_coupon(p_code text) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER AS $b$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $b$
 BEGIN UPDATE public.yehja_coupons SET data = jsonb_set(coalesce(data, '{}'::jsonb), '{usedCount}', to_jsonb(coalesce(nullif(data->>'usedCount','')::integer, 0) + 1), true) WHERE code = upper(p_code); END;
 $b$;
+-- ACL مطابق تولید: RPCهای legacy فقط برای postgres (مالک) و service_role قابل اجرا؛ PUBLIC هیچ دسترسی ندارد
+REVOKE ALL ON FUNCTION public.yehja_decrement_stock(text, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.yehja_increment_stock(text, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.yehja_bump_coupon(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.yehja_decrement_stock(text, integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.yehja_increment_stock(text, integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.yehja_bump_coupon(text) TO service_role;
 -- RLS روشن + policyهای عمومی مثل تولید
 ALTER TABLE public.yehja_products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.yehja_categories ENABLE ROW LEVEL SECURITY;

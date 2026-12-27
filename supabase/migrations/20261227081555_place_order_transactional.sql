@@ -9,7 +9,9 @@
 --  ۳) شکست هر مرحله ⇒ Rollback کامل (هیچ موجودی‌ای بدون سفارش ثبت نمی‌ماند).
 --  ۴) ایندکس یکتای سراسری قدیمی «yehja_orders_idempotency_key_idx» فقط پس از ساخت و تأیید ایندکس ترکیبی حذف می‌شود؛
 --     در صورت نبود ایندکس ترکیبی یا باقی‌ماندن ایندکس قدیمی، Migration با خطا متوقف می‌شود.
---  ۵) تریگر legacy «yehja_orders_decrement_stock» فقط از نظر امنیتی ایمن می‌شود (search_path خالی، REVOKE از PUBLIC)؛ رفتار کسر آن حفظ می‌شود.
+--  ۵) تابع واقعی تریگر «public.yehja_decrement_stock()» (بدون آرگومان، RETURNS trigger) فقط از نظر امنیتی ایمن می‌شود
+--     (search_path خالی + اشیاء schema-qualified + REVOKE از PUBLIC)؛ امضا و رفتار کسر آن حفظ می‌شود؛
+--     تابعِ ساخته‌شدهٔ اشتباه «public.yehja_orders_decrement_stock()» حذف می‌شود.
 --  اگر کلیدهای تکراری موجود باشند، مرحلهٔ ۱ با خطا متوقف می‌شود و هیچ داده‌ای دست نمی‌خورد.
 --
 -- نکات امنیتی:
@@ -18,8 +20,9 @@
 --    حتی در صورت اشتباه در مجوزها هم با RLS/نبودِ GRANT روی جدول‌ها fail-closed می‌ماند.
 --  - search_path روی رشتهٔ خالی تنظیم شده و همهٔ اشیاء با public. کوالیفای شده‌اند.
 --  - خطاهای کنترلی با errcode: 22023 ورودی نامعتبر · P0001 موجودی ناکافی · P0002 کوپن · P0003 روش ارسال · P0004 محصول · P0005 تنظیمات ارسال
---  - تریگر legacy «yehja_orders_decrement_stock» (AFTER INSERT روی yehja_orders) در این Migration دست نمی‌خورد:
---    بر اساس ممیزی داخلی، این تریگر عملاً بدون‌اثر است (به‌دنبال item->>'productId' می‌گردد، ولی اقلام با کلید «id» ذخیره می‌شوند).
+--  - Trigger legacy «yehja_orders_decrement_stock» (AFTER INSERT روی yehja_orders) به تابع «public.yehja_decrement_stock()» وصل است؛
+--    این تابع در مرحلهٔ ۴.۱ فقط از نظر امنیتی ایمن می‌شود (search_path خالی + اشیاء schema-qualified + REVOKE از PUBLIC) — امضا و رفتار حفظ می‌شود.
+--    این تریگر عملاً بدون‌اثر است (به‌دنبال item->>'productId' می‌گردد، ولی اقلام با کلید «id» ذخیره می‌شوند).
 --    اگر روزی کلید اقلام به productId تغییر کرد، این تریگر ناگهان فعال می‌شود و کسر موجودی تکراری رخ می‌دهد — قبل از چنین تغییری با مالک هماهنگ شود.
 --  - search_path خالی است و همهٔ اشیاء با public. کوالیفای شده‌اند.
 --  - هیچ دادهٔ کاربری یا secret در متن تابع وجود ندارد.
@@ -372,7 +375,9 @@ BEGIN
 
   v_total := greatest(0, v_subtotal - v_discount + v_shipping_cost);
   v_order_id := 'o-' || substr(gen_random_uuid()::text, 1, 12);
-  v_code := 'YHJ-' || floor(100000 + random() * 900000)::integer::text;
+  -- شناسهٔ عمومی سفارش: ۱۶ رقم hex از uuid v4 (۶۴ بیت فضای تصادفی ≈ ۱.۸×۱۰^۱۹ ترکیب — حدود ۱۰^۱۳ برابر بزرگ‌تر از ۶ رقم قبلی)؛
+  -- یکتایی با ایندکس یکتای موجود order_number حفظ و تضمین می‌شود؛ هیچ سفارش موجودی بازنویسی نمی‌شود.
+  v_code := 'YHJ-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 16));
 
   -- (۸) درج سفارش + مصرف اتمیک کوپن (usedCount و usedByPhones داخل همان تراکنش)
   INSERT INTO public.yehja_orders (
@@ -444,13 +449,18 @@ EXCEPTION
 END;
 $func$;
 
--- ---------- مرحلهٔ ۴.۱: ایمن‌سازی تریگر legacy «yehja_orders_decrement_stock» (رفتار بدون تغییر) ----------
--- پیش‌زمینهٔ ممیزی: این تریگر SECURITY DEFINER و بدون search_path بود؛ به‌دنبال item->>'productId' می‌گردد
--- و اقلام سفارش‌های ما کلیدِ «id» دارند ⇒ عملاً no-op است (کسر دوبار رخ نمی‌دهد).
--- این‌جا فقط امنیت تابع بسته می‌شود: search_path خالی، EXECUTE از PUBLIC گرفته می‌شود، منطق دقیق حفظ می‌شود.
--- SECURITY DEFINER عمداً حفظ می‌شود: INSERT سفارش از نقش‌های مختلف (service_role/postgres) باید مثل قبل کار کند؛
--- مالک تابع (owner) دست‌نخورده می‌ماند و رفتار کسر فقط برای سفارش‌های دارای productId فعال می‌ماند.
-CREATE OR REPLACE FUNCTION public.yehja_orders_decrement_stock()
+-- ---------- مرحلهٔ ۴.۱: اصلاح تابع واقعیِ تریگر «yehja_decrement_stock()» (امضا دقیقاً حفظ می‌شود) ----------
+-- پیش‌زمینهٔ ممیزی (راستی‌آزمایی‌شده): Trigger «yehja_orders_decrement_stock» AFTER INSERT روی yehja_orders
+-- به تابع public.yehja_decrement_stock() (بدون آرگومان، RETURNS trigger، plpgsql، SECURITY DEFINER،
+-- search_path=public) متصل است. تابع به‌دنبال item->>'productId' می‌گردد و اقلام سفارش‌های ما کلیدِ id دارند
+-- ⇒ عملاً no-op است (کسر موجودی دوبار رخ نمی‌دهد).
+-- این‌جا فقط امنیت تابع بسته می‌شود — نه امضا، نه نوع بازگشتی، نه رفتار:
+--   * SECURITY DEFINER عمداً حفظ می‌شود (رفتار همان رفتار فعلی تولید می‌ماند؛ INSERT سفارش از نقش‌های مختلف
+--     از جمله service_role بدون تغییر کار می‌کند)؛
+--   * search_path = ''' خالی می‌شود و تمام اشیاء غیرسیستمی (public.yehja_products) schema-qualified می‌مانند
+--     (pg_catalog همیشه به‌طور ضمنی جست‌وجو می‌شود)؛
+--   * منطق کسر (فقط با productId) عیناً حفظ می‌شود.
+CREATE OR REPLACE FUNCTION public.yehja_decrement_stock()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -481,14 +491,21 @@ BEGIN
 END;
 $func$;
 
-REVOKE ALL ON FUNCTION public.yehja_orders_decrement_stock() FROM PUBLIC, anon, authenticated;
-COMMENT ON FUNCTION public.yehja_orders_decrement_stock() IS
-  'تریگر legacy AFTER INSERT روی yehja_orders؛ فقط با item->>''productId'' کسر می‌کند (اقلام id ⇒ no-op). search_path خالی؛ SECURITY DEFINER با مالکیت موجود حفظ شده است.';
+REVOKE ALL ON FUNCTION public.yehja_decrement_stock() FROM PUBLIC, anon, authenticated;
+COMMENT ON FUNCTION public.yehja_decrement_stock() IS
+  'تابع تریگر «yehja_orders_decrement_stock» (AFTER INSERT روی yehja_orders)؛ فقط با item->>''productId'' کسر می‌کند (اقلام id ⇒ no-op). SECURITY DEFINER با search_path خالی؛ اشیاء schema-qualified.';
 
--- ---------- مرحلهٔ ۴.۲: محدودسازی EXECUTE توابع کنترلیِ legacy (بدون تغییر بدنه) ----------
--- ممیزی: «yehja_decrement_stock» (دو تعریف هم‌نام) و «yehja_increment_stock» و «yehja_bump_coupon» یونیت‌اند.
--- بدنهٔ هر دو تعریف یکی خوانده نشده تا تغییر داده نشود؛ فقط دسترسی EXECUTE به service_role محدود می‌شود.
--- توصیهٔ بعدی (پس از تأیید مالک): حذف تعریف تکراری + search_path صریح برای هر دو.
+-- ---------- مرحلهٔ ۴.۲: حذف تابعِ ساخته‌شدهٔ اشتباه (نام آن متعلق به Trigger است، نه تابع) ----------
+-- نسخهٔ قبلی همین migration تابع trigger را با «yehja_orders_decrement_stock()» CREATE OR REPLACE می‌کرد؛
+-- آن تابع هرگز به Trigger متصل نبود و بلااستفاده است (وابستگی مستند یا واقعی برایش یافت نشد؛
+-- مرجع Trigger واقعی pg_proc با proname='yehja_decrement_stock' و pronargs=0 است).
+DROP FUNCTION IF EXISTS public.yehja_orders_decrement_stock();
+
+-- ---------- مرحلهٔ ۴.۳: محدودسازی EXECUTE RPCهای legacy (بدنه بدون تغییر) ----------
+-- ممیزی: «yehja_decrement_stock(p_id text, p_qty integer) → boolean» (ACL تولید: postgres+service_role)،
+-- «yehja_increment_stock(p_id text, p_qty integer) → boolean» و «yehja_bump_coupon(p_code text) → void».
+-- بدنهٔ این‌ها خوانده/تغییر داده نمی‌شود؛ فقط EXECUTE از PUBLIC/anon/authenticated گرفته و به service_role داده می‌شود.
+-- (تابع تریگر، بدون آرگومان، هم در این حلقه قرار می‌گیرد و فقط REVOKE بی‌اثرِ مضاعف می‌گیرد — GRANT به service_role بی‌ضرر است.)
 DO $$
 DECLARE
   r record;

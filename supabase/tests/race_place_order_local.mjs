@@ -2,7 +2,7 @@
 // Fixture مطابق تولید راستی‌آزمایی‌شده (آدیت PHASE_00):
 //   - جدول yehja_orders با ستون‌های واقعی + ایندکس یکتای سراسری legacy «yehja_orders_idempotency_key_idx»
 //   - محصولات با price numeric و stock bigint؛ orders با total_amount numeric
-//   - تریگر legacy «yehja_orders_decrement_stock» (SECURITY DEFINER بدون search_path) + RPCهای legacy (دو تعریف yehja_decrement_stock و friends)
+//   - Trigger legacy «yehja_orders_decrement_stock» → تابع «public.yehja_decrement_stock()» (بدون آرگومان، RETURNS trigger، SECURITY DEFINER، search_path=public) + Overload RPC «(p_id text, p_qty integer) RETURNS boolean»
 //   - نقش‌های anon / authenticated / service_role (service_role = با BypassRLS) با مجوزهای واقعی؛ RLS روشن + policyهای عمومی مثل تولید
 //   - yehja_tickets با policy عمومی INSERT (قبل از migration) برای اثبات حذف کنترل‌شده
 // پیش‌نیاز: نمونهٔ محلی PostgreSQL (embedded-postgres)؛ هیچ اتصالی به production نمی‌زند.
@@ -79,14 +79,19 @@ async function main() {
   const legacyGone = (await admin.query(`SELECT count(*)::int AS c FROM pg_indexes WHERE indexname='yehja_orders_idempotency_key_idx'`)).rows[0].c
   check('unique index ترکیبی ساخته شد', idx === 1)
   check('ایندکس یکتای سراسری legacy کنترل‌شده حذف شد', legacyGone === 0)
-  const trig = (await admin.query(`SELECT prosecdef, coalesce(proconfig::text, '{}') AS cfg FROM pg_proc WHERE proname='yehja_orders_decrement_stock' AND pronamespace='public'::regnamespace`)).rows[0]
-  check('تریگر legacy SECURITY DEFINER ماند و search_path خالی گرفت', trig?.prosecdef === true && /search_path=/.test(String(trig?.cfg)))
-  const anonTriggerExec = (await admin.query(`SELECT has_function_privilege('anon', 'public.yehja_orders_decrement_stock()', 'EXECUTE') AS v`)).rows[0].v
-  const authTriggerExec = (await admin.query(`SELECT has_function_privilege('authenticated', 'public.yehja_orders_decrement_stock()', 'EXECUTE') AS v`)).rows[0].v
-  check('EXECUTE تریگر legacy از anon/authenticated گرفته شد', anonTriggerExec === false && authTriggerExec === false)
+  const wrongFn = (await admin.query(`SELECT count(*)::int AS c FROM pg_proc WHERE proname='yehja_orders_decrement_stock' AND pronamespace='public'::regnamespace`)).rows[0].c
+  check('تابعِ ساخته‌شدهٔ اشتباه «yehja_orders_decrement_stock()» حذف شد', wrongFn === 0)
+  const trig = (await admin.query(`SELECT prosecdef, coalesce(proconfig::text, '{}') AS cfg FROM pg_proc WHERE proname='yehja_decrement_stock' AND pronargs=0 AND pronamespace='public'::regnamespace`)).rows[0]
+  check('تابع واقعی تریگر: SECURITY DEFINER + search_path خالی', trig?.prosecdef === true && /search_path=/.test(String(trig?.cfg)))
+  const trigRet = (await admin.query(`SELECT t.tgname, p.prorettype::regtype::text AS ret FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid WHERE t.tgname='yehja_orders_decrement_stock' AND p.proname='yehja_decrement_stock' AND p.pronargs=0 AND p.pronamespace='public'::regnamespace`)).rows
+  check('Trigger «yehja_orders_decrement_stock» به تابع واقعی متصل است (RETURNS trigger)', trigRet.length === 1 && trigRet[0].ret === 'trigger')
+  const anonTriggerExec = (await admin.query(`SELECT has_function_privilege('anon', 'public.yehja_decrement_stock()', 'EXECUTE') AS v`)).rows[0].v
+  const authTriggerExec = (await admin.query(`SELECT has_function_privilege('authenticated', 'public.yehja_decrement_stock()', 'EXECUTE') AS v`)).rows[0].v
+  check('EXECUTE تابع تریگر از anon/authenticated گرفته شد (امضای واقعی)', anonTriggerExec === false && authTriggerExec === false)
   const decrAnon = (await admin.query(`SELECT has_function_privilege('anon', 'public.yehja_decrement_stock(text, integer)', 'EXECUTE') AS v`)).rows[0].v
   const decrSvc = (await admin.query(`SELECT has_function_privilege('service_role', 'public.yehja_decrement_stock(text, integer)', 'EXECUTE') AS v`)).rows[0].v
-  check('EXECUTE yehja_decrement_stock فقط service_role (anon قطع)', decrAnon === false && decrSvc === true)
+  const decrRet = (await admin.query(`SELECT prorettype::regtype::text AS ret FROM pg_proc WHERE proname='yehja_decrement_stock' AND pronargs=2 AND pronamespace='public'::regnamespace`)).rows[0]
+  check('Overload RPC واقعی: (text, integer) RETURNS boolean؛ EXECUTE فقط service_role', decrAnon === false && decrSvc === true && decrRet?.ret === 'boolean')
   const publicPolicies = (await admin.query(`SELECT tablename, count(*)::int AS c FROM pg_policies WHERE schemaname='public' AND tablename IN ('yehja_coupons','yehja_misc','yehja_reviews') GROUP BY tablename`)).rows
   check('همهٔ policyهای عمومی coupons/misc/reviews حذف شدند', publicPolicies.length === 0)
   const ticketPolicies = (await admin.query(`SELECT count(*)::int AS c FROM pg_policies WHERE schemaname='public' AND tablename='yehja_tickets'`)).rows[0].c
