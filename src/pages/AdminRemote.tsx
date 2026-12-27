@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Save, RefreshCw, ShieldAlert, Eye, EyeOff, Star, Trash2,
-  MessageSquareText, TicketPercent, FolderTree, FileText, Settings, ScrollText, Plus, Ban, Check, Mail, Send, Users, KeyRound, Copy, Eraser, ListChecks, BellRing,
+  MessageSquareText, TicketPercent, FolderTree, FileText, Settings, ScrollText, Plus, Ban, Check, Mail, Send, Users, KeyRound, Copy, Eraser, ListChecks, BellRing, LifeBuoy,
 } from 'lucide-react'
 import {
-  catalogApi, contentApi, settingsApi, logsApi, emailApi, secretsApi, abandonedCartsApi, conversionApi,
+  catalogApi, contentApi, settingsApi, logsApi, emailApi, secretsApi, abandonedCartsApi, conversionApi, ticketsApi,
   type RemoteCategory, type RemoteCoupon, type RemoteReview, type SecretItem,
 } from '../lib/adminApi'
 import { useApp } from '../store/AppContext'
@@ -823,6 +823,68 @@ export function FunnelPanel() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+/* ---------------- تیکت‌های پشتیبانی (owner/admin) ---------------- */
+export function TicketsPanel() {
+  const { toast } = useApp()
+  const [status, setStatus] = useState<'all' | 'open' | 'answered' | 'closed'>('open')
+  const [reply, setReply] = useState<Record<string, string>>({})
+  const [busyId, setBusyId] = useState('')
+  const { data, setData, state, err, reload } = useLoad(useCallback(() => ticketsApi.list(), []), [])
+  const list = (data ?? []).filter((t) => status === 'all' || t.status === status)
+  const sendReply = async (id: string) => {
+    const body = (reply[id] ?? '').trim()
+    if (!body) { toast('متن پاسخ را بنویسید.', 'warn'); return }
+    setBusyId(id)
+    try {
+      await ticketsApi.adminReply(id, body)
+      setData((d) => (d ?? []).map((t) => t.id === id ? { ...t, status: 'answered' as const, replies: [...t.replies, { from: 'admin' as const, body, at: Date.now() }] } : t))
+      setReply((m) => ({ ...m, [id]: '' }))
+      toast('پاسخ ثبت شد.')
+    } catch (e) { toast((e as Error).message, 'warn') } finally { setBusyId('') }
+  }
+  const closeT = async (id: string) => {
+    setBusyId(id)
+    try {
+      await ticketsApi.adminClose(id)
+      setData((d) => (d ?? []).map((t) => t.id === id ? { ...t, status: 'closed' as const } : t))
+      toast('تیکت بسته شد.')
+    } catch (e) { toast((e as Error).message, 'warn') } finally { setBusyId('') }
+  }
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><LifeBuoy size={17} className="text-saffron-600" /> تیکت‌های پشتیبانی ({toFaDigits(list.length)})</h2>
+        <div className="flex gap-1.5">{(['open', 'answered', 'closed', 'all'] as const).map((s) => (
+          <button key={s} onClick={() => setStatus(s)} className={cx('rounded-2xl border px-4 py-2 text-[10px] font-black', status === s ? 'border-brand-900 bg-brand-900 text-saffron-300' : 'border-brand-900/15 text-brand-900 hover:bg-brand-50')}>{s === 'open' ? 'در انتظار' : s === 'answered' ? 'پاسخ داده شد' : s === 'closed' ? 'بسته' : 'همه'}</button>
+        ))}</div>
+      </div>
+      <LoadBox state={state} err={err} onRetry={reload} label="تیکت‌ها" />
+      <div className="space-y-2">
+        {state === 'ready' && list.length === 0 && <p className="rounded-3xl border border-dashed border-brand-900/20 bg-white p-8 text-center text-[11px] text-brand-800/55">تیکتی در این وضعیت نیست.</p>}
+        {state === 'ready' && list.map((t) => (
+          <div key={t.id} className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11.5px] font-black text-brand-950">{t.subject}<span className="mr-2 font-mono text-[8px] text-brand-800/45" dir="ltr">{t.ticketNumber}</span></p>
+              <span className={cx('rounded-full px-2.5 py-0.5 text-[8.5px] font-black', t.status === 'open' ? 'bg-amber-100 text-amber-800' : t.status === 'answered' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600')}>{t.status === 'open' ? 'در انتظار پاسخ' : t.status === 'answered' ? 'پاسخ داده شد' : 'بسته شد'}</span>
+            </div>
+            <p className="mt-1 text-[9px] text-brand-800/55">{t.userName || 'کاربر'} · {shamsiTime(t.createdAt)}</p>
+            <p className="mt-1.5 whitespace-pre-wrap rounded-2xl bg-cream p-3 text-[11px] leading-6 text-brand-900">{t.body}</p>
+            {(t.replies ?? []).map((r, i) => (
+              <p key={i} className={cx('mt-1.5 whitespace-pre-wrap rounded-2xl p-3 text-[10.5px] leading-6', r.from === 'admin' ? 'border border-brand-100 bg-brand-50' : 'bg-cream')}><b>{r.from === 'admin' ? 'پاسخ پشتیبانی:' : 'کاربر:'}</b> {r.body}</p>
+            ))}
+            {t.status !== 'closed' && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <input value={reply[t.id] ?? ''} onChange={(e) => setReply((m) => ({ ...m, [t.id]: e.target.value }))} placeholder="پاسخ پشتیبانی…" className={fieldCls + ' min-w-0 flex-1'} onKeyDown={(e) => { if (e.key === 'Enter') void sendReply(t.id) }} />
+                <button onClick={() => void sendReply(t.id)} disabled={busyId === t.id} aria-label="ارسال پاسخ" className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-900 text-saffron-300 hover:bg-brand-800 disabled:opacity-50"><Send size={16} /></button>
+                <button onClick={() => void closeT(t.id)} disabled={busyId === t.id} className="h-11 rounded-xl border border-brand-900/15 px-4 text-[10px] font-bold text-brand-800 hover:bg-brand-50 disabled:opacity-50">بستن تیکت</button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

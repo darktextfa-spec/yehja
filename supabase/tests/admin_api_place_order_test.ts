@@ -6,6 +6,8 @@
 
 const stubState = {
   rpcMode: 'ok' as 'ok' | 'http_500' | 'network_throw',
+  cancelMode: 'ok' as 'ok' | 'p0006' | 'p0007' | 'p0004' | 'http_500' | 'dedup',
+  cancelCalls: 0,
   stock: new Map<string, number>([['prod-1', 10]]),
   orders: [] as Record<string, unknown>[],
   rpcCalls: 0,
@@ -71,6 +73,7 @@ interface TestProfile { authId: string; profile: { id: string; auth_user_id: str
 const PROFILES: Record<string, TestProfile> = {
   'tok-user1': { authId: 'auth-1', profile: { id: 'prof-1', auth_user_id: 'auth-1', phone: '09121234567', name: 'کاربر یک', role: 'customer', wallet_balance: 0, data: {} } },
   'tok-user2': { authId: 'auth-2', profile: { id: 'prof-2', auth_user_id: 'auth-2', phone: '09129876543', name: 'کاربر دو', role: 'customer', wallet_balance: 0, data: {} } },
+  'tok-admin1': { authId: 'auth-9', profile: { id: 'prof-9', auth_user_id: 'auth-9', phone: '09127777777', name: 'مدیر تست', role: 'admin', wallet_balance: 0, data: {} } },
 }
 
 function installFetchStub() {
@@ -99,14 +102,28 @@ function installFetchStub() {
       if (stubState.rpcMode === 'http_500') return Promise.resolve(jsonRes({ message: 'connection terminated unexpectedly' }, 500))
       return Promise.resolve(stubTransactionalRpc(bodyText))
     }
+    if (path === '/rest/v1/rpc/yehja_cancel_order') {
+      stubState.cancelCalls++
+      if (stubState.cancelMode === 'http_500') return Promise.resolve(jsonRes({ message: 'connection terminated unexpectedly' }, 500))
+      if (stubState.cancelMode === 'p0006') return Promise.resolve(jsonRes({ code: 'P0006', message: 'order not found: o-x' }, 400))
+      if (stubState.cancelMode === 'p0007') return Promise.resolve(jsonRes({ code: 'P0007', message: 'order not cancellable in status shipped' }, 400))
+      if (stubState.cancelMode === 'p0004') return Promise.resolve(jsonRes({ code: 'P0004', message: 'product not found for restock: prod-1' }, 400))
+      if (stubState.cancelMode === 'dedup') return Promise.resolve(jsonRes({ deduplicated: true, restocked: 0, order: { id: 'o-x', status: 'cancelled' } }))
+      return Promise.resolve(jsonRes({ deduplicated: false, restocked: 2, order: { id: 'o-x', status: 'cancelled' } }))
+    }
+    if (path === '/rest/v1/yehja_settings') {
+      return Promise.resolve(jsonRes([{ data: { orderEmailNotifications: false, welcomeEmailNotifications: false } }]))
+    }
     if (path === '/rest/v1/yehja_abandoned_carts') {
       stubState.abandonedCartCalls++
       return Promise.resolve(jsonRes(null, 204))
     }
     if (path === '/rest/v1/yehja_audit_logs') return Promise.resolve(jsonRes(null, 201))
     if (path === '/rest/v1/yehja_orders') {
+      if (method === 'PATCH') return Promise.resolve(jsonRes([{ id: 'o-1' }]))
+      const select = qs.get('select') ?? ''
+      if (select.includes('status') && qs.get('id')) return Promise.resolve(jsonRes([{ status: 'pending' }]))
       // فقط برای بررسیِ سفارش اول (کد خوشامدگویی)
-      if (qs.get('customer_phone')) return Promise.resolve(jsonRes([]))
       return Promise.resolve(jsonRes([]))
     }
     return Promise.resolve(jsonRes({ message: 'stub: unhandled ' + method + ' ' + path }, 404))
@@ -123,6 +140,8 @@ const { handler } = await import('../functions/admin-api/index.ts')
 
 const RESET = () => {
   stubState.rpcMode = 'ok'
+  stubState.cancelMode = 'ok'
+  stubState.cancelCalls = 0
   stubState.stock = new Map([['prod-1', 10]])
   stubState.orders = []
   stubState.rpcCalls = 0
@@ -259,3 +278,78 @@ function assertEquals<T>(actual: T, expected: T, msg?: string) {
     throw new Error((msg ? msg + ' — ' : '') + `actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`)
   }
 }
+
+const postAdmin = (tok: string, action: string, body: unknown) =>
+  handler(new Request('https://stub.invalid/functions/v1/admin-api?action=' + action, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }))
+
+Deno.test('۱۳) لغو ادمین — RPC تراکنشی صدا می‌خورد؛ ۲۰۰ با restocked', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.ok, true)
+  assertEquals(data.restocked, 2)
+  assertEquals(stubState.cancelCalls, 1)
+})
+
+Deno.test('۱۴) لغو سفارشِ ناموجود (P0006) → ۴۰۴ «order not found»', async () => {
+  RESET()
+  stubState.cancelMode = 'p0006'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-x', status: 'cancelled' })
+  assertEquals(res.status, 404)
+})
+
+Deno.test('۱۵) لغو سفارش ارسال‌شده (P0007) → ۴۰۹ «این سفارش دیگر قابل لغو نیست.»', async () => {
+  RESET()
+  stubState.cancelMode = 'p0007'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(data.error, 'این سفارش دیگر قابل لغو نیست.')
+})
+
+Deno.test('۱۶) شکست برگشت موجودی (P0004) → ۴۰۹ با پیام ایمن؛ هیچ ادعای موفقیت نمی‌شود', async () => {
+  RESET()
+  stubState.cancelMode = 'p0004'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(typeof data.error, 'string')
+  assertEquals(String(data.error).includes('برگشت موجودی'), true)
+})
+
+Deno.test('۱۷) خطای ۵۰۰ RPC لغو → ۵۰۰ عمومی (بدون نشت جزئیات داخلی)', async () => {
+  RESET()
+  stubState.cancelMode = 'http_500'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 500)
+})
+
+Deno.test('۱۸) لغو تکراری (deduplicated=true از RPC) → {ok:true, noop:true} بدون خطا', async () => {
+  RESET()
+  stubState.cancelMode = 'dedup'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.noop, true)
+})
+
+Deno.test('۱۹) تغییر وضعیت غیرلغو همچنان کار می‌کند (PATCH مقایسه-و-تنظیم → {ok:true})', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'processing' })
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.ok, true)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۲۰) مشتری (غیر staff) اصلاً به update_order راه ندارد → ۴۰۳', async () => {
+  RESET()
+  const res = await postAdmin('tok-user1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 403)
+  assertEquals(stubState.cancelCalls, 0)
+})

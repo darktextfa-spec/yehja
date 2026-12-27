@@ -347,6 +347,35 @@ export const assistantApi = {
   plan: (message: string, history?: { role: 'user' | 'assistant'; content: string }[]) =>
     call<AssistantPlan>('assistant_plan', undefined, { message, history }),
 }
+/* ---------- تیکت‌های پشتیبانی ---------- */
+export interface RemoteTicket {
+  id: string
+  ticketNumber: string
+  userId: string
+  userName: string
+  subject: string
+  body: string
+  status: 'open' | 'answered' | 'closed'
+  createdAt: number
+  updatedAt: number
+  replies: { from: 'user' | 'admin'; body: string; at: number }[]
+}
+const mapTicket = (t: RemoteTicket) => ({
+  id: t.id, ticketNumber: t.ticketNumber, userId: t.userId, userName: t.userName, subject: t.subject, body: t.body,
+  status: t.status, createdAt: t.createdAt, updatedAt: t.updatedAt, replies: t.replies,
+})
+export const ticketsApi = {
+  /** ثبت تیکت — سمت سرور در جدول yehja_tickets ذخیره می‌شود (بدون سیاست عمومی). */
+  create: async (subject: string, body: string) => mapTicket((await call<{ ticket: RemoteTicket }>('ticket_create', undefined, { subject, body })).ticket),
+  mine: async () => ((await call<{ tickets: RemoteTicket[] }>('tickets_my')).tickets).map(mapTicket),
+  reply: (id: string, body: string) => call<{ ok: boolean }>('ticket_reply', undefined, { id, body }),
+  close: (id: string) => call<{ ok: boolean }>('ticket_close', undefined, { id }),
+  /** فقط owner/admin سمت سرور */
+  list: async () => ((await call<{ tickets: RemoteTicket[] }>('tickets_list')).tickets).map(mapTicket),
+  adminReply: (id: string, body: string) => call<{ ok: boolean }>('ticket_admin_reply', undefined, { id, body }),
+  adminClose: (id: string) => call<{ ok: boolean }>('ticket_admin_close', undefined, { id }),
+}
+
 /* ---------- سبد رهاشده (کاربر عادی = همگام‌سازی؛ ادمین = فهرست و یادآوری) ---------- */
 export const cartSyncApi = {
   /** سبد را روی سرور همگام می‌کند تا بازیابی (پیامک/ایمیل/بنر سایت) کار کند. آرایهٔ خالی = پاک‌سازی. */

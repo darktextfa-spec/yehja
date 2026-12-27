@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   ShieldCheck, LayoutDashboard, ShoppingCart, Package, Users, LogOut, Plus, Ban,
   CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound, Copy, ExternalLink,
-  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot, BellRing, ListChecks} from 'lucide-react'
+  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot, BellRing, ListChecks, LifeBuoy} from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { profileApi, teamApi, type RemoteProfile } from '../lib/adminApi'
 import { useApp } from '../store/AppContext'
@@ -12,7 +12,7 @@ import LogoMark from '../components/LogoMark'
 import Dashboard from './admin/Dashboard'
 import OrdersAdmin from './admin/OrdersAdmin'
 import ProductsAdmin from './admin/ProductsAdmin'
-import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel, EmailPanel, AbandonedCartsPanel, FunnelPanel } from './AdminRemote'
+import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel, EmailPanel, AbandonedCartsPanel, FunnelPanel, TicketsPanel } from './AdminRemote'
 import OwnerAssistant from './admin/OwnerAssistant'
 
 type PortalKind = 'owner' | 'admin' | 'seller'
@@ -152,6 +152,7 @@ const TABS: Record<PortalKind, { id: string; label: string; icon: React.ReactNod
     { id: 'categories', label: 'دسته‌ها', icon: <FolderTree size={15} /> },
     { id: 'coupons', label: 'کوپن‌ها', icon: <TicketPercent size={15} /> },
     { id: 'reviews', label: 'دیدگاه‌ها', icon: <MessageSquareText size={15} /> },
+    { id: 'tickets', label: 'تیکت‌ها', icon: <LifeBuoy size={15} /> },
     { id: 'content', label: 'محتوا', icon: <FileText size={15} /> },
     { id: 'settings', label: 'تنظیمات', icon: <Settings size={15} /> },
     { id: 'logs', label: 'لاگ‌ها', icon: <ScrollText size={15} /> },
@@ -166,6 +167,7 @@ const TABS: Record<PortalKind, { id: string; label: string; icon: React.ReactNod
     { id: 'categories', label: 'دسته‌ها', icon: <FolderTree size={15} /> },
     { id: 'coupons', label: 'کوپن‌ها', icon: <TicketPercent size={15} /> },
     { id: 'reviews', label: 'دیدگاه‌ها', icon: <MessageSquareText size={15} /> },
+    { id: 'tickets', label: 'تیکت‌ها', icon: <LifeBuoy size={15} /> },
   ],
   seller: [
     { id: 'orders', label: 'سفارش‌ها', icon: <ShoppingCart size={15} /> },
@@ -222,6 +224,7 @@ function PortalChrome({ kind, profile, onSignOut }: { kind: PortalKind; profile:
         {tab === 'categories' && kind !== 'seller' && <CategoriesPanel />}
         {tab === 'coupons' && kind !== 'seller' && <CouponsPanel />}
         {tab === 'reviews' && kind !== 'seller' && <ReviewsPanel />}
+        {tab === 'tickets' && kind !== 'seller' && <TicketsPanel />}
         {tab === 'content' && kind === 'owner' && <ContentPanel />}
         {tab === 'settings' && kind === 'owner' && <SettingsPanel />}
         {tab === 'logs' && kind === 'owner' && <LogsPanel />}

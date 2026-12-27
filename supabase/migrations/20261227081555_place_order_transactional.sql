@@ -5,8 +5,11 @@
 -- اهداف:
 --  ۱) قید یکتای دیتابیس روی (user_id, data->>'idempotencyKey') برای سفارش‌های دارای کلید.
 --  ۲) RPC واحد و تراکنشی برای ثبت سفارش: قفل‌گذاری هم‌زمانی کلید، تشخیص سفارش قبلی،
---     اعتبارسنجی و کسر موجودی با FOR UPDATE، اعتبارسنجی کوپن و ارسال، درج سفارش — همگی در یک تراکنش.
+--     اعتبارسنجی و کسر موجودی با FOR UPDATE، اعتبارسنجی کوپن (با قفل ردیف کوپن) و ارسال، درج سفارش — همگی در یک تراکنش.
 --  ۳) شکست هر مرحله ⇒ Rollback کامل (هیچ موجودی‌ای بدون سفارش ثبت نمی‌ماند).
+--  ۴) ایندکس یکتای سراسری قدیمی «yehja_orders_idempotency_key_idx» فقط پس از ساخت و تأیید ایندکس ترکیبی حذف می‌شود؛
+--     در صورت نبود ایندکس ترکیبی یا باقی‌ماندن ایندکس قدیمی، Migration با خطا متوقف می‌شود.
+--  ۵) تریگر legacy «yehja_orders_decrement_stock» فقط از نظر امنیتی ایمن می‌شود (search_path خالی، REVOKE از PUBLIC)؛ رفتار کسر آن حفظ می‌شود.
 --  اگر کلیدهای تکراری موجود باشند، مرحلهٔ ۱ با خطا متوقف می‌شود و هیچ داده‌ای دست نمی‌خورد.
 --
 -- نکات امنیتی:
@@ -44,6 +47,34 @@ CREATE UNIQUE INDEX IF NOT EXISTS yehja_orders_user_idempotency_key
   ON public.yehja_orders (user_id, (data->>'idempotencyKey'))
   WHERE jsonb_typeof(data) = 'object' AND data ? 'idempotencyKey';
 
+-- ---------- مرحلهٔ ۲.۱: تأیید ساخت موفق ایندکس ترکیبی — بدون آن، حذف ایندکس قدیمی انجام نمی‌شود ----------
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname = 'public' AND indexname = 'yehja_orders_user_idempotency_key'
+  ) THEN
+    RAISE EXCEPTION 'migration aborted: composite index yehja_orders_user_idempotency_key not present after creation; legacy index left untouched';
+  END IF;
+END $$;
+
+-- ---------- مرحلهٔ ۲.۲: حذف کنترل‌شدهٔ ایندکس یکتای سراسری قدیمی ----------
+-- فقط پس از ساخت و تأیید ایندکس ترکیبی. یکتایی ترکیبی (user_id, key) امنیت را تضعیف نمی‌کند:
+-- dedup فقط به سفارش قبلیِ همان کاربر نیاز دارد و نباید کلید کاربر دیگری را لو بدهد.
+-- اگر «yehja_orders_idempotency_key_idx» ایندکس نباشد (مثلاً constraint)، DROP INDEX شکست می‌خورد ⇒ کل Migration rollback می‌شود (ایمن).
+DROP INDEX IF EXISTS public.yehja_orders_idempotency_key_idx;
+
+-- ---------- مرحلهٔ ۲.۳: تأیید حذف ایندکس قدیمی ----------
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname = 'public' AND indexname = 'yehja_orders_idempotency_key_idx'
+  ) THEN
+    RAISE EXCEPTION 'migration aborted: legacy index yehja_orders_idempotency_key_idx still exists';
+  END IF;
+END $$;
+
 -- ---------- مرحلهٔ ۳: تابع کوپن تراکنشی (منبع واحد حقیقت برای اعتبارسنجی کوپن) ----------
 CREATE OR REPLACE FUNCTION public.yehja_quote_coupon(p_code text, p_subtotal bigint, p_phone text)
 RETURNS jsonb
@@ -73,10 +104,13 @@ BEGIN
     RETURN jsonb_build_object('ok', true, 'discount', 0, 'code', '');
   END IF;
 
+  -- قفل ردیف کوپن تا پایان تراکنش: validation و مصرف اتمیک می‌شوند؛
+  -- usageLimit و maxUsesPerPhone در درخواست‌های هم‌زمان دور زده نمی‌شوند.
   SELECT id, code, is_active, data INTO v_coupon
   FROM public.yehja_coupons
   WHERE code = v_code
-  LIMIT 1;
+  LIMIT 1
+  FOR UPDATE;
 
   IF NOT FOUND OR v_coupon.is_active = false THEN
     RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف نامعتبر است.');
@@ -409,6 +443,70 @@ EXCEPTION
     RAISE;
 END;
 $func$;
+
+-- ---------- مرحلهٔ ۴.۱: ایمن‌سازی تریگر legacy «yehja_orders_decrement_stock» (رفتار بدون تغییر) ----------
+-- پیش‌زمینهٔ ممیزی: این تریگر SECURITY DEFINER و بدون search_path بود؛ به‌دنبال item->>'productId' می‌گردد
+-- و اقلام سفارش‌های ما کلیدِ «id» دارند ⇒ عملاً no-op است (کسر دوبار رخ نمی‌دهد).
+-- این‌جا فقط امنیت تابع بسته می‌شود: search_path خالی، EXECUTE از PUBLIC گرفته می‌شود، منطق دقیق حفظ می‌شود.
+-- SECURITY DEFINER عمداً حفظ می‌شود: INSERT سفارش از نقش‌های مختلف (service_role/postgres) باید مثل قبل کار کند؛
+-- مالک تابع (owner) دست‌نخورده می‌ماند و رفتار کسر فقط برای سفارش‌های دارای productId فعال می‌ماند.
+CREATE OR REPLACE FUNCTION public.yehja_orders_decrement_stock()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $func$
+DECLARE
+  v_item jsonb;
+  v_id text;
+  v_qty integer;
+BEGIN
+  FOR v_item IN
+    SELECT value FROM jsonb_array_elements(coalesce(NEW.data->'items', '[]'::jsonb)) AS t(value)
+  LOOP
+    v_id := nullif(v_item->>'productId', '');
+    IF v_id IS NULL THEN
+      CONTINUE; -- اقلام فعلی (کلید id) ⇒ no-op، همان رفتار production امروز
+    END IF;
+    BEGIN
+      v_qty := (v_item->>'qty')::integer;
+    EXCEPTION WHEN others THEN
+      v_qty := 0;
+    END;
+    IF v_qty > 0 THEN
+      UPDATE public.yehja_products SET stock = stock - v_qty WHERE id = v_id;
+    END IF;
+  END LOOP;
+  RETURN NEW;
+END;
+$func$;
+
+REVOKE ALL ON FUNCTION public.yehja_orders_decrement_stock() FROM PUBLIC, anon, authenticated;
+COMMENT ON FUNCTION public.yehja_orders_decrement_stock() IS
+  'تریگر legacy AFTER INSERT روی yehja_orders؛ فقط با item->>''productId'' کسر می‌کند (اقلام id ⇒ no-op). search_path خالی؛ SECURITY DEFINER با مالکیت موجود حفظ شده است.';
+
+-- ---------- مرحلهٔ ۴.۲: محدودسازی EXECUTE توابع کنترلیِ legacy (بدون تغییر بدنه) ----------
+-- ممیزی: «yehja_decrement_stock» (دو تعریف هم‌نام) و «yehja_increment_stock» و «yehja_bump_coupon» یونیت‌اند.
+-- بدنهٔ هر دو تعریف یکی خوانده نشده تا تغییر داده نشود؛ فقط دسترسی EXECUTE به service_role محدود می‌شود.
+-- توصیهٔ بعدی (پس از تأیید مالک): حذف تعریف تکراری + search_path صریح برای هر دو.
+DO $$
+DECLARE
+  r record;
+  fn text;
+BEGIN
+  FOREACH fn IN ARRAY ARRAY['yehja_decrement_stock', 'yehja_increment_stock', 'yehja_bump_coupon'] LOOP
+    FOR r IN
+      SELECT p.oid,
+             p.proname,
+             pg_get_function_identity_arguments(p.oid) AS args
+      FROM pg_proc p
+      WHERE p.proname = fn AND p.pronamespace = 'public'::regnamespace
+    LOOP
+      EXECUTE format('REVOKE ALL ON FUNCTION public.%I(%s) FROM PUBLIC, anon, authenticated', r.proname, r.args);
+      EXECUTE format('GRANT EXECUTE ON FUNCTION public.%I(%s) TO service_role', r.proname, r.args);
+    END LOOP;
+  END LOOP;
+END $$;
 
 -- ---------- مرحلهٔ ۵: فقط نقش سروری می‌تواند اجرا کند ----------
 REVOKE ALL ON FUNCTION public.yehja_quote_coupon(text, bigint, text) FROM PUBLIC, anon, authenticated;

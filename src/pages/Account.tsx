@@ -368,7 +368,6 @@ function AddressesTab({ userId, addresses, onSave }: { userId: string; addresses
 }
 
 function TicketsTab({ tickets, onCreate, onReply, onClose }: { tickets: import('../types').Ticket[]; onCreate: (s: string, b: string) => void; onReply: (id: string, from: 'user' | 'admin', body: string) => void; onClose: (id: string) => void }) {
-  const isDev = import.meta.env.DEV
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -376,26 +375,13 @@ function TicketsTab({ tickets, onCreate, onReply, onClose }: { tickets: import('
   return (
     <div>
       <h1 className="mb-3 text-base font-black text-brand-950">پشتیبانی «یه جا»</h1>
-      {!isDev && (
-        <div className="rounded-3xl border border-brand-900/10 bg-white p-6 text-center shadow-sm">
-          <LifeBuoy size={40} strokeWidth={1.3} className="mx-auto text-brand-800/45" />
-          <p className="mt-2 text-[12px] font-black text-brand-950">پاسخ سریع و مستقیم</p>
-          <p className="mt-1 text-[10.5px] leading-6 text-brand-800/65">تیکت آنلاین به‌زودی راه‌اندازی می‌شود. تا آن زمان، راه‌های ارتباطی مستقیم ما:</p>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <a href="tel:09924965205" className="flex h-11 items-center gap-2 rounded-2xl bg-brand-950 px-5 text-[11px] font-black text-saffron-300"><Smartphone size={15} /> <span dir="ltr">۰۹۹۲۴۹۶۵۲۰۵</span></a>
-            <a href="mailto:support@yehja.ir" className="flex h-11 items-center gap-2 rounded-2xl border border-brand-900/15 bg-cream px-5 text-[11px] font-bold text-brand-900">📧 support@yehja.ir</a>
-          </div>
-          <p className="mt-3 text-[9.5px] text-brand-800/55">همکاران «یه جا» در تایم اداری (شنبه تا چهارشنبه ۹ الی ۱۷، پنجشنبه) پاسخگوی شما هستند.</p>
-        </div>
-      )}
-      {isDev && (
       <form onSubmit={(e) => { e.preventDefault(); if (subject.trim() && body.trim()) { onCreate(subject.trim(), body.trim()); setSubject(''); setBody('') } }} className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm">
         <p className="text-[11.5px] font-black text-brand-950">تیکت جدید</p>
         <input value={subject} onChange={(e) => setSubject(e.target.value)} required placeholder="موضوع (مثلاً پیگیری سفارش…)" className={fieldCls + ' mt-2'} />
         <textarea value={body} onChange={(e) => setBody(e.target.value)} required rows={3} placeholder="متن پیام شما…" className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11.5px] leading-6 outline-none focus:border-saffron-500" />
         <button type="submit" className="mt-2 flex items-center gap-1.5 rounded-2xl bg-brand-900 px-6 py-2.5 text-[11px] font-black text-saffron-300 hover:bg-brand-800"><Send size={14} /> ارسال تیکت</button>
+        <p className="mt-2 text-[9px] leading-5 text-brand-800/60">راهی مستقیم هم می‌خواهید؟ <a href="tel:09924965205" dir="ltr" className="font-bold text-brand-900">۰۹۹۲۴۹۶۵۲۰۵</a> · <a href="mailto:support@yehja.ir" className="font-bold text-brand-900">support@yehja.ir</a> — تایم اداری پاسخگو هستیم.</p>
       </form>
-      )}
       <ul className="mt-4 space-y-2">
         {tickets.length === 0 && <EmptyBox text="هنوز تیکتی ثبت نکرده‌اید." />}
         {tickets.map((t) => (

@@ -28,7 +28,9 @@ export default function Checkout() {
   const storeInfo = useStoreInfo()
   const shippingOptions = (storeInfo?.shippingMethods?.filter((m) => m.isActive !== false) ?? [])
     .map((m, i) => ({ id: m.id ?? `ship-${i}`, name: m.title ?? 'ارسال استاندارد', desc: m.description ?? '', time: m.estimatedDays ?? storeInfo?.deliveryEstimateText ?? '', cost: Number(m.cost ?? 0) }))
-  const effectiveOptions = shippingOptions.length ? shippingOptions : [{ id: 'ship-standard', name: 'ارسال استاندارد فروشگاه یه جا', desc: 'بسته‌بندی ایمن و ارسال مستقیم به نشانی شما', time: storeInfo?.deliveryEstimateText ?? '۵ تا ۷ روز کاری', cost: Number(storeInfo?.defaultShippingCost ?? 0) }]
+  // وقتی هیچ روش ارسال فعالی سمت فروشگاه تعریف نشده، «روش پیش‌فرض فروشگاه» (id خالی) به سرور می‌رود؛
+  // سرور در آن حالت از defaultShippingCost خودِ تنظیمات استفاده می‌کند — قیمت ساختگی به سرور فرستاده نمی‌شود.
+  const effectiveOptions = shippingOptions.length ? shippingOptions : [{ id: '', name: 'ارسال استاندارد فروشگاه', desc: 'بسته‌بندی ایمن و ارسال مستقیم به نشانی شما', time: storeInfo?.deliveryEstimateText ?? '۵ تا ۷ روز کاری', cost: Number(storeInfo?.defaultShippingCost ?? 0) }]
   const [shippingId, setShippingId] = useState('')
   const [couponCode, setCouponCode] = useState('')
   const [appliedCode, setAppliedCode] = useState('')

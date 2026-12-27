@@ -1,7 +1,23 @@
 # یه جا — راهنمای تحویل و ادامه‌ی کار
 
 > این سند بدون هیچ کلید/توکنی نوشته شده است. اطلاعات محرمانه فقط در داشبوردهای مربوطه نگه‌داری می‌شوند.
-> تاریخ آخرین به‌روزرسانی این سند: ۲۰۲۶-۱۲-۱۶
+> تاریخ آخرین به‌روزرسانی این سند: ۲۰۲۶-۱۲-۲۷
+
+## به‌روزرسانی ۲۰۲۶-۱۲-۲۷ — Release Candidate (اصلاح نهایی پیش از انتشار)
+
+مبنا: `d5a49c9452f317ba2e62b3dd56a50bd36861ea6f` روی `dev/yehja-store-build`. هیچ Migration روی production اجرا نشده؛ هیچ داده‌ای حذف/بازنویسی نشده؛ deploy انجام نشده. Production/دامنه دست‌نخورده.
+
+**محتوا:**
+- **A) ایندکس idempotency:** Migration اول پس از ساخت/تأیید ایندکس ترکیبی `(user_id, data->>'idempotencyKey')`، ایندکس سراسری legacy «yehja_orders_idempotency_key_idx» را کنترل‌شده حذف می‌کند؛ در صورت نبود ایندکس ترکیبی یا خطا در حذف، کل Migration rollback می‌شود. پیش‌بررسی تولید (فقط مبنای تست): یک سفارش، صفر کلید، صفر گروه تکراری.
+- **B) کوپن تراکنشی:** خواندن کوپن در `yehja_quote_coupon` با `FOR UPDATE`؛ اعتبارسنجی/مصرف/درج سفارش در یک تراکنش. تست واقعی PG: usageLimit=1 با ۱۰ درخواست هم‌زمان ⇒ دقیقاً ۱ سفارش؛ maxUsesPerPhone=1 ⇒ دقیقاً ۱ استفاده برای شماره؛ usedCount دقیقاً مطابق سفارش‌های قطعی؛ Rollback کاملِ خطاها.
+- **C) لغو تراکنشی:** RPC جدید «yehja_cancel_order» (migration دوم): قفل ردیف سفارش + بازبینی وضعیت (cancelled/refunded نهایی و deduplicated؛ shipped/delivered ⇒ P0007؛ فقط ارسال‌نشده) + قفل اقلام به ترتیب id + برگشت موجودی + سپس وضعیت cancelled؛ همهٔ خطاها Rollback کامل. admin-api دیگر PATCH پراکنده + increment_stock جدا ندارد؛ وضعیت‌های غیرلغو هم با مقایسه-و-تنظیم اتمیک (`status=not.in.(cancelled,refunded)` + representation) و در صورت ازدست‌رفتن رقابت ۴۰۹ می‌دهد.
+- **D) تست مطابق تولید:** fixture جدید `supabase/tests/fixture_prod_like.mjs` (ساختار واقعی orders/products/coupons/tickets/reviews/misc + ایندکس سراسری legacy قبل از migration + تریگر legacy `yehja_orders_decrement_stock` با SECURITY DEFINER + RPCهای legacy یونیت‌دار + نقش‌های anon/authenticated/service_role با مجوزهای واقعی و service_role با BYPASSRLS + RLS روشن و policyهای عمومی مثل تولید). تست فقط با superuser اجرا نمی‌شود: RPC با `SET ROLE service_role` و رد شدن authenticated/anon هم تست شد. تریگر legacy به `item->>'productId'` وابسته است و no-op است؛ در Migration اول از نظر search_path/REVOKE ایمن شد (رفتار کسر حفظ شد). اثبات نشد: کسر مضاعف صفر.
+- **E) روش ارسال:** fallback چک‌اوت «id خالی = روش پیش‌فرض فروشگاه» است (دیگر قیمت ساختگی «ship-standard» فرستاده نمی‌شود)؛ سرور از `defaultShippingCost` تنظیمات استفاده می‌کند؛ روش ناشناخته/غیرفعال ⇒ P0003 (۴۰۰ با پیام فارسی)؛ روش پیش‌فرض وقتی هیچ روش فعالی نیست کار می‌کند.
+- **F) تیکت پشتیبانی + RLS:** تیکت دیگر local-state نیست: RPCهای `ticket_create/tickets_my/ticket_reply/ticket_close` (کاربر احرازشده) و `tickets_list/ticket_admin_reply/ticket_admin_close` (فقط owner/admin)؛ فرانت Account و «تیکت‌ها» در پنل owner/admin وصل شد؛ جدول yehja_tickets policy عمومی ندارد (service_role-only) + ستون user_id/created_at/updated_at با migration سوم. **migration چهارم** policyهای عمومی `yehja_coupons/yehja_misc/yehja_reviews` را حذف می‌کند (دسترسی مستقیم غیرضروری؛ خواندن/ثبت فقط از admin-api؛ reviews دیگر خام/بدون ماسک نمایش داده نمی‌شوند). products/categories دست‌نخورده.
+- **G) CI:** `.github/workflows/ci.yml` در Remote وجود ندارد (توکن scope «workflow» ندارد)؛ فایل لوکال آماده است و Step تست‌های PG اضافه شد؛ برای افزودن از GitHub UI به مجوز مالک نیاز دارد. هیچ Deploy job از dev وجود ندارد.
+- **تست‌ها:** ۱۲/۱۲ یونیت سفارش (node) + ۲۰ آزمون deno admin-api (۱۹ passed، ۱ ignored عمداً) + `race_place_order_local.mjs` (RACE-PROOF: PASS؛ شامل تست service_role) + `cancel_order_local.mjs` (CANCEL-PROOF: PASS) + tsc ۰ خطا + build سبز (prebuild sitemap → vite → prerender ۵۹۰+۱۳ صفحه) + `npm audit` ۰ آسیب‌پذیری.
+- **مالکیت/کلیدها:** OWNER_PHONE از قبل فقط ENV بود؛ هیچ secret در این مجموعه چاپ/commit نشده؛ `public/sitemap.xml` در build بازتولید می‌شود و قبل از commit revert شد.
+- **کارهای باقی‌ماندهٔ مالک (قبل از انتشار):** (۱) اعمال ۴ Migration به ترتیب timestamp با Supabase CLI/داشبورد (place → cancel → tickets → rls)؛ (۲) تأیید پس از اعمال: نبود «yehja_orders_idempotency_key_idx» و وجود «yehja_orders_user_idempotency_key»؛ (۳) ساخت/تأیید CHAPOKAN_TOKEN برای CI یا افزودن ci.yml از GitHub UI؛ (۴) استقرار فرانت/فانکشن طبق رویهٔ قبلی؛ (۵) حذف سیاست جایگزین در صورت نیاز به نمایش عمومی reviews (توصیه: نگه‌ندارید).
 
 ## ۰) به‌روزرسانی ۲۰۲۶-۱۲-۰۸ — فازهای B تا F (ثبت نهایی مالک برای دیپلوی است)
 

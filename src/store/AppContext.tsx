@@ -8,7 +8,7 @@ import type {
 // دادهٔ ثابتِ توسعهٔ محلی (۹۶۵KB) فقط در محیط DEV لود می‌شود و در بیلد تولید حذف می‌شود
 import { uid } from '../lib/format'
 import { supabase } from '../lib/supabase'
-import { profileApi, emailApi, orderApi, cartSyncApi } from '../lib/adminApi'
+import { profileApi, emailApi, orderApi, cartSyncApi, ticketsApi } from '../lib/adminApi'
 import { track } from '../lib/analytics'
 import { orderFingerprint, loadOrCreateKey, clearKey } from '../lib/orderIdempotency'
 import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
@@ -307,6 +307,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }).catch(() => undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // بارگذاری تیکت‌های سرور برای کاربر واردشده (فقط تولید)
+  useEffect(() => {
+    if (!import.meta.env.PROD || !sessionId) return
+    let alive = true
+    ticketsApi.mine()
+      .then((tickets) => { if (alive) setState((s) => ({ ...s, tickets })) })
+      .catch(() => undefined) // تیکت‌ها اختیاری‌اند؛ خطا نباید سایت را ببندد
+    return () => { alive = false }
+  }, [sessionId])
 
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
@@ -670,8 +680,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((s) => ({ ...s, reviews: [r, ...s.reviews] }))
   }
 
+  // تیکت پشتیبانی: در تولید از سرور (yehja_tickets با RLS بدون policy عمومی، فقط service_role) می‌آید؛
+  // در توسعهٔ محلی رفتار نمایشی قبلی حفظ می‌شود.
   const createTicket: AppContextValue['createTicket'] = (subject, body) => {
     if (!currentUser) { toast('وارد حساب شوید.', 'warn'); return }
+    if (import.meta.env.PROD) {
+      ticketsApi.create(subject, body)
+        .then((ticket) => {
+          setState((s) => ({ ...s, tickets: [ticket, ...s.tickets] }))
+          toast('تیکت شما ثبت شد؛ به‌زودی پاسخ می‌دهیم.')
+        })
+        .catch((e) => toast((e as Error).message || 'ثبت تیکت با خطا روبه‌رو شد.', 'warn'))
+      return
+    }
     setState((s) => ({
       ...s,
       tickets: [{
@@ -683,6 +704,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const replyTicket: AppContextValue['replyTicket'] = (id, from, body) => {
+    if (import.meta.env.PROD) {
+      if (from !== 'user') { toast('پاسخ کارکنان فقط از «پنل مدیریت» انجام می‌شود.', 'warn'); return }
+      ticketsApi.reply(id, body)
+        .then(() => setState((s) => ({
+          ...s,
+          tickets: s.tickets.map((t) => (t.id === id ? { ...t, status: 'open' as const, replies: [...t.replies, { from: 'user' as const, body, at: Date.now() }] } : t)),
+        })))
+        .catch((e) => toast((e as Error).message || 'ثبت پاسخ با خطا روبه‌رو شد.', 'warn'))
+      return
+    }
     setState((s) => maybeAutoCommit({
       ...s,
       tickets: s.tickets.map((t) => (t.id === id ? { ...t, status: from === 'admin' ? 'answered' : 'open', replies: [...t.replies, { from, body, at: Date.now() }] } : t)),
@@ -690,6 +721,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const closeTicket: AppContextValue['closeTicket'] = (id) => {
+    if (import.meta.env.PROD) {
+      ticketsApi.close(id)
+        .then(() => {
+          setState((s) => ({ ...s, tickets: s.tickets.map((t) => (t.id === id ? { ...t, status: 'closed' as const } : t)) }))
+          toast('تیکت بسته شد.')
+        })
+        .catch((e) => toast((e as Error).message || 'بستن تیکت با خطا روبه‌رو شد.', 'warn'))
+      return
+    }
     setState((s) => ({ ...s, tickets: s.tickets.map((t) => (t.id === id ? { ...t, status: 'closed' as const } : t)) }))
     toast('تیکت بسته شد.')
   }

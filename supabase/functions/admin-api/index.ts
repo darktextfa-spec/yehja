@@ -890,6 +890,117 @@ const handler = async (req: Request): Promise<Response> => {
       return json({ ok: true })
     }
 
+    // ---------------- پشتیبانی: تیکت‌های کاربر (ثبت/خواندن/پاسخ/بستن — احرازشده) ----------------
+    const ticketRowToPublic = (r: { id: string; ticket_number?: string | null; user_id?: string | null; subject?: string | null; body?: string | null; status?: string | null; created_at?: string | null; updated_at?: string | null; data?: unknown }) => {
+      const d = asObj(r.data) ?? {}
+      const replies = Array.isArray(d.replies) ? (d.replies as unknown[]).map((x) => {
+        const o = asObj(x) ?? {}
+        return {
+          from: o.from === 'admin' ? 'admin' as const : 'user' as const,
+          body: String(o.body ?? '').slice(0, 5000),
+          at: Number(o.at ?? 0) || 0,
+        }
+      }) : []
+      const status = ['open', 'answered', 'closed'].includes(String(r.status)) ? String(r.status) as 'open' | 'answered' | 'closed' : 'open'
+      return {
+        id: String(r.id),
+        ticketNumber: String(r.ticket_number ?? ''),
+        userId: String(r.user_id ?? ''),
+        userName: String(d.userName ?? '').slice(0, 60),
+        subject: String(r.subject ?? '').slice(0, 200),
+        body: String(r.body ?? '').slice(0, 5000),
+        status,
+        createdAt: Date.parse(String(r.created_at ?? '')) || Date.now(),
+        updatedAt: Date.parse(String(r.updated_at ?? '')) || Date.now(),
+        replies,
+      }
+    }
+    if (action === 'ticket_create' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const subject = cleanStr(body?.subject, 200)
+      const tBody = cleanStr(body?.body, 5000)
+      if (!subject || subject.trim().length < 3 || !tBody || tBody.trim().length < 3) {
+        return json({ error: 'موضوع و متن تیکت باید حداقل ۳ کاراکتر باشند.' }, 400)
+      }
+      const displayName = maskDisplayName(String(profile.first_name || profile.last_name ? (String(profile.first_name ?? '') + ' ' + String(profile.last_name ?? '')).trim() : String(profile.name ?? '')))
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const ticketNumber = 'TK-' + String(Math.floor(100000 + Math.random() * 900000))
+        const row = {
+          id: 'tk-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12),
+          ticket_number: ticketNumber,
+          user_id: String(profile.id),
+          subject, body: tBody, status: 'open',
+          data: { userName: displayName, replies: [] },
+        }
+        const iRes = await rest('yehja_tickets', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=representation' } })
+        if (iRes.ok) {
+          const rows = await iRes.json().catch(() => [])
+          const saved = Array.isArray(rows) && rows[0] ? rows[0] : { ...row, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }
+          await audit(profile, 'ticket_create', row.id, { ticketNumber })
+          return json({ ticket: ticketRowToPublic(saved) }, 201)
+        }
+        const raw = await iRes.text().catch(() => '')
+        const isDup = raw.includes('ticket_number') || raw.includes('duplicate') || raw.includes('23505')
+        console.error('ticket insert failed', iRes.status, raw.slice(0, 200))
+        if (!isDup) return json({ error: 'ثبت تیکت با خطا روبه‌رو شد؛ دوباره تلاش کنید.' }, 500)
+      }
+      return json({ error: 'ثبت تیکت با خطا روبه‌رو شد؛ دوباره تلاش کنید.' }, 500)
+    }
+    if (action === 'tickets_my' && req.method === 'GET') {
+      const r = await rest('yehja_tickets?select=id,ticket_number,user_id,subject,body,status,created_at,updated_at,data&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&order=created_at.desc&limit=50')
+      if (!r.ok) throw new Error('rest failure: ' + r.status)
+      const rows = await r.json()
+      return json({ tickets: (Array.isArray(rows) ? rows : []).map(ticketRowToPublic) })
+    }
+    if (action === 'ticket_reply' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const id = cleanStr(body?.id, 120)
+      const tBody = cleanStr(body?.body, 5000)
+      if (!id || !tBody || tBody.trim().length < 1) return json({ error: 'شناسه و متن پاسخ الزامی است.' }, 400)
+      const oRes = await rest('yehja_tickets?select=id,status,data&id=eq.' + encodeURIComponent(id) + '&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&limit=1')
+      if (!oRes.ok) throw new Error('rest failure: ' + oRes.status)
+      const rows = await oRes.json().catch(() => [])
+      if (!Array.isArray(rows) || rows.length !== 1) return json({ error: 'تیکت پیدا نشد.' }, 404)
+      if (rows[0].status === 'closed') return json({ error: 'این تیکت بسته شده است و پاسخ‌دادن ممکن نیست.' }, 409)
+      const d = asObj(rows[0].data) ?? {}
+      const replies = Array.isArray(d.replies) ? [...d.replies as unknown[]] : []
+      replies.push({ from: 'user', body: tBody, at: Date.now() })
+      const res = await rest('yehja_tickets?id=eq.' + encodeURIComponent(id) + '&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&status=neq.closed', {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'open', updated_at: new Date().toISOString(), data: { ...d, replies } }),
+        headers: { Prefer: 'return=representation' },
+      })
+      if (!res.ok) throw new Error('ticket reply failed: ' + res.status)
+      const updated = await res.json().catch(() => [])
+      if (!Array.isArray(updated) || updated.length !== 1) return json({ error: 'این تیکت بسته شده است و پاسخ‌دادن ممکن نیست.' }, 409)
+      await audit(profile, 'ticket_reply', id)
+      return json({ ok: true })
+    }
+    if (action === 'ticket_close' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const id = cleanStr(body?.id, 120)
+      if (!id) return json({ error: 'id required' }, 400)
+      const res = await rest('yehja_tickets?id=eq.' + encodeURIComponent(id) + '&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&status=neq.closed', {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'closed', updated_at: new Date().toISOString() }),
+        headers: { Prefer: 'return=representation' },
+      })
+      if (!res.ok) throw new Error('ticket close failed: ' + res.status)
+      const updated = await res.json().catch(() => [])
+      if (!Array.isArray(updated) || updated.length !== 1) {
+        // یا وجود ندارد یا قبلاً بسته شده — ایندو بی‌خطرند؛ تمایز با یک خواندن ساده
+        const chk = await rest('yehja_tickets?select=id,status&id=eq.' + encodeURIComponent(id) + '&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&limit=1')
+        const cRows = chk.ok ? await chk.json().catch(() => []) : []
+        if (Array.isArray(cRows) && cRows.length === 1) return json({ ok: true, noop: true })
+        return json({ error: 'تیکت پیدا نشد.' }, 404)
+      }
+      await audit(profile, 'ticket_close', id)
+      return json({ ok: true })
+    }
+
     // ---------------- self-service: سبد رهاشده (همگام‌سازی/بازیابی) ----------------
     if (action === 'cart_sync' && req.method === 'POST') {
       if (blocked) return json({ error: 'blocked' }, 403)
@@ -1114,7 +1225,8 @@ const handler = async (req: Request): Promise<Response> => {
         try { const p = JSON.parse(raw) as Record<string, unknown>; errCode = String(p?.code ?? ''); errMsg = String(p?.message ?? '') } catch { /* raw keeps '' */ }
         // خطاهای کنترلی تراکنش → پاسخ ایمن با پیام خودِ تراکنش (بدون دادهٔ حساس)
         if (errCode === 'P0001') return json({ error: errMsg || 'موجودی کافی نیست.' }, 409)
-        if (errCode === 'P0002' || errCode === 'P0003') return json({ error: errMsg || 'درخواست سفارش نامعتبر است.' }, 400)
+        if (errCode === 'P0002') return json({ error: errMsg || 'درخواست سفارش نامعتبر است.' }, 400)
+        if (errCode === 'P0003') return json({ error: 'روش ارسال انتخاب‌شده معتبر یا فعال نیست؛ صفحه را تازه کنید و دوباره انتخاب کنید.' }, 400)
         if (errCode === 'P0004') return json({ error: errMsg || 'برخی کالاها دیگر موجود نیستند.' }, 400)
         if (errCode === '22023') return json({ error: 'ورودی سفارش نامعتبر است.' }, 400)
         const t = newTracking()
@@ -1284,53 +1396,50 @@ const handler = async (req: Request): Promise<Response> => {
       if (!prevStatus) return json({ error: 'order not found' }, 404)
       const target = String(body.status)
       if (target === 'cancelled') {
-        // گذار اتمیک به cancelled فقط از وضعیت‌های غیرنهایی؛ مقایسه-و-تنظیم در دیتابیس
-        // دو لغو هم‌زمان → دقیقاً یکی موفق می‌شود و فقط همان یکی موجودی را برمی‌گرداند
-        if (['cancelled', 'refunded'].includes(prevStatus)) {
-          return json({ ok: true, noop: true })
+        // لغو کاملاً تراکنشی در دیتابیس (yehja_cancel_order): قفل ردیف + بازبینی وضعیت + برگشت موجودی + سپس cancelled
+        const rpcRes = await rest('rpc/yehja_cancel_order', { method: 'POST', body: JSON.stringify({ p_order_id: String(body.id) }) })
+        if (!rpcRes.ok) {
+          const raw = await rpcRes.text().catch(() => '')
+          let code = ''
+          try { code = String((JSON.parse(raw) as Record<string, unknown>)?.code ?? '') } catch { /* خام */ }
+          const t = 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+          if (code === 'P0006') return json({ error: 'order not found' }, 404)
+          if (code === 'P0007') return json({ error: 'این سفارش دیگر قابل لغو نیست.' }, 409)
+          if (code === 'P0004') {
+            console.error('cancel order: restock failed', t, raw.slice(0, 200))
+            return json({ error: 'برگشت موجودی با خطا روبه‌رو شد؛ هیچ تغییری اعمال نشد. دوباره تلاش کنید.', tracking: t }, 409)
+          }
+          console.error('cancel order rpc failed', t, rpcRes.status, raw.slice(0, 300))
+          return json({ error: 'لغو سفارش با خطای موقت روبه‌رو شد؛ دوباره تلاش کنید.', tracking: t }, 500)
         }
-        if (['shipped', 'delivered'].includes(prevStatus) && !isAdmin) {
-          return json({ error: 'این سفارش دیگر قابل لغو نیست.' }, 409)
+        const parsed = (await rpcRes.json().catch(() => null)) as { deduplicated?: boolean; restocked?: number } | null
+        if (!parsed || typeof parsed !== 'object') {
+          const t = 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+          console.error('cancel order rpc returned unexpected payload', t)
+          return json({ error: 'پاسخ نامشخص از تراکنش لغو؛ وضعیت سفارش را بررسی کنید.', tracking: t }, 500)
         }
-        const res = await rest('yehja_orders?id=eq.' + oid + '&status=not.in.(cancelled,refunded)', {
-          method: 'PATCH',
-          body: JSON.stringify({ status: 'cancelled', updated_at: new Date().toISOString() }),
-          headers: { Prefer: 'return=representation' },
-        })
-        if (!res.ok) throw new Error('rest failure: ' + res.status)
-        const updatedRows = (await res.json().catch(() => [])) as unknown[]
-        if (!Array.isArray(updatedRows) || updatedRows.length !== 1) {
-          // رقیب همین لحظه وضعیت را نهایی کرد؛ هیچ موجودی‌ای دوبار برنمی‌گردد
-          return json({ error: 'این سفارش دیگر قابل لغو نیست.' }, 409)
-        }
-        if (!['shipped', 'delivered'].includes(prevStatus)) {
-          // فقط سفارش‌های ارسال‌نشده موجودی را برمی‌گردانند (رفتار قبلی حفظ شد)
-          try {
-            const oRes = await rest('yehja_orders?select=data&id=eq.' + oid + '&limit=1')
-            const oRows = oRes.ok ? await oRes.json() : []
-            const items = Array.isArray(oRows?.[0]?.data?.items) ? (oRows[0].data.items as { id?: unknown; qty?: unknown }[]) : []
-            let restocked = 0
-            for (const it of items) {
-              const pid = String(it?.id ?? '')
-              const qty = Math.max(0, Math.floor(Number(it?.qty) || 0))
-              if (pid && qty > 0) {
-                await rest('rpc/yehja_increment_stock', { method: 'POST', body: JSON.stringify({ p_id: pid, p_qty: qty }) }).catch(() => undefined)
-                restocked += 1
-              }
-            }
-            await audit(profile, 'order_restock', String(body.id), { items: restocked, from: prevStatus })
-          } catch (e) { console.error('restock on cancel failed', e) }
-        }
+        if (parsed.deduplicated === true) return json({ ok: true, noop: true })
+        const restocked = Number(parsed.restocked ?? 0) || 0
+        await audit(profile, 'order_restock', String(body.id), { items: restocked, from: prevStatus })
         await audit(profile, 'order_status', String(body.id), { from: prevStatus, to: 'cancelled' })
-        if (prevStatus !== 'cancelled') await maybeSendOrderEmail(String(body.id), 'cancelled')
-        return json({ ok: true })
+        await maybeSendOrderEmail(String(body.id), 'cancelled')
+        return json({ ok: true, restocked })
       }
-      const res = await rest('yehja_orders?id=eq.' + oid, {
+      // سایر وضعیت‌ها: مقایسه-و-تنظیم اتمیک؛ سفارش‌های نهایی (cancelled/refunded) قابل تغییر نیستند
+      if (['cancelled', 'refunded'].includes(prevStatus)) {
+        if (target === prevStatus) return json({ ok: true, noop: true })
+        return json({ error: 'وضعیت این سفارش نهایی است.' }, 409)
+      }
+      const res = await rest('yehja_orders?id=eq.' + oid + '&status=not.in.(cancelled,refunded)', {
         method: 'PATCH',
         body: JSON.stringify({ status: target, updated_at: new Date().toISOString() }),
-        headers: { Prefer: 'return=minimal' },
+        headers: { Prefer: 'return=representation' },
       })
       if (!res.ok) throw new Error('rest failure: ' + res.status)
+      const updatedRows = (await res.json().catch(() => [])) as unknown[]
+      if (!Array.isArray(updatedRows) || updatedRows.length !== 1) {
+        return json({ error: 'وضعیت سفارش هم‌زمان تغییر کرده است؛ دوباره تازه‌سازی کنید.' }, 409)
+      }
       await audit(profile, 'order_status', String(body.id), { from: prevStatus, to: target })
       if (prevStatus !== target) await maybeSendOrderEmail(String(body.id), target)
       return json({ ok: true })
@@ -2059,6 +2168,80 @@ const handler = async (req: Request): Promise<Response> => {
       await audit(profile, 'secret_clear', key)
       const secrets = await secretStatus(String(profile.id))
       return json({ secret: secrets.find((x) => x.key === key), secrets })
+    }
+
+    // ---------------- پشتیبانی: تیکت‌ها برای کارکنان (فقط owner/admin) ----------------
+    const staffTicket = (r: { id: string; ticket_number?: string | null; user_id?: string | null; subject?: string | null; body?: string | null; status?: string | null; created_at?: string | null; updated_at?: string | null; data?: unknown }) => {
+      const d = asObj(r.data) ?? {}
+      const replies = Array.isArray(d.replies) ? (d.replies as unknown[]).map((x) => {
+        const o = asObj(x) ?? {}
+        return {
+          from: o.from === 'admin' ? 'admin' as const : 'user' as const,
+          body: String(o.body ?? '').slice(0, 5000),
+          at: Number(o.at ?? 0) || 0,
+        }
+      }) : []
+      const status = ['open', 'answered', 'closed'].includes(String(r.status)) ? String(r.status) as 'open' | 'answered' | 'closed' : 'open'
+      return {
+        id: String(r.id),
+        ticketNumber: String(r.ticket_number ?? ''),
+        userId: String(r.user_id ?? ''),
+        userName: String(d.userName ?? '').slice(0, 60),
+        subject: String(r.subject ?? '').slice(0, 200),
+        body: String(r.body ?? '').slice(0, 5000),
+        status,
+        createdAt: Date.parse(String(r.created_at ?? '')) || Date.now(),
+        updatedAt: Date.parse(String(r.updated_at ?? '')) || Date.now(),
+        replies,
+      }
+    }
+    if (action === 'tickets_list' && req.method === 'GET') {
+      if (!isAdmin) return json({ error: 'forbidden' }, 403)
+      const r = await rest('yehja_tickets?select=id,ticket_number,user_id,subject,body,status,created_at,updated_at,data&order=created_at.desc&limit=100')
+      if (!r.ok) throw new Error('rest failure: ' + r.status)
+      const rows = await r.json()
+      return json({ tickets: (Array.isArray(rows) ? rows : []).map(staffTicket) })
+    }
+    if (action === 'ticket_admin_reply' && req.method === 'POST') {
+      if (!isAdmin) return json({ error: 'forbidden' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const id = cleanStr(body?.id, 120)
+      const tBody = cleanStr(body?.body, 5000)
+      if (!id || !tBody) return json({ error: 'شناسه و متن پاسخ الزامی است.' }, 400)
+      const oRes = await rest('yehja_tickets?select=id,status,data&id=eq.' + encodeURIComponent(id) + '&limit=1')
+      if (!oRes.ok) throw new Error('rest failure: ' + oRes.status)
+      const rows = await oRes.json().catch(() => [])
+      if (!Array.isArray(rows) || rows.length !== 1) return json({ error: 'تیکت پیدا نشد.' }, 404)
+      if (rows[0].status === 'closed') return json({ error: 'این تیکت بسته شده است.' }, 409)
+      const d = asObj(rows[0].data) ?? {}
+      const replies = Array.isArray(d.replies) ? [...d.replies as unknown[]] : []
+      replies.push({ from: 'admin', body: tBody, at: Date.now() })
+      const res = await rest('yehja_tickets?id=eq.' + encodeURIComponent(id) + '&status=neq.closed', {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'answered', updated_at: new Date().toISOString(), data: { ...d, replies } }),
+        headers: { Prefer: 'return=representation' },
+      })
+      if (!res.ok) throw new Error('ticket admin reply failed: ' + res.status)
+      const updated = await res.json().catch(() => [])
+      if (!Array.isArray(updated) || updated.length !== 1) return json({ error: 'این تیکت بسته شده است.' }, 409)
+      await audit(profile, 'ticket_admin_reply', id)
+      return json({ ok: true })
+    }
+    if (action === 'ticket_admin_close' && req.method === 'POST') {
+      if (!isAdmin) return json({ error: 'forbidden' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const id = cleanStr(body?.id, 120)
+      if (!id) return json({ error: 'id required' }, 400)
+      const res = await rest('yehja_tickets?id=eq.' + encodeURIComponent(id) + '&status=neq.closed', {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'closed', updated_at: new Date().toISOString() }),
+        headers: { Prefer: 'return=representation' },
+      })
+      if (!res.ok) throw new Error('ticket admin close failed: ' + res.status)
+      const updated = await res.json().catch(() => [])
+      if (!Array.isArray(updated) || updated.length !== 1) return json({ ok: true, noop: true }) // قبلاً بسته شده
+      await audit(profile, 'ticket_admin_close', id)
+      return json({ ok: true })
     }
 
     return json({ error: 'unknown action' }, 404)
