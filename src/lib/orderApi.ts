@@ -1,0 +1,105 @@
+import { supabase } from './supabase'
+
+// ثبت سفارش فقط از طریق Edge Function (action=place_order) — تنها مسیر مجاز ثبت سفارش.
+// قیمت، موجودی، تخفیف و هزینهٔ ارسال فقط در سمت سرور (تراکنش yehja_place_order_transactional)
+// قطعی می‌شود؛ هیچ مبلغی از کلاینت مبنای حقیقت نیست.
+const FN_URL = 'https://mxoklchpsqhkzanaxcxt.supabase.co/functions/v1/admin-api'
+
+export interface ServerOrderItem { id: string; title: string; qty: number; unitPrice: number }
+
+export interface ServerPlacedOrder {
+  id: string
+  code: string
+  subtotal: number
+  shippingCost: number
+  shippingMethod: string
+  discount: number
+  total: number
+  paymentProvider: string
+  status: string
+  items: ServerOrderItem[]
+}
+
+export interface PlaceOrderRemoteInput {
+  items: { id: string; qty: number }[]
+  addressLine: string
+  note: string
+  shippingMethodId: string
+  couponCode: string
+  idempotencyKey: string
+}
+
+// ambiguous = پاسخ دوپهلو (قطعیِ موفق/ناموفق مشخص نیست). در این حالت کلید idempotency
+// هرگز نباید تغییر کند؛ در غیر این صورت تلاش مجدد سفارش تکراری می‌سازد.
+export type PlaceOrderOutcome =
+  | { ok: true; order: ServerPlacedOrder; deduplicated: boolean; welcomeCode: string | null }
+  | { ok: false; error: string; ambiguous: boolean }
+
+/** کلید idempotency معتبر برای قرارداد سرور: ‎/^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/‎ */
+export function genIdempotencyKey(): string {
+  const uuid =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`
+  return `ord_${uuid}`.replace(/[^A-Za-z0-9_:.-]/g, '_').slice(0, 80)
+}
+
+export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<PlaceOrderOutcome> {
+  const { data } = await supabase.auth.getSession()
+  const token = data.session?.access_token
+  if (!token) return { ok: false, ambiguous: false, error: 'برای ثبت سفارش وارد حساب شوید.' }
+
+  let res: Response
+  try {
+    res = await fetch(`${FN_URL}?action=place_order`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+  } catch {
+    return { ok: false, ambiguous: true, error: 'اتصال شبکه برقرار نشد؛ نتیجهٔ سفارش نامشخص است. چند لحظه دیگر دوباره تلاش کنید (سفارش تکراری ثبت نمی‌شود).' }
+  }
+
+  let body: Record<string, unknown> = {}
+  try { body = (await res.json()) as Record<string, unknown> } catch { /* پاسخ غیر JSON */ }
+
+  if (!res.ok) {
+    const ambiguous = res.status >= 500
+    const msg = typeof body?.error === 'string' && body.error.trim() ? body.error : `خطای سرور (${res.status})`
+    return { ok: false, error: msg, ambiguous }
+  }
+
+  const rawOrder = (body?.order ?? null) as Record<string, unknown> | null
+  if (body?.ok !== true || !rawOrder || typeof rawOrder.id !== 'string') {
+    // پاسخ ۲۰۰ ولی شکل غیرمنتظره: نتیجه نامشخص تلقی می‌شود — کلید حفظ می‌شود.
+    return { ok: false, ambiguous: true, error: 'پاسخ نامشخص از سرور؛ نتیجهٔ سفارش مشخص نیست. دوباره تلاش کنید (سفارش تکراری ثبت نمی‌شود).' }
+  }
+  const items: ServerOrderItem[] = Array.isArray(rawOrder.items)
+    ? (rawOrder.items as unknown[]).map((it) => {
+        const r = (it ?? {}) as Record<string, unknown>
+        return {
+          id: String(r.id ?? ''),
+          title: String(r.title ?? ''),
+          qty: Math.max(1, Math.floor(Number(r.qty)) || 1),
+          unitPrice: Math.max(0, Math.round(Number(r.unitPrice) || 0)),
+        }
+      })
+    : []
+  return {
+    ok: true,
+    deduplicated: body.deduplicated === true,
+    welcomeCode: typeof body.welcomeCode === 'string' ? body.welcomeCode : null,
+    order: {
+      id: rawOrder.id,
+      code: String(rawOrder.code ?? ''),
+      subtotal: Math.max(0, Math.round(Number(rawOrder.subtotal) || 0)),
+      shippingCost: Math.max(0, Math.round(Number(rawOrder.shippingCost) || 0)),
+      shippingMethod: typeof rawOrder.shippingMethod === 'string' ? rawOrder.shippingMethod : '',
+      discount: Math.max(0, Math.round(Number(rawOrder.discount) || 0)),
+      total: Math.max(0, Math.round(Number(rawOrder.total) || 0)),
+      paymentProvider: String(rawOrder.paymentProvider ?? 'cod'),
+      status: String(rawOrder.status ?? 'pending'),
+      items,
+    },
+  }
+}

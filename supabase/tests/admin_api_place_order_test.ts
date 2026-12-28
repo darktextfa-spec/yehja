@@ -26,6 +26,8 @@ const stubState = {
   lastCouponRpc: null as null | Record<string, unknown>,
   forceCouponRpcCode: null as null | string,
   insertedCoupons: [] as Record<string, unknown>[],
+  // دسترسی‌های دستیِ ثبت‌شده در yehja_user_permissions (کلید: user_id → سند permissions)
+  permDocs: new Map<string, Record<string, unknown>>(),
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
@@ -88,6 +90,10 @@ const PROFILES: Record<string, TestProfile> = {
   'tok-user1': { authId: 'auth-1', profile: { id: 'prof-1', auth_user_id: 'auth-1', phone: '09121234567', name: 'کاربر یک', role: 'customer', wallet_balance: 0, data: {} } },
   'tok-user2': { authId: 'auth-2', profile: { id: 'prof-2', auth_user_id: 'auth-2', phone: '09129876543', name: 'کاربر دو', role: 'customer', wallet_balance: 0, data: {} } },
   'tok-admin1': { authId: 'auth-9', profile: { id: 'prof-9', auth_user_id: 'auth-9', phone: '09127777777', name: 'مدیر تست', role: 'admin', wallet_balance: 0, data: {} } },
+  // پروفایل آزمایشیِ واقعیِ نقش seller (بدون دسترسی دستی)
+  'tok-seller1': { authId: 'auth-20', profile: { id: 'prof-20', auth_user_id: 'auth-20', phone: '09126666666', name: 'فروشندهٔ آزمایشی یک', role: 'seller', wallet_balance: 0, data: {} } },
+  // پروفایل آزمایشیِ نقش seller با دسترسیِ کاملِ دستی در yehja_user_permissions (همهٔ کلیدها true)
+  'tok-seller2': { authId: 'auth-21', profile: { id: 'prof-21', auth_user_id: 'auth-21', phone: '09125555555', name: 'فروشندهٔ آزمایشی دو', role: 'seller', wallet_balance: 0, data: {} } },
 }
 
 function installFetchStub() {
@@ -109,6 +115,12 @@ function installFetchStub() {
       const a = qs.get('auth_user_id')
       const found = Object.values(PROFILES).map((x) => x.profile).filter((pr) => `eq.${String(pr.auth_user_id)}` === a)
       return Promise.resolve(jsonRes(found))
+    }
+    if (path === '/rest/v1/yehja_user_permissions') {
+      const uf = qs.get('user_id') ?? ''
+      const m = uf.match(/^eq\.(.+)$/)
+      const doc = m ? stubState.permDocs.get(m[1]) : undefined
+      return Promise.resolve(jsonRes(doc === undefined ? [] : [{ permissions: doc }]))
     }
     if (path === '/rest/v1/rpc/yehja_place_order_transactional') {
       stubState.rpcCalls++
@@ -279,6 +291,7 @@ const RESET = () => {
   stubState.lastCouponRpc = null
   stubState.forceCouponRpcCode = null
   stubState.insertedCoupons = []
+  stubState.permDocs = new Map()
 }
 const post = (tok: string, body: unknown) =>
   handler(new Request('https://stub.invalid/functions/v1/admin-api?action=place_order', {
@@ -417,6 +430,11 @@ const postAdmin = (tok: string, action: string, body: unknown) =>
     method: 'POST',
     headers: { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
     body: JSON.stringify(body),
+  }))
+const getAdmin = (tok: string, action: string, params: Record<string, string> = {}) =>
+  handler(new Request('https://stub.invalid/functions/v1/admin-api?action=' + action + (Object.keys(params).length ? '&' + new URLSearchParams(params).toString() : ''), {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + tok },
   }))
 
 Deno.test('۱۳) لغو ادمین — RPC تراکنشی صدا می‌خورد؛ ۲۰۰ با restocked', async () => {
@@ -883,4 +901,48 @@ Deno.test('۴۳) coupon_save (کوپن موجود) — usageLimit نامعتبر
     assertEquals(res.status, 400)
     assertEquals(stubState.couponRpcCalls, 0)
   }
+})
+
+// ---------- Section 3 — fail-closed برای نقش seller روی مسیرهای سراسری سفارش/محصول/گزارش ----------
+// پروفایل‌های آزمایشیِ واقعی: tok-seller1 (بدون دسترسی دستی؛ پیش‌فرض seller = orders+products)
+// و tok-seller2 (با دسترسیِ کاملِ دستی در yehja_user_permissions برای شبیه‌سازیٔ دقیقِ «اعطای دستیِ کلیدها»).
+
+const SELLER_SENSITIVE_CALLS: { label: string; run: (tok: string) => Promise<Response> }[] = [
+  { label: 'stats (گزارش تجمیعی)', run: (tok) => getAdmin(tok, 'stats') },
+  { label: 'orders (لیست همهٔ سفارش‌ها)', run: (tok) => getAdmin(tok, 'orders') },
+  { label: 'update_order', run: (tok) => postAdmin(tok, 'update_order', { id: 'o-1', status: 'processing' }) },
+  { label: 'update_order_data', run: (tok) => postAdmin(tok, 'update_order_data', { id: 'o-1', trackingCode: 'X1' }) },
+  { label: 'products (لیست همهٔ محصولات)', run: (tok) => getAdmin(tok, 'products') },
+  { label: 'update_product', run: (tok) => postAdmin(tok, 'update_product', { id: 'p-1', price: 1 }) },
+  { label: 'product_save', run: (tok) => postAdmin(tok, 'product_save', { id: 'p-1', title: 'x', price: 1 }) },
+  { label: 'product_delete', run: (tok) => postAdmin(tok, 'product_delete', { id: 'p-1' }) },
+  { label: 'carts_abandoned_list (سبدهای رهاشده)', run: (tok) => getAdmin(tok, 'carts_abandoned_list') },
+  { label: 'cart_remind (یادآوری سبد)', run: (tok) => postAdmin(tok, 'cart_remind', { id: 'cart-1' }) },
+]
+
+for (const { label, run } of SELLER_SENSITIVE_CALLS) {
+  Deno.test(`۲۶) seller بدون دسترسی دستی → ${label} : ۴۰۳ (fail-closed)`, async () => {
+    RESET()
+    const res = await run('tok-seller1')
+    assertEquals(res.status, 403)
+  })
+  Deno.test(`۲۷) seller با دسترسیِ کاملِ دستی (همهٔ کلیدها true) → ${label} : ۴۰۳ (fail-closed، اعطای دستی بی‌اثر)`, async () => {
+    RESET()
+    stubState.permDocs.set('prof-21', { reports: true, orders: true, products: true, products_manage: true, categories: true, coupons: true, reviews: true, content: true, settings: true, email: true, logs: true })
+    const res = await run('tok-seller2')
+    assertEquals(res.status, 403)
+  })
+}
+
+Deno.test('۲۸) admin (غیر owner) بدون تغییر رفتار: stats همچنان ۲۰۰ است', async () => {
+  RESET()
+  const res = await getAdmin('tok-admin1', 'stats')
+  assertEquals(res.status, 200)
+})
+
+Deno.test('۲۹) seller با دسترسی دستی روی مسیر امنِ غیرمسدود (مثال: reviews_list_public عمومی نیست ولی PERM_ACTIONS ندارد) بررسی نمی‌شود — صرفاً sanity: مسیر admin-only تیم برای seller ۴۰۳', async () => {
+  RESET()
+  stubState.permDocs.set('prof-21', { orders: true, products: true, products_manage: true, reports: true })
+  const res = await postAdmin('tok-seller2', 'team_create', { name: 'x', phone: '09120000000' })
+  assertEquals(res.status, 403)
 })

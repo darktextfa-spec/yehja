@@ -109,38 +109,3 @@ export async function fetchRemoteCatalog(): Promise<{ products: Product[]; categ
   }
   return { products, categories }
 }
-
-export interface RemoteOrderInput {
-  id: string
-  code: string
-  userId: string
-  customerName: string
-  customerPhone: string
-  total: number
-  paymentProvider: string
-  payload: Record<string, unknown>
-}
-
-/** Best-effort insert of an order into yehja_orders (guest checkout). Never throws. */
-export async function pushRemoteOrder(input: RemoteOrderInput): Promise<void> {
-  try {
-    const now = new Date().toISOString()
-    const { error } = await supabase.from('yehja_orders').insert({
-      id: input.id,
-      order_number: input.code,
-      user_id: input.userId,
-      customer_name: input.customerName,
-      customer_phone: input.customerPhone,
-      total_amount: Math.max(0, Math.round(input.total)),
-      payment_provider: input.paymentProvider,
-      payment_status: 'pending',
-      status: 'pending',
-      data: input.payload,
-      created_at: now,
-      updated_at: now,
-    })
-    if (error) console.warn('[yehja] order insert failed:', error.message)
-  } catch (e) {
-    console.warn('[yehja] order insert error:', e)
-  }
-}

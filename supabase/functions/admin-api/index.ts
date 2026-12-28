@@ -1399,6 +1399,21 @@ const handler = async (req: Request): Promise<Response> => {
     if (TEAM_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
     const SECRETS_ACTIONS = new Set(['secrets_list', 'secrets_update', 'secrets_clear'])
     if (SECRETS_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
+    // Fail-closed برای نقش seller: تا پیش از ارائهٔ «مدل مالکیت فروشنده» هیچ مسیر سراسریِ
+    // سفارش/محصول/گزارش/سبد رهاشده برای seller باز نمی‌شود — حتی اگر کلید دسترسیِ آن
+    // به‌صورت دستی در yehja_user_permissions اعطا شده باشد (مالکیت واقعاً enforce نشده است).
+    // owner/admin از این محدودیت مستثنا هستند. طراحی کامل و مسیر رفع تدریجی در
+    // docs/SELLER_SCOPE_SCHEMA_PROPOSAL.md آمده است.
+    if (isSeller) {
+      const SELLER_BLOCKED_ACTIONS = new Set([
+        'stats', 'orders', 'update_order', 'update_order_data',
+        'products', 'update_product', 'product_save', 'product_delete',
+        'carts_abandoned_list', 'cart_remind',
+      ])
+      if (SELLER_BLOCKED_ACTIONS.has(action)) {
+        return json({ error: 'forbidden: seller access to this endpoint is disabled until the seller-ownership model is in place' }, 403)
+      }
+    }
     const PERM_ACTIONS: Record<string, string> = {
       misc_get: 'content', misc_set: 'content',
       settings_get: 'settings', settings_patch: 'settings',
