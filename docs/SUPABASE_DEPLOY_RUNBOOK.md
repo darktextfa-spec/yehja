@@ -1,7 +1,8 @@
 # Runbook استقرار بک‌اند کوپن — Supabase (Yehja Store)
 
 > **وضعیت: «فقط مستندات؛ اجرا نشده».** هیچ‌یک از دستورات این سند روی Production اجرا نشده‌اند؛ صرفاً برای اجرای دستیِ مالک تهیه شده‌اند. هیچ secret یا مقدار حساس در این سند نوشته نشده است.
-> تاریخ نگارش/بازبینی: **۱۴۰۵/۰۹/۱۷ (2026-12-08، Asia/Tehran)**.
+> تاریخ نگارش: **۱۴۰۵/۰۹/۱۷ (2026-12-08، Asia/Tehran)** (سند اولیه در commit `e225a5e`).
+> تاریخ آخرین بازبینی: **۱۴۰۵/۰۹/۱۷ (2026-12-08)** — بازبینی مستقل دوم (commit `ca3a6f4`) و بازبینی سوم (این نسخه؛ commit بعدی).
 > منبع: فایل‌های داخل مخزن `darktextfa-spec/yehja` شاخهٔ `fix/coupon-production-parity` (بر پایهٔ `main` @ `3bd97e17395e06d895510473529a39b747294364`؛ این سند در همین شاخه (PR #3) بازبینی و اصلاح می‌شود؛ SHA نهایی سر شاخه در گزارش اعلام می‌شود).
 
 ---
@@ -36,13 +37,22 @@
 ## ۳. پیش‌نیازها و بررسی Backup
 
 1. **Backup قابل بازگشت در اختیار باشد** — این شرط قبل از هر دستور اجرایی است:
-   - مسیر اصلی: داشبورد Supabase → Database → Backups (پشتیبان خودکار/PITR حسب پلن پروژه)؛ یا
-   - Logical dump از طریق اتصال مستقیم PostgreSQL:
-     - `pg_dump -h <HOST> -p 5432 -U postgres -d postgres -Fc -f backup.dump` با **پسورد دیتابیس** (Connection string از داشبورد → Database → Connection string)، یا
-     - `supabase db dump --db-url '<CONNECTION_STRING>' -f backup.sql` (در صورت پشتیبانی CLI؛ با `--help` بررسی شود).
-   - **تفاوت حیاتی**: کلید `service_role` فقط برای PostgREST/Auth/Storage است؛ **نه** پسورد دیتابیس و **نه** جایگزین `pg_dump`. با آن نمی‌توان dump منطقی از Postgres گرفت.
-   - اتصال مستقیم Postgres (پورت ۵۴۳۲؛ pooler روی ۶۵۴۳) **متفاوت** از فراخوانی API با کلید `service_role` است. dump فقط از طریق اتصال Postgres ممکن است.
-   - فایل backup حاوی دادهٔ حساس (تلفن مشتریان و …) است؛ در جای امن و با رمز نگهداری شود و مقدارش جایی نوشته/چاپ نشود.
+   - مسیر اول (توصیه می‌شود): داشبورد Supabase → Database → Backups (پشتیبان خودکار/PITR حسب پلن پروژه). این مسیر تنها گزینه‌ای است که Storage و Vault و auth را هم پوشش می‌دهد؛ restore از داشبورد ممکن است.
+   - مسیر دوم (logical، **اتمیک** — برای نگهداری خارج از پروژه): `pg_dump` روی اتصال مستقیم **PostgreSQL** با **پسورد دیتابیس** — نه کلید `service_role`:
+     - `pg_dump "$DB_URL" --format=custom --file=backup-$(date +%F).dump`
+     - `$DB_URL`: connection string از داشبورد → Database → Connection string؛ از **Direct connection** (`db.<ref>.supabase.co:5432`) یا **Session pooler** (port 5432، نه Transaction pooler ۶۵۴۳) استفاده کنید؛ host و ref اینجا نوشته نمی‌شود.
+     - این dump اتمیِ schema+data است؛ نسخهٔ `pg_dump` باید همتراز/بالاتر از سرور باشد.
+     - `pg_dump` بدون فلگ schema+data را می‌گیرد؛ `--schema-only` به‌تنهایی **backup کامل نیست**.
+   - مسیر سوم (CLI v3؛ سه فایل جدا — **غیراتمیک**؛ schema به‌تنهایی backup نیست):
+     - `supabase db dump --remote -f schema.sql` — **خروجی پیش‌فرض فقط schema است (بدون داده و بدون custom roles)**؛ این فایل به‌تنهایی backup محسوب نمی‌شود.
+     - `supabase db dump --remote --data-only --use-copy -f data.sql` — داده‌ها (شامل schemaهای auth و storage به‌صورت خودکار).
+     - `supabase db dump --remote --role-only -f roles.sql` — نقش‌های custom.
+     - این سه snapshot جدا و غیراتمیک‌اند؛ بین آن‌ها نباید deploy/تغییر داده انجام شود (یا از مسیر دوم استفاده کنید).
+     - ترتیب restore: roles → schema → data؛ schema dump شامل schemaهای managed (`auth`/`storage`/`vault`) نیست.
+   - **تفاوت حیاتی**: کلید `service_role` فقط برای PostgREST/Auth/Storage API است؛ **نه** پسورد دیتابیس و **نه** جایگزین `pg_dump`.
+   - اتصال مستقیم Postgres (پورت ۵۴۳۲؛ Session pooler) **متفاوت** از فراخوانی API با کلید `service_role` است.
+   - Storage اشیاء (فایل‌ها) در **هیچ** dump دیتابیس نیستند و باید جداگانه همگام شوند؛ Vault secrets در dump CLI حذف می‌شود؛ `auth` خارج از schema public است و در dump با `--schema=public` نمی‌آید؛ برای پوشش آن از مسیر اول (پشتیبان خودکار/PITR) استفاده کنید.
+   - فایل backup حاوی دادهٔ حساس (تلفن مشتریان، hashهای پسورد و …) است؛ در جای امن و رمزشده نگهداری شود؛ مقدارش جایی نوشته/چاپ نشود.
    - «backup گرفته شد» بدون تست بازگردانی معادل نداشتن backup است — مالک باید بازگردانی را حداقل یک‌بار روی یک پروژهٔ تستی/Staging اثبات کند.
 2. **دسترسی‌ها**: مالک باید دسترسی owner/admin به پروژهٔ Supabase و CLI با نسخهٔ معلوم داشته باشد.
 3. **CLI**: نسخهٔ `supabase` CLI روی سیستم مالک مشخص شود (این سند نسخه‌ای تعیین نمی‌کند؛ **نامعلوم** است).
@@ -188,6 +198,8 @@ ORDER BY used_count DESC NULLS LAST;
 ## ۷. دستورات استقرار — «فقط مستندات؛ اجرا نشده»
 
 > هیچ دستوری بدون تأیید مالک اجرا نشود. دستورات زیر صرفاً برای اجرای دستی مستند شده‌اند؛ خروجی/اجرای واقعی وجود ندارد.
+> دستورات این بخش مطابق **Supabase CLI v3** نوشته شده‌اند: دستورات دیتابیس (`db push`، `migration list`، `migration repair`، `db dump`) به‌طور پیش‌فرض روی **stack محلی** اجرا می‌شوند و برای مقصد Production باید حتماً `--remote` داشته باشند؛ در CLI v2 به‌جای `--remote` از `--linked` استفاده می‌شد (در v3 منسوخ، در v4 حذف می‌شود). نسخهٔ CLI مالک مشخص نیست — قبل از اجرا `supabase --version` را بررسی کنید.
+> در v3 هر تغییر روی میزبان قبل از اجرا از شما تأیید می‌گیرد (پیش‌فرض **No**)؛ در اجراهای غیرتعاملی (اسکریپت/CI/ایجنت) باید `--yes` صریحاً اضافه شود.
 
 ### ۷.۱ بررسی تاریخچهٔ Remote و پیش‌نمایش migrationهای در صف — **قبل از هر push اجباری است**
 
@@ -195,38 +207,45 @@ ORDER BY used_count DESC NULLS LAST;
 # (۰) اتصال پروژه توسط مالک (شناسهٔ پروژهٔ Production اینجا نوشته نمی‌شود)
 supabase link --project-ref <PROJECT_REF>
 
-# (۱) بررسی تاریخچهٔ مهاجرت‌های اعمال‌شده در Remote در برابر فایل‌های محلی
-supabase migration list
+# (۱) بررسی تاریخچهٔ Remote مرتبط با مقصد linked — خروجی دو تاریخچهٔ Local/Remote را کنار هم نشان می‌دهد
+supabase migration list --remote
 
-# (۲) پیش‌نمایش migrationهای در صف؛ چیزی اعمال نمی‌شود
-supabase db push --dry-run
+# (۲) پیش‌نمایش دقیق (roles/migrations/seed) روی همان مقصد؛ چیزی اعمال نمی‌شود و سؤالی نمی‌پرسد
+supabase db push --dry-run --remote
 ```
 
-قرائت خروجی `supabase migration list`:
-- دو ستون `Local` و `Remote` برای هر نسخه نشان می‌دهد.
-- **اگر هر دو یکسان باشند و همهٔ نسخه‌ها‌ی Local در Remote هم باشند** ⇒ فقط migrationهای جدید اعمال می‌شوند.
-- **اگر ناسازگاری بود** (معمولاً migrationهایی که مالک قبلاً دستی در SQL Editor اعمال کرده و در تاریخچهٔ CLI ثبت نشده‌اند): `db push` قصد دارد آن‌ها را **دوباره** اجرا کند. ادامه ندهید؛ اول آن‌ها را با `supabase migration repair --status applied <version>` ثبت کنید (دستور دقیق و نسخه‌ها را از `supabase migration repair --help` و داشبورد بررسی کنید؛ این مرحله با تصمیم مالک است).
-- اگر هر نسخهٔ Remote در Local نیست (Remote جلوتر است)، `db push` انجام ندهید.
+قرائت خروجی `supabase migration list --remote`:
+- مقصد دستور دیتابیس روی linked project است (`--remote`)؛ بدون آن، در v3 تاریخچهٔ **محلی** خوانده می‌شود و به‌درد Production نمی‌خورد.
+- خروجی دو ستون تاریخچه (`Local` و `Remote`) برای هر نسخه نشان می‌دهد.
+- **اگر هر دو یکسان باشند و همهٔ نسخه‌های Local در Remote هم باشند** ⇒ فقط migrationهای جدید اعمال می‌شوند.
+- **اگر ناسازگاری بود** (معمولاً migrationهایی که مالک قبلاً دستی در SQL Editor اعمال کرده و در تاریخچهٔ CLI ثبت نشده‌اند): در v3، `db push --remote` می‌خواهد آن‌ها را **دوباره** اجرا کند. ادامه ندهید؛ اول آن‌ها را روی **همان مقصد Remote** ثبت کنید:
+  - `supabase migration repair <MIGRATION_TIMESTAMP> --status applied --remote`
+  - (`<MIGRATION_TIMESTAMP>` یعنی همان پیشوند timestamp فایل، مثلاً `20261227081555` — آن را با نام فایل تطبیق دهید.)
+  - اگر migrationی به‌اشتباه به‌عنوان اعمال‌شده ثبت شده ولی اجرا نشده: `supabase migration repair <MIGRATION_TIMESTAMP> --status reverted --remote`
+  - این دستور **فقط** جدول تاریخچه (`supabase_migrations.schema_migrations`) را اصلاح می‌کند؛ نه SQLای اجرا می‌کند و نه داده‌ای را تغییر می‌دهد؛ با این حال با تصمیم مالک انجام شود. ارجاع: `supabase migration repair --help`.
+- اگر هر نسخهٔ Remote در Local نیست (Remote جلوتر است)، `db push --remote` انجام ندهید.
 
 ### ۷.۲ مسیر اجرا — یکی از این دو، نه هر دو به‌صورت ترکیبی ناقص:
 
 **مسیر A — `db push` (توصیه می‌شود برای یک‌دستگی تاریخچه):**
 ```bash
-supabase db push            # اعمال migrationهای در صف، به‌ترتیب بخش ۴؛ backup قبل از این مرحله الزامی است
+supabase db push --remote   # اعمال migrationهای در صف روی مقصد linked project، به‌ترتیب بخش ۴؛ backup قبل از این مرحله الزامی است
+# در v3 اجرا در محیط غیرتعاملی نیازمند --yes است؛ در حالت تعاملی پیش‌فرض «No» است
 ```
 
 **مسیر B — اجرای دستی SQL Editor در داشبورد (وقتی CLI در دسترس نیست):**
 1. هر فایل SQL بخش ۴ را **به‌ترتیب** در SQL Editor باز کنید (۱ → ۵).
 2. فایل را **یک‌بار** کامل و به‌صورت atomically اجرا کنید؛ نیمه‌کاره رها نکنید.
-3. **نکتهٔ حیاتی**: اجرای دستی در SQL Editor نسخه‌ها را در تاریخچهٔ migrationهای CLI **ثبت نمی‌کند**. در اجرای بعدی `db push`، CLI همان migrationها را دوباره می‌بیند و ممکن است دوباره اجرا کند (هرچند `CREATE OR REPLACE`/`IF NOT EXISTS`-محورند، ایندکس‌حذفِ legacy و قیدها re-entrant هستند ولی ریسک بی‌معنی نیست).
-4. پس از اجرای دستی، تاریخچه را با `supabase migration repair --status applied <version>` برای هر migration اعمال‌شده (به‌ترتیب بخش ۴) ثبت کنید تا بعد از آن `migration list` و `db push` یک‌دست شوند. این مرحله را حتماً با مالک تأیید کنید.
+3. **نکتهٔ حیاتی**: اجرای دستی در SQL Editor نسخه‌ها را در تاریخچهٔ migrationهای CLI **ثبت نمی‌کند**. در اجرای بعدی `db push --remote`، CLI همان migrationها را دوباره می‌بیند و ممکن است دوباره اجرا کند (هرچند `CREATE OR REPLACE`/`IF NOT EXISTS`-محورند، ایندکس‌حذفِ legacy و قیدها re-entrant هستند ولی ریسک بی‌معنی نیست).
+4. پس از اجرای دستی، تاریخچه را برای **هر** migration اعمال‌شده با `supabase migration repair <MIGRATION_TIMESTAMP> --status applied --remote` ثبت کنید تا بعد از آن `supabase migration list --remote` و `supabase db push --remote` یک‌دست شوند. این مرحله را حتماً با مالک تأیید کنید.
 5. **MIX ممنوع**: بخشی را دستی و بخش دیگر را با push انجام ندهید مگر اینکه هر دو مرحله مستند و ثبت شده باشند.
 
 ### ۷.۳ دپلوی تابع
 
 ```bash
-# (۳) دپلوی تابع admin-api (send-sms-hook عمداً دپلوی نمی‌شود)
+# (۳) دپلوی تابع admin-api روی مقصد linked project (دستورات hosted-only مثل functions deploy در v3 به‌طور پیش‌فرض روی linked project اجرا می‌شوند؛ send-sms-hook عمداً دپلوی نمی‌شود)
 supabase functions deploy admin-api
+# در اجرای غیرتعاملی باید --yes اضافه شود؛ در حالت تعاملی پیش‌فرض «No» است
 
 # (۴) بررسی نسخهٔ دپلوی‌شده در داشبورد (باید بالاتر از v28 باشد)
 supabase functions list
@@ -302,8 +321,8 @@ npm run test:admin-api                                                # انتظ
 1. قبل از migration شمارهٔ ۱: پیدا شدن حتی یک گروه تکراری در `(user_id, idempotencyKey)` در `yehja_orders`.
 2. `migration aborted` به‌دلیل تیکت با status نامعتبر (شمارهٔ ۳).
 3. هر کوئری بخش ۶ (الف تا ج) ردیفی برگرداند.
-4. `supabase migration list` ناسازگاری Local/Remote نشان داد (و مالک تصمیمِ repair نگرفته است).
-5. `supabase db push --dry-run` migrationهایی را نشان داد که مالک انتظارشان را ندارد.
+4. `supabase migration list --remote` ناسازگاری Local/Remote نشان داد (و مالک تصمیمِ `migration repair … --remote` نگرفته است).
+5. `supabase db push --dry-run --remote` migrationهایی را نشان داد که مالک انتظارشان را ندارد.
 6. پس از استقرار، هر یک از این‌ها: RPC موجود نیست؛ policy عمومی روی `yehja_coupons` بازمانده؛ ۸.۱ ردیف غیرمنتظره برگرداند؛ یا خطای ۵xx روی `/admin-api` در ۵ درخواست اول.
 7. هر نشانهٔ از دست رفتن/دور خوردن شمارندهٔ مصرف (باید از لاگ/smoke test Staging مشخص شود).
 8. اختلاف بین نسخهٔ دپلوی‌شدهٔ `admin-api` در داشبورد و نسخهٔ گزارش‌شده توسط CLI/داشبورد.
@@ -315,15 +334,16 @@ npm run test:admin-api                                                # انتظ
 - [ ] backup دیتابیس گرفته و بازگردانی آن روی نمونهٔ تستی/Staging اثبات شده (بخش ۳).
 - [ ] بخش ۶ (الف تا ج) بدون ردیف اجرا و تأیید شد.
 - [ ] بخش ۶ (د و هـ) مطابق انتظار است (policyهای عمومی باز؛ RPC غایب).
-- [ ] `supabase migration list` یکدستی Local/Remote را تأیید کرد؛ در صورت ناسازگاری، `migration repair` با تصمیم مالک انجام شد.
-- [ ] `supabase db push --dry-run` دقیقاً migrationهای بخش ۴ را به‌همان ترتیب نشان داد.
-- [ ] مسیر اجرا (A یا B) با دلیل انتخاب شد؛ اگر B، ثبت تاریخچه با `migration repair` برنامه‌ریزی شد.
+- [ ] `supabase migration list --remote` یکدستی Local/Remote را تأیید کرد؛ در صورت ناسازگاری، `migration repair … --remote` با تصمیم مالک انجام شد.
+- [ ] `supabase db push --dry-run --remote` دقیقاً migrationهای بخش ۴ را به‌همان ترتیب نشان داد.
+- [ ] مسیر اجرا (A یا B) با دلیل انتخاب شد؛ اگر B، ثبت تاریخچه با `migration repair … --remote` برنامه‌ریزی شد.
 - [ ] `OWNER_PHONE` و سایر ENVها بدون تغییر باقی می‌مانند؛ هیچ secret جدیدی ساخته/حذف نمی‌شود.
 - [ ] `verify_jwt` تابع `admin-api` در داشبورد بررسی و تأیید شد (بدون تغییر).
 - [ ] تأیید شده که `send-sms-hook` دپلوی نمی‌شود (v16 بدون تغییر).
 - [ ] یک «پنجرهٔ نگهداری» انتخاب شده و کاربران/پنل در جریان قرار گرفته‌اند (یا تصمیم گرفته شده بدون توقف اجرا شود).
 - [ ] مالک می‌داند rollback یعنی بخش ۹ (forward fix یا restore کامل backup + از دست رفتن داده).
 - [ ] بعد از استقرار، بخش ۸ کامل اجرا و نتیجه ثبت شود؛ بخش ۸.۳ (Staging) قبل/بعد استقرار مستند شود.
+- [ ] نسخهٔ CLI (`supabase --version`) مشخص شد و دستورات دیتابیس با `--remote` اجرا شدند (در v3 الزامی است).
 
 ## ۱۲. کنترل‌ها، هشدارهای حل‌نشده و نامعلوم‌ها
 
@@ -333,7 +353,7 @@ npm run test:admin-api                                                # انتظ
   1. leaked-password protection در Supabase Auth خاموش است.
   2. `pg_net` در schema عمومی است (advisor).
 - **نامعلوم‌ها (باید در اجرای واقعی پر شوند — این سند آن‌ها را حل‌شده اعلام نمی‌کند):**
-  - نسخهٔ CLI روی سیستم مالک.
+  - نسخهٔ CLI روی سیستم مالک (و اینکه پیش‌فرض مقصد دستورات دیتابیس در آن نسخه چیست؛ در CLI v3 دیتابیس‌ها `--remote` لازم دارند).
   - تعداد دقیق و هویت ردیف‌های خراب در کوپن‌ها (کوئری ۶-ب).
   - وضعیت `verify_jwt` توابع در داشبورد.
   - وجود جدول `yehja_secrets` و مقادیر آن.
