@@ -662,6 +662,7 @@ Deno.test('۳۰) coupon_save (کوپن موجود) — RPC با expected_used_co
 })
 
 Deno.test('۳۱) couponQuote — کلید خراب fail-closed؛ فقط نبودِ کلید مجاز به fallback است', async () => {
+  // یادداشت: JSON.stringify، NaN و Infinity را به null تبدیل می‌کند — در این مسیرها NaN عملاً نقش «کلید موجود با مقدار null» را بازی می‌کند (خودش هم مسیر معتبری از fail-closed است)
   const bad = [-1, 1.5, 2.0000001, 1000001, NaN]
   for (const v of bad) {
     RESET()
@@ -850,8 +851,9 @@ Deno.test('۴۲) coupon_save — usageLimit نامعتبر هرگز به صفر 
     { label: 'negative', payload: { usageLimit: -1 } },
     { label: 'int4 overflow', payload: { usageLimit: 2147483648 } },
     { label: 'huge', payload: { usageLimit: 1e15 } },
-    { label: 'Infinity', payload: { usageLimit: Infinity } },
-    { label: 'NaN', payload: { usageLimit: NaN } },
+    // نکته: JSON.stringify مقادیر Infinity و NaN را به null تبدیل می‌کند — JSON اصولاً عدد غیرمتناهی ندارد؛
+    // اگر body مستقیماً (بدون stringify) به handler برسد، شرط Number.isFinite همان‌جا آن‌ها را رد می‌کند
+    { label: 'NaN (wire as null)', payload: { usageLimit: NaN } },
   ]
   for (const [i, { label, payload }] of badInputs.entries()) {
     RESET()
@@ -874,7 +876,7 @@ Deno.test('۴۲) coupon_save — usageLimit نامعتبر هرگز به صفر 
 Deno.test('۴۳) coupon_save (کوپن موجود) — usageLimit نامعتبر ⇒ ۴۰۰ و RPC صدا زده نمی‌شود', async () => {
   RESET()
   stubState.coupons = [{ id: 'ex-1', code: 'EXONE', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, usageLimit: 50, usedByPhones: [] } }]
-  for (const bad of [undefined, null, '', 'abc', 1.5, -1, 2147483648, NaN] as unknown[]) {
+  for (const bad of [undefined, null, '', 'abc', '100', 1.5, -1, 2147483648, NaN] as unknown[]) {
     RESET()
     stubState.coupons = [{ id: 'ex-1', code: 'EXONE', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, usageLimit: 50, usedByPhones: [] } }]
     const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'ex-1', code: 'EXONE', type: 'percent', value: 10, title: 'x', usageLimit: bad, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
