@@ -1,8 +1,8 @@
 # Runbook استقرار بک‌اند کوپن — Supabase (Yehja Store)
 
-> **وضعیت: «فقط مستندات؛ اجرا نشده».** هیچ‌یک از دستورات این سند روی Production اجرا نشده‌اند و صرفاً برای اجرای دستیِ مالک در زمان مناسب تهیه شده‌اند. هیچ secret یا مقدار حساس در این سند نوشته نشده است.
-> تاریخ نگارش: ۱۴۰۴/۰۹/۱۷ (2026-12-08) — امروز (طبق زمان محلی Asia/Tehran).
-> منبع: فایل‌های داخل مخزن `darktextfa-spec/yehja` شاخهٔ `fix/coupon-production-parity` (بر پایهٔ `main` @ `3bd97e17395e06d895510473529a39b747294364`؛ سر شاخه بعد از افزودن این سند اعلام می‌شود).
+> **وضعیت: «فقط مستندات؛ اجرا نشده».** هیچ‌یک از دستورات این سند روی Production اجرا نشده‌اند؛ صرفاً برای اجرای دستیِ مالک تهیه شده‌اند. هیچ secret یا مقدار حساس در این سند نوشته نشده است.
+> تاریخ نگارش/بازبینی: **۱۴۰۵/۰۹/۱۷ (2026-12-08، Asia/Tehran)**.
+> منبع: فایل‌های داخل مخزن `darktextfa-spec/yehja` شاخهٔ `fix/coupon-production-parity` (بر پایهٔ `main` @ `3bd97e17395e06d895510473529a39b747294364`؛ این سند در همین شاخه (PR #3) بازبینی و اصلاح می‌شود؛ SHA نهایی سر شاخه در گزارش اعلام می‌شود).
 
 ---
 
@@ -10,14 +10,15 @@
 
 بستن شکاف بین **کد موجود در مخزن** و **تولید** برای بک‌اندِ کوپن:
 
-- باگ اصلی: مصرف / مصرف هم‌زمان کوپن به‌صورت غیرترنزاکشنال و غیر atomic؛ بازنویسی کل `data` با PATCH توسط پنل؛ شمارهٔ `usedByPhones` به‌جای شمارندهٔ پایدار مبنای تصمیم بود؛ policyهای عمومی روی `yehja_coupons` امکان enumeration کدها را می‌دادند.
-- رفع: Migrationهای ۲۰۲۶۱۲۲۷ + RPC `yehja_admin_update_coupon` + نمونهٔ جدید `admin-api` (یکپارچه).
+- باگ اصلی: مصرف / مصرف هم‌زمان کوپن به‌صورت غیرترنزاکشنال و غیر atomic؛ بازنویسی کل `data` با PATCH توسط پنل؛ شمارندهٔ `usedByPhones` (آرایه‌ای از رشته‌ها) به‌جای شمارندهٔ پایدار `usedByPhoneCounts` مبنای تصمیم بود؛ policyهای عمومی روی `yehja_coupons` امکان enumeration کدها را می‌دادند.
+- رفع: Migrationهای `20261227*` + RPC `yehja_admin_update_coupon` + نمونهٔ جدید `admin-api` (یکپارچه).
 
 مرزهای صریح این سند:
 - این سند فقط برای شاخهٔ `fix/coupon-production-parity` است؛ شاخهٔ `dev/yehja-store-build` و PRهای #1 و #2 خارج از دامنه‌اند.
 - مرج PR به `main` در اختیار مالک است؛ این سند سفارش مرج نمی‌دهد.
 - `send-sms-hook` در این PR **نیست** و تغییری نمی‌کند؛ روی Production در **v16** قرار دارد.
 - هیچ migration روی Production اجرا نشده؛ اجرای هر دستور فقط با حضور مالک و بر اساس این سند است.
+- هیچ سفارش واقعی/دادهٔ زنده صرفاً با این سند روی Production ثبت/تغییر نمی‌شود.
 
 ## ۲. وضعیت Production پیش از استقرار (برآورد از گزارش مالک — حقیقت آخرین گزارش مالک است)
 
@@ -27,54 +28,74 @@
 | `admin-api` | **v28** |
 | `send-sms-hook` | **v16** |
 | RPC `yehja_admin_update_coupon` | **موجود نیست** |
-| وجود policy عمومی روی `yehja_coupons` | بله (طبق توضیح Migration rls_tightening — brute-force enumeration باز است) |
+| policy عمومی روی `yehja_coupons` | بله (طبق توضیح Migration `rls_tightening` — brute-force enumeration باز است) |
 | اتمی بودن شمارندهٔ مصرف | خیر (مسیر قدیمی PATCH/upsert روی `data`) |
 
-> این مقادیر توسط ایجنت اندازه‌گیری نشده‌اند؛ باید قبل از استقرار توسط مالک در داشبورد Supabase بازبینی شوند (بخش ۶).
+> این مقادیر توسط ایجنت اندازه‌گیری نشده‌اند؛ باید قبل از استقرار توسط مالک در داشبورد Supabase بازبینی شوند (بخش ۶ و ۷).
 
 ## ۳. پیش‌نیازها و بررسی Backup
 
-1. **Backup قابل بازگشت در اختیار باشد**: گرفتن/تأیید نسخهٔ پشتیبان از دیتابیس Production توسط مالک (از طریق داشبورد Supabase → Database → Backups یا `pg_dump` از طریق connection string سرویس‌رول؛ مقدارها اینجا نوشته نمی‌شوند). «backup گرفته شد» بدون تست بازگردانی، معادل نداشتن backup است — مالک باید بازگردانی را حداقل یک‌بار روی یک پروژهٔ تستی/Staging تأیید کند.
+1. **Backup قابل بازگشت در اختیار باشد** — این شرط قبل از هر دستور اجرایی است:
+   - مسیر اصلی: داشبورد Supabase → Database → Backups (پشتیبان خودکار/PITR حسب پلن پروژه)؛ یا
+   - Logical dump از طریق اتصال مستقیم PostgreSQL:
+     - `pg_dump -h <HOST> -p 5432 -U postgres -d postgres -Fc -f backup.dump` با **پسورد دیتابیس** (Connection string از داشبورد → Database → Connection string)، یا
+     - `supabase db dump --db-url '<CONNECTION_STRING>' -f backup.sql` (در صورت پشتیبانی CLI؛ با `--help` بررسی شود).
+   - **تفاوت حیاتی**: کلید `service_role` فقط برای PostgREST/Auth/Storage است؛ **نه** پسورد دیتابیس و **نه** جایگزین `pg_dump`. با آن نمی‌توان dump منطقی از Postgres گرفت.
+   - اتصال مستقیم Postgres (پورت ۵۴۳۲؛ pooler روی ۶۵۴۳) **متفاوت** از فراخوانی API با کلید `service_role` است. dump فقط از طریق اتصال Postgres ممکن است.
+   - فایل backup حاوی دادهٔ حساس (تلفن مشتریان و …) است؛ در جای امن و با رمز نگهداری شود و مقدارش جایی نوشته/چاپ نشود.
+   - «backup گرفته شد» بدون تست بازگردانی معادل نداشتن backup است — مالک باید بازگردانی را حداقل یک‌بار روی یک پروژهٔ تستی/Staging اثبات کند.
 2. **دسترسی‌ها**: مالک باید دسترسی owner/admin به پروژهٔ Supabase و CLI با نسخهٔ معلوم داشته باشد.
-3. **CLI**: نسخهٔ `supabase` CLI روی سیستم مالک مشخص شود (این سند نسخه‌ای تعیین نمی‌کند؛ نامعلوم است).
+3. **CLI**: نسخهٔ `supabase` CLI روی سیستم مالک مشخص شود (این سند نسخه‌ای تعیین نمی‌کند؛ **نامعلوم** است).
 4. **ایستادگی ابزارها**: یک نمونهٔ محلی PostgreSQLِ تست (embedded-postgres) صرفاً برای بازتولید سناریوی هم‌زمانی ممکن است؛ اتصال به Production فقط با تأیید مالک.
-5. **موارد نامعلوم که باید بازبینی شوند**: وضعیت JWT verification برای توابع در داشبورد، وجود/عدم وجود جدول `yehja_secrets`، بود/نبود دادهٔ خراب در کوپن‌ها (بخش ۶).
+5. **موارد نامعلوم که باید بازبینی شوند**: وضعیت verify_jwt توابع در داشبورد؛ وجود/عدم وجود جدول `yehja_secrets`؛ بود/نبود دادهٔ خراب در کوپن‌ها (بخش ۶)؛ تعداد واقعی ردیف‌های خراب؛ نسخهٔ نهایی `admin-api` بعد از استقرار.
 
 ## ۴. ترتیب Migrationها و وابستگی‌ها
 
-Migrationهای این شاخه **به‌ترتیب زیر** اعمال می‌شوند؛ فایل‌ها در `supabase/migrations/`:
+Migrationهای این شاخه **به همین ترتیب** اعمال می‌شوند؛ فایل‌ها در `supabase/migrations/`:
 
 | # | فایل | نام RPC/اثر | وابستگی |
 |---|---|---|---|
-| 1 | `20261227081555_place_order_transactional.sql` | `yehja_quote_coupon`، `yehja_place_order_transactional`، حذف ایندکس legacy و تابع تریگر اشتباه، اشتراک مجوزها | ابتدای کار — هیچ وابستگی به migrationهای دیگر این شاخه ندارد |
+| 1 | `20261227081555_place_order_transactional.sql` | `yehja_quote_coupon`، `yehja_place_order_transactional`، حذف ایندکس legacy `yehja_orders_idempotency_key_idx` و تابع تریگر اشتباه `yehja_orders_decrement_stock()`، محروم‌سازی مجوزهای عمومی | ابتدای کار — هیچ وابستگی به migrationهای دیگر این شاخه ندارد |
 | 2 | `20261227091500_cancel_order_transactional.sql` | `yehja_cancel_order` | مورد نیاز `admin-api` (مسیر کنسل)؛ مستقل از کوپن ولی برای کارکرد تابع جدید الزامی |
-| 3 | `20261227093000_support_tickets.sql` | افزودن ستون `user_id`، `ticket_number`، حذف policy عمومی INSERT روی `yehja_tickets` | مورد نیاز مسیر `ticket_create` در `admin-api` |
-| 4 | `20261227094500_rls_tightening.sql` | فعال‌سازی RLS و حذف policyهای عمومی روی `yehja_coupons`/`yehja_misc`/`yehja_reviews` | **کوپن‌محور است**: بستن enumeration؛ قبل از استقرار نهایی تابع جدید توصیه می‌شود |
-| 5 | `20261227120000_coupon_admin_update_transactional.sql` | `yehja_admin_update_coupon` (قفل ردیف + merge؛ expected_used_count اختیاری) | بعد از migration شمارهٔ ۱ (به ساختار دادهٔ کوپن وابسته است) |
+| 3 | `20261227093000_support_tickets.sql` | افزودن ستون `user_id` و `ticket_number`، حذف policy عمومی INSERT روی `yehja_tickets`، افزودن قید `status` | مورد نیاز مسیر `ticket_create` در `admin-api` |
+| 4 | `20261227094500_rls_tightening.sql` | فعال‌سازی RLS و حذف policyهای عمومی روی `yehja_coupons`/`yehja_misc`/`yehja_reviews` | **کوپن‌محور**: بستن enumeration؛ قبل از استقرار نهایی تابع جدید توصیه می‌شود |
+| 5 | `20261227120000_coupon_admin_update_transactional.sql` | `yehja_admin_update_coupon` (قفل ردیف `FOR UPDATE` + merge؛ `p_expected_used_count` اختیاری) | بهتر است بعد از migration شمارهٔ ۱ اعمال شود (همان جدول `yehja_coupons` و همان دادهٔ کوپن را مصرف می‌کند) |
 
 نکته‌های کلیدی:
-- قبل از هر migration، Migration شمارهٔ **۱** پیش‌بررسی دارد: اگر در `yehja_orders` برای `(user_id, idempotencyKey)` **تکرار وجود داشته باشد**، خطای `migration aborted: % duplicate (user_id, idempotencyKey) group(s) found; no data was changed` رخ می‌دهد و **هیچ تغییری** اعمال نمی‌شود.
+- Migration شمارهٔ **۱** پیش‌بررسی دارد: اگر در `yehja_orders` برای `(user_id, idempotencyKey)` **تکرار وجود داشته باشد**، خطای `migration aborted: % duplicate (user_id, idempotencyKey) group(s) found; no data was changed` رخ می‌دهد و **هیچ تغییری** اعمال نمی‌شود (بدون rollback نیاز است).
 - Migration شمارهٔ ۳ هم در صورت وجود تیکت با `status` خارج از `open/answered/closed` abort می‌شود — قبل از اعمال باید با کوئری بخش ۶ بررسی شود.
-- Migrationها `CREATE OR REPLACE`/`IF EXISTS`-محورند و **ارجاع‌پذیر به عقب نیستند** (بخش ۷).
+- Migrationها `CREATE OR REPLACE`/`IF EXISTS`/`ADD COLUMN IF NOT EXISTS`-محورند و **ارجاع‌پذیر به عقب نیستند** (بخش ۹).
 - اعمال دوبارهٔ Migrationها idempotent است (تست محلی روی اسکیمای پاک آن را تأیید کرده است).
-- هیچ‌کدام از Migrationها دادهٔ کاربر را پاک نمی‌کند؛ فقط schema/policy/تابع و حذف کنترل‌شدهٔ ایندکس/تابع legacy را مدیریت می‌کنند.
+- هیچ‌کدام از Migrationها دادهٔ کاربر را پاک نمی‌کند؛ فقط schema/policy/تابع و حذف کنترل‌شدهٔ ایندکس/تابع legacy را انجام می‌دهند.
 
-## ۵. توابع Edge Function — نسخه‌ها، تنظیمات و دامنهٔ تغییر
+## ۵. توابع Edge Function — نسخه‌ها، تنظیمات و تفکیک مسئولیت‌ها
 
 | تابع | وضعیت Production (گزارش مالک) | این PR چه می‌کند |
 |---|---|---|
-| `admin-api` | v28 (قدیمی؛ مسیر قدیمی `usedByPhones` / PATCH غیرترنزاکشنال) | منبع جدید: `supabase/functions/admin-api/index.ts` (فایل یکپارچه: کوپن + سفارش + کنسل + تیکت + مدیریت) |
+| `admin-api` | v28 (قدیمی؛ مسیر قدیمی `usedByPhones` / PATCH غیرترنزاکشنال) | منبع جدید: `supabase/functions/admin-api/index.ts` (فایل یکپارچه: کوپن + سفارش + کنسل + تیکت + مدیریت + پروفایل) |
 | `send-sms-hook` | v16 | **بدون تغییر** — خارج از این PR |
 
-تنظیمات تابع `admin-api` (خوانده‌شده از خود فایل — مقدارها چاپ نمی‌شوند):
-- متغیرهای محیطی الزامی: `SUPABASE_URL`، `SUPABASE_ANON_KEY`، `SUPABASE_SERVICE_ROLE_KEY` (خواندن مستقیم در ابتدای فایل).
-- `OWNER_PHONE` فقط از **ENV** خوانده می‌شود (fail-closed اگر تنظیم نباشد ⇒ هیچ‌کس owner نیست)؛ مقدارش هرگز نمایش داده/ذخیره/لاگ نمی‌شود؛ از پنل قابل تغییر نیست.
-- سایر کلیدهای «secret registry» (مثلاً `SNAPPAY_CLIENT_SECRET`، `DIGIPAY_CLIENT_SECRET`، `SECURITY_WEBHOOK_SECRET`) یا از ENV خوانده می‌شوند یا از جدول `yehja_secrets` (جدول در Production احتمالاً وجود دارد — بررسی شود). مقدارها اینجا نیستند.
-- **تأیید JWT verification تابع در داشبورد Supabase نامعلوم است** و باید مالک آن را مطابق طرح فعلی Production (با همان سیاست فعلی) نگه دارد؛ این سند آن را تغییر نمی‌دهد.
+تفکیک صریح متغیرهای محیطی تابع `admin-api` (مقادیر **نمایش داده نمی‌شوند**):
+
+**۵.۱ متغیرهای پیش‌فرض reserved (Runtime تامینی Supabase)** — این‌ها توسط Runtime لبه (به هر تابع) به‌صورت خودکار تزریق می‌شوند و **هرگز نباید دستی override/unset شوند**:
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY`
+
+**۵.۲ تنظیم `verify_jwt` (سطح gateway، نه کد تابع)** — کنترل می‌کند که آیا هر درخواست بدون JWT معتبرِ Supabase رد می‌شود یا خیر:
+- وضعیت فعلی `verify_jwt` روی Production **نامعلوم** است و باید قبل از استقرار توسط مالک در داشبورد/CLI بررسی شود (برای هر تابع جداگانه).
+- این سند `verify_jwt` را تغییر نمی‌دهد؛ تغییر آن به‌معنای تغییر سیاست احراز هویت پنل مدیریت است و صرفاً با تصمیم مالک.
+- اگر `verify_jwt` درست تنظیم نشده باشد، یا درخواست معتبر (پنل admin) رد می‌شود، یا مسیرهای احرازشده بی‌حفاظ می‌مانند — هر دو حالت باید قبل از deploy شناسایی و توسط مالک اصلاح شوند.
+
+**۵.۳ متغیر custom (اختصاصی admin-api؛ توسط مالک set می‌شود)**
+- `OWNER_PHONE`: فقط برای allow-list مالک؛ از ENV خوانده می‌شود؛ **fail-closed** (در صورت unset/نامعتبر ⇒ هیچ‌کس owner نیست)؛ مقدارش هرگز نمایش/لاگ/ذخیره نمی‌شود؛ از پنل قابل تغییر نیست؛ از table `yehja_secrets` خوانده نمی‌شود.
+
+**۵.۴ Secret registry ادمین (سایر کلیدها — نه پیش‌فرض Supabase و نه OWNER_PHONE)**
+- مثال‌ها: `SNAPPAY_CLIENT_SECRET`، `DIGIPAY_CLIENT_SECRET`، `SECURITY_WEBHOOK_SECRET`، `SEND_SMS_HOOK_SECRET` — هرکدام یا از ENV خواندنی‌اند یا از جدول `yehja_secrets` (وجود جدول روی Production **نامعلوم** — بررسی شود). مقدارها اینجا نیستند و نباید در گزارش‌ها چاپ شوند.
 
 ## ۶. اعتبارسنجی پیش از استقرار (بدون تغییر داده — فقط خواندن)
 
-همهٔ کوئری‌های زیر «فقط مستندات؛ اجرا نشده»اند:
+همهٔ کوئری‌های زیر «فقط مستندات؛ اجرا نشده»اند. همگی read-onlyاند و روی Production صرفاً پس از تأیید مالک اجرا می‌شوند.
 
 ```sql
 -- (الف) تکراری‌های (user_id, idempotencyKey) — باید صفر باشد، وگرنه migration شمارهٔ ۱ abort می‌شود
@@ -83,56 +104,141 @@ FROM public.yehja_orders
 WHERE data ? 'idempotencyKey'
 GROUP BY user_id, key
 HAVING count(*) > 1;
+```
 
--- (ب) کوپن‌های با دادهٔ خراب — باید صفر ردیف باشد؛ در غیر این صورت admin-api با P0012 پاسخ می‌دهد و
--- نیازمند تصحیح داده توسط مالک است (هیچ راه‌حلی جایگزین ندارد)
-SELECT id, code FROM public.yehja_coupons
-WHERE (data ? 'usedCount' AND (jsonb_typeof(data->'usedCount') <> 'number'
-        OR (data->'usedCount')::text::numeric <> trunc((data->'usedCount')::text::numeric)
-        OR (data->'usedCount')::text::numeric < 0
-        OR (data->'usedCount')::text::numeric > 2147483647))
-   OR (data ? 'usedByPhoneCounts' AND jsonb_typeof(data->'usedByPhoneCounts') <> 'object')
-   OR (data ? 'usedByPhones' AND jsonb_typeof(data->'usedByPhones') <> 'array');
+```sql
+-- (ب) کوپن‌های با دادهٔ خراب — باید صفر ردیف باشد
+-- (ب-۱) خودِ ستون data باید object باشد
+SELECT id, code, 'data_not_object' AS issue
+FROM public.yehja_coupons
+WHERE data IS NULL OR jsonb_typeof(data) <> 'object';
 
+-- (ب-۲) usedCount: عدد صحیحِ نامنفیِ ≤ ۲٬۱۴۷٬۴۸۳٬۶۴۷
+SELECT id, code, 'usedCount' AS issue
+FROM public.yehja_coupons
+WHERE jsonb_typeof(data) = 'object' AND data ? 'usedCount'
+  AND CASE
+        WHEN jsonb_typeof(data->'usedCount') = 'number'
+        THEN trunc((data->'usedCount')::text::numeric) <> (data->'usedCount')::text::numeric
+             OR (data->'usedCount')::text::numeric < 0
+             OR (data->'usedCount')::text::numeric > 2147483647
+        ELSE TRUE
+      END;
+
+-- (ب-۳) usedByPhoneCounts: object باشد و تمام مقادیر آن عدد صحیحِ نامنفی ≤ ۱٬۰۰۰٬۰۰۰ (همان مرز RPCها) و تمام کلیدها غیرخالی
+SELECT id, code, 'usedByPhoneCounts_not_object' AS issue
+FROM public.yehja_coupons
+WHERE jsonb_typeof(data) = 'object' AND data ? 'usedByPhoneCounts'
+  AND jsonb_typeof(data->'usedByPhoneCounts') <> 'object';
+
+SELECT c.id, c.code, 'usedByPhoneCounts[' || kv.key || ']' AS issue
+FROM public.yehja_coupons c
+CROSS JOIN LATERAL jsonb_each(c.data->'usedByPhoneCounts') AS kv(key, value)
+WHERE jsonb_typeof(c.data) = 'object'
+  AND jsonb_typeof(c.data->'usedByPhoneCounts') = 'object'
+  AND (coalesce(btrim(kv.key), '') = ''                       -- کلید خالی
+       OR CASE
+            WHEN jsonb_typeof(kv.value) = 'number'
+            THEN trunc((kv.value)::text::numeric) <> (kv.value)::text::numeric  -- غیرصحیح
+                 OR (kv.value)::text::numeric < 0
+                 OR (kv.value)::text::numeric > 1000000                          -- فراتر از مرز per-phone RPCها
+            ELSE TRUE
+          END);
+
+-- (ب-۴) usedByPhones: array باشد و تمام عناصر آن رشتهٔ غیرخالی باشند
+SELECT id, code, 'usedByPhones_not_array' AS issue
+FROM public.yehja_coupons
+WHERE jsonb_typeof(data) = 'object' AND data ? 'usedByPhones'
+  AND jsonb_typeof(data->'usedByPhones') <> 'array';
+
+SELECT c.id, c.code, 'usedByPhones[' || a.ord || ']' AS issue
+FROM public.yehja_coupons c
+CROSS JOIN LATERAL jsonb_array_elements(c.data->'usedByPhones') WITH ORDINALITY AS a(value, ord)
+WHERE jsonb_typeof(c.data) = 'object'
+  AND jsonb_typeof(c.data->'usedByPhones') = 'array'
+  AND (jsonb_typeof(a.value) <> 'string' OR coalesce(a.value#>>'{}', '') = '');
+```
+
+```sql
 -- (ج) تیکت‌های با status نامعتبر — باید صفر باشد (وگرنه migration شمارهٔ ۳ abort)
 SELECT id, status FROM public.yehja_tickets WHERE status IS NULL OR status NOT IN ('open','answered','closed');
 
--- (د) وجود policyهای عمومی روی کوپن/misc/reviews (باید قبل از migration شمارهٔ ۴ «بله» باشند)
+-- (د) policyهای عمومی روی کوپن/misc/reviews (باید قبل از migration شمارهٔ ۴ موجود باشند)
 SELECT tablename, policyname FROM pg_policies
 WHERE schemaname='public' AND tablename IN ('yehja_coupons','yehja_misc','yehja_reviews');
 
--- (هـ) وجود RPC (باید قبل از استقرار «خیر» باشد — مطابق گزارش مالک)
+-- (هـ) وجود RPC (باید قبل از استقرار صفر ردیف باشد — مطابق گزارش مالک)
 SELECT proname FROM pg_proc WHERE proname='yehja_admin_update_coupon';
 
 -- (و) آمار کوپن‌ها برای ممیزی قبل از استقرار (فقط خواندن)
-SELECT code, (data->>'usedCount')::int AS used_count,
-       CASE WHEN data ? 'usedByPhoneCounts' THEN jsonb_object_length(data->'usedByPhoneCounts') ELSE 0 END AS phones
-FROM public.yehja_coupons ORDER BY used_count DESC NULLS LAST;
+SELECT code,
+       CASE WHEN jsonb_typeof(data) = 'object' AND jsonb_typeof(data->'usedCount') = 'number'
+            THEN (data->'usedCount')::text::numeric ELSE NULL END AS used_count,
+       CASE WHEN jsonb_typeof(data->'usedByPhoneCounts') = 'object'
+            THEN (SELECT count(*) FROM jsonb_each(data->'usedByPhoneCounts')) ELSE 0 END AS phones
+FROM public.yehja_coupons
+ORDER BY used_count DESC NULLS LAST;
 ```
+
+> توجه:
+> - کوئری‌های (ب-۲ تا ب-۴) هیچ casting کور ندارند: اول `jsonb_typeof` بررسی می‌شود و cast فقط روی مقادیری انجام می‌شود که نوعشان `number` است. این کوئری‌ها روی دادهٔ خراب **ارور نمی‌دهند** و ردیف پرمسئله را برمی‌گردانند.
+> - **دو مرز مختلف**: `usedCount` باید صحیح نامنفی ≤ ۲٬۱۴۷٬۴۸۳٬۶۴۷ (سقف int4) باشد، ولی هر مقدار `usedByPhoneCounts` باید صحیح نامنفی ≤ **۱٬۰۰۰٬۰۰۰** باشد (همان مرزی که `yehja_quote_coupon`، `yehja_place_order_transactional` و `yehja_admin_update_coupon` بررسی می‌کنند).
+> - کوئری (ب-۲) کوپن‌های متداول با شمارندهٔ بالا را «خراب» اعلام نمی‌کند؛ ولی هر `usedCount` خارج از int4 (مثلاً ۲٬۱۴۷٬۴۸۳٬۶۴۹) یا غیرصحیح/منفی/رشته‌ای را می‌گیرد.
 
 ## ۷. دستورات استقرار — «فقط مستندات؛ اجرا نشده»
 
 > هیچ دستوری بدون تأیید مالک اجرا نشود. دستورات زیر صرفاً برای اجرای دستی مستند شده‌اند؛ خروجی/اجرای واقعی وجود ندارد.
 
+### ۷.۱ بررسی تاریخچهٔ Remote و پیش‌نمایش migrationهای در صف — **قبل از هر push اجباری است**
+
 ```bash
-# (۰) لینک پروژه توسط مالک (شناسهٔ پروژهٔ Production اینجا نوشته نمی‌شود)
+# (۰) اتصال پروژه توسط مالک (شناسهٔ پروژهٔ Production اینجا نوشته نمی‌شود)
 supabase link --project-ref <PROJECT_REF>
 
-# (۱) اعمال migrationها به‌ترتیب بخش ۴؛ pg_dump backup قبل از این مرحله الزامی است
-supabase db push            # یا اعمال دستی هر فایل SQL به‌ترتیب بخش ۴ در SQL Editor داشبورد
+# (۱) بررسی تاریخچهٔ مهاجرت‌های اعمال‌شده در Remote در برابر فایل‌های محلی
+supabase migration list
 
-# (۲) دپلوی تابع admin-api (send-sms-hook عمداً دپلوی نمی‌شود)
+# (۲) پیش‌نمایش migrationهای در صف؛ چیزی اعمال نمی‌شود
+supabase db push --dry-run
+```
+
+قرائت خروجی `supabase migration list`:
+- دو ستون `Local` و `Remote` برای هر نسخه نشان می‌دهد.
+- **اگر هر دو یکسان باشند و همهٔ نسخه‌ها‌ی Local در Remote هم باشند** ⇒ فقط migrationهای جدید اعمال می‌شوند.
+- **اگر ناسازگاری بود** (معمولاً migrationهایی که مالک قبلاً دستی در SQL Editor اعمال کرده و در تاریخچهٔ CLI ثبت نشده‌اند): `db push` قصد دارد آن‌ها را **دوباره** اجرا کند. ادامه ندهید؛ اول آن‌ها را با `supabase migration repair --status applied <version>` ثبت کنید (دستور دقیق و نسخه‌ها را از `supabase migration repair --help` و داشبورد بررسی کنید؛ این مرحله با تصمیم مالک است).
+- اگر هر نسخهٔ Remote در Local نیست (Remote جلوتر است)، `db push` انجام ندهید.
+
+### ۷.۲ مسیر اجرا — یکی از این دو، نه هر دو به‌صورت ترکیبی ناقص:
+
+**مسیر A — `db push` (توصیه می‌شود برای یک‌دستگی تاریخچه):**
+```bash
+supabase db push            # اعمال migrationهای در صف، به‌ترتیب بخش ۴؛ backup قبل از این مرحله الزامی است
+```
+
+**مسیر B — اجرای دستی SQL Editor در داشبورد (وقتی CLI در دسترس نیست):**
+1. هر فایل SQL بخش ۴ را **به‌ترتیب** در SQL Editor باز کنید (۱ → ۵).
+2. فایل را **یک‌بار** کامل و به‌صورت atomically اجرا کنید؛ نیمه‌کاره رها نکنید.
+3. **نکتهٔ حیاتی**: اجرای دستی در SQL Editor نسخه‌ها را در تاریخچهٔ migrationهای CLI **ثبت نمی‌کند**. در اجرای بعدی `db push`، CLI همان migrationها را دوباره می‌بیند و ممکن است دوباره اجرا کند (هرچند `CREATE OR REPLACE`/`IF NOT EXISTS`-محورند، ایندکس‌حذفِ legacy و قیدها re-entrant هستند ولی ریسک بی‌معنی نیست).
+4. پس از اجرای دستی، تاریخچه را با `supabase migration repair --status applied <version>` برای هر migration اعمال‌شده (به‌ترتیب بخش ۴) ثبت کنید تا بعد از آن `migration list` و `db push` یک‌دست شوند. این مرحله را حتماً با مالک تأیید کنید.
+5. **MIX ممنوع**: بخشی را دستی و بخش دیگر را با push انجام ندهید مگر اینکه هر دو مرحله مستند و ثبت شده باشند.
+
+### ۷.۳ دپلوی تابع
+
+```bash
+# (۳) دپلوی تابع admin-api (send-sms-hook عمداً دپلوی نمی‌شود)
 supabase functions deploy admin-api
 
-# (۳) بررسی نسخهٔ دپلوی‌شده در داشبورد (باید بالاتر از v28 باشد)
+# (۴) بررسی نسخهٔ دپلوی‌شده در داشبورد (باید بالاتر از v28 باشد)
 supabase functions list
 ```
 
-نکتهٔ «net در public schema» (هشدار Supabase Advisor): این سند آن را رفع نمی‌کند؛ جابجایی `pg_net` به schema اختصاصی فقط به‌شرط عدم وابستگی کدها ممکن است و باید جداگانه بررسی شود. **این هشدار در محدودهٔ این استقرار نیست.**
+### ۷.۴ نکتهٔ «pg_net در public schema» (هشدار Supabase Advisor)
+این سند آن را رفع نمی‌کند؛ جابجایی `pg_net` به schema اختصاصی فقط به‌شرط عدم وابستگی کدها ممکن است و باید جداگانه بررسی شود. **این هشدار در محدودهٔ این استقرار نیست و حل‌نشده باقی می‌ماند.**
 
 ## ۸. اعتبارسنجی پس از استقرار
 
-### ۸.۱ آزمون تابع/RPC (به‌ترتیب)
+### ۸.۱ وجود RPC و حذف policyهای عمومی (کوئری‌های فقط‌خواندنی — بدون گرفتن قفل)
+
 ```sql
 -- وجود RPC و امضای آن
 SELECT proname, pronargs FROM pg_proc WHERE proname='yehja_admin_update_coupon';  -- انتظار: yehja_admin_update_coupon | 3
@@ -141,13 +247,18 @@ SELECT proname, pronargs FROM pg_proc WHERE proname='yehja_admin_update_coupon';
 SELECT tablename, policyname FROM pg_policies
 WHERE schemaname='public' AND tablename='yehja_coupons';  -- انتظار: ۰ ردیف
 
--- نمونهٔ واقعی خواندن کوپن با قفل (فقط خواندنی — با service_role)
-SELECT code, (data->>'usedCount')::int FROM public.yehja_coupons LIMIT 5;
+-- نمونه خواندن از کوپن‌ها (فقط مشاهده؛ PostgREST قفل ردیف نمی‌گیرد)
+SELECT code,
+       CASE WHEN jsonb_typeof(data) = 'object' AND jsonb_typeof(data->'usedCount') = 'number'
+            THEN (data->'usedCount')::text::numeric END AS used_count
+FROM public.yehja_coupons
+ORDER BY 1
+LIMIT 5;
 ```
 
-### ۸.۲ آزمون هم‌زمانی و حفظ شمارنده (فقط روی Staging/لوکال — روی Production اجرا نشود)
+> **توجه صادقانه**: PostgREST/SQLِ بالا **هیچ قفل `FOR UPDATE` نمی‌گیرد** (REST روی PostgREST قفل ردیف نمی‌گذارد). قفل ردیف کوپن فقط داخل RPCها (`yehja_admin_update_coupon`، `yehja_place_order_transactional`) انجام می‌شود. این کوئری‌ها فقط «وضعیت بعد از استقرار» را مشاهده می‌کنند؛ نه اثبات احراز هویت/مجوز service_role و نه قفل‌گذاری را نمی‌سنجند. آن‌ها را روی Production فقط با تأیید مالک و به‌عنوان مشاهدهٔ یک‌باره اجرا کنید.
 
-سناریوی ۱۵۲-گانهٔ PG race test (در این PR: `supabase/tests/race_place_order_local.mjs`) را روی یک نمونهٔ تستی اجرا کنید:
+### ۸.۲ آزمون هم‌زمانی و حفظ شمارنده (فقط روی Staging/لوکال — روی Production اجرا نشود)
 
 ```bash
 npm i --prefix /tmp/pg-tool embedded-postgres pg
@@ -156,55 +267,79 @@ npm run test:admin-api                                                # انتظ
 ```
 
 چک‌های کلیدی که باید عبور کنند (هم‌زمانیِ مصرف کوپن):
-- چند مصرف‌کنندهٔ هم‌زمان روی یک کوپن ⇒ `usedCount` دقیقاً به تعداد واقعی increment می‌شود و هیچ مصرفی گم نمی‌شود؛ «مجموع شمارنده‌ها = مجموع مصرف‌ها».
+- چند مصرف‌کنندهٔ هم‌زمان روی یک کوپن ⇒ `usedCount` دقیقاً به تعداد مصرف‌های موفق increment می‌شود و هیچ مصرفی گم نمی‌شود؛ «مجموع شمارنده‌ها = مجموع مصرف‌ها».
 - سقف per-phone (`maxUsagePerPhone`) زیر بار هم‌زمان نقض نمی‌شود (سریالی‌سازی روی قفل ردیف کوپن).
 - `expected_used_count` درست ⇒ موفق؛ غلط ⇒ خطای `P0011`؛ ارسال `usedCount` از سوی فراخواننده ⇒ `P0013`؛ دادهٔ خراب ⇒ `P0012`.
-- `yehja_quote_coupon` و `yehja_place_order_transactional` «استفاده» را فقط داخل تراکنش انجام می‌دهند؛ رقابتی روی همان ردیف کوپن lock می‌شود (lost-update رخ نمی‌دهد).
-- کوپن خراب (usedByPhones غیراصلی) هرگز «صفر» یا بازنویسی نمی‌شود؛ با `P0012` رد می‌شود.
+- `yehja_quote_coupon` و `yehja_place_order_transactional` «مصرف» را فقط داخل تراکنش انجام می‌دهند؛ رقابت روی همان ردیف کوپن lock می‌شود (lost-update رخ نمی‌دهد).
+- کوپن خراب (مثلاً `usedByPhones` غیراصلی) هرگز «صفر» یا بازنویسی نمی‌شود؛ با `P0012` رد می‌شود.
 
-### ۸.۳ آزمون پنل ادمین (به‌عنوان smoke test روی Production — فقط با اجرای دستی مالک)
-1. یک کوپن تستی با `usageLimit=1` بسازید. دو تلاش هم‌زمان مصرف از دو شمارهٔ مختلف انجام دهید؛ فقط یکی باید موفق شود (در عمل از طریق دو حساب تستی).
-2. کوپن سقف صفر/بدون سقف را toggle کنید؛ بررسی کنید `usedCount` حفظ می‌شود.
-3. کوپن تستی سپس پاک/غیرفعال شود (تست با دادهٔ دورریختنی).
+> این آزمون‌ها نیازمند یک نمونهٔ PostgreSQLِ تستی هستند؛ اجرا روی دادهٔ Production **تأیید نشده** و **نباید** انجام شود.
+
+### ۸.۳ آزمون سفارش واقعی (فقط Staging / محیط تست)
+
+هیچ سفارش واقعی‌ای روی Production با اجرای این سند ثبت نمی‌شود. در Staging:
+
+1. یک کوپن تستی با `usageLimit=1` و `maxUsagePerPhone` دلخواه بسازید.
+2. از **دو حساب کاربری تستی متفاوت** دو سفارش هم‌زمان حاوی همان کد ثبت کنید؛ فقط یک سفارش باید کوپن را اعمال کند و موفق شود؛ سفارش دیگر باید با خطای کوپن (P0002) رد شود (نه موجودی دوبار decrement و نه usedCount دوبار increment).
+3. `usedCount` نهایی کوپن را بررسی کنید (انتظار: ۱).
+4. یک سفارش دیگر با همان کوپن بدون کد پرتکرار ثبت کنید و رفتار `usageLimit` و per-phone را تأیید کنید.
+5. سفارش‌های تستی و کوپن تستی را پاک/غیرفعال کنید (دادهٔ دورریختنی).
+6. اگر در Staging اجرا نداشته‌اید، این بخش «نامعلوم» باقی می‌ماند و دلیل عدم اجرا در گزارش ثبت می‌شود.
 
 ## ۹. Rollback / Forward-fix و محدودیت‌های Migration
 
-- Migrationها `CREATE OR REPLACE` هستند؛ **drop برگشتی خودکار ندارند**. rollback به نسخهٔ قبلی تابع/RPC با اجرای فایل‌های SQL معکوس امکان‌پذیر نیست (فایل‌های down وجود ندارند).
-- `20261227081555`: ایندکس legacy `yehja_orders_idempotency_key_idx` را **حذف می‌کند** — بازگردانی آن نیازمند بازسازی ایندکس است و روی دادهٔ با تکرار ممکن نیست بدون پاکسازی دستی (انجام نشود).
-- بنابراین: **rollback = forward fix**؛ اگر خطایی در استقرار رخ داد: (الف) تابع `admin-api` را به نسخهٔ v28 قبلی بازگردانید (داشبورد Supabase → Functions → admin-api → پنل نسخه‌ها) — اما توجه کنید v28 بدون RPC جدید و بدون Migration کار نمی‌کند مگر SQLها هم Revert شوند که **توصیه نمی‌شود**؛ (ب) برای migrationها، فقط با restore از backup (که فقط توسط مالک و با پذیرش از دست رفتن داده بین backup و لحظه انجام می‌شود).
-- هرگز migrationهای نیمه‌اعمال‌شده را «دستی تکه تکه» اصلاح نکنید؛ تولید را در حالتی رها نکنید که `yehja_place_order_transactional` وجود دارد ولی `yehja_admin_update_coupon` نه.
+- Migrationها `CREATE OR REPLACE` هستند؛ **drop برگشتی خودکار ندارند**؛ فایل‌های down وجود ندارند.
+- `20261227081555` ایندکس legacy `yehja_orders_idempotency_key_idx` را **حذف می‌کند** — بازگردانی آن نیازمند بازسازی ایندکس است و روی دادهٔ دارای تکرار ممکن نیست مگر با پاکسازی دستی (**انجام نشود**).
+- **rollback یکپارچه و بدون تناقض**:
+  1. **اولویت ۱ — Forward fix**: در صورت خطای پس از استقرار، یک migration/commit اصلاحیِ کوچک ساخته و اعمال کنید (شاخهٔ اصلاحی روی همان `main`+PR #3). این مسیر فقط forward است و داده را حفظ می‌کند.
+  2. **اولویت ۲ — Restore کامل از backup**: در شکست شدید (مثلاً دادهٔ خراب گسترده)، کل دیتابیس را از backup ازپیش‌آماده بازگردانید. این یعنی: تابع/SQL به نسخهٔ قبل برمی‌گردد و **دادهٔ بین backup و لحظهٔ restore از بین می‌رود**. اجرای این گزینه فقط با تأیید کتبی مالک است.
+  3. **به‌هیچ‌وجه** تابع `admin-api` را به نسخهٔ v28 برنگردانید درحالی‌که اسکیما/RPC جدید روی دیتابیس اعمال شده است: v28 بدون RPC جدید و بدون Migration به‌درستی کار نمی‌کند و ترکیبِ تابع قدیمی با SQL جدید ناسازگار است. برگرداندن جزئیِ تابع به‌عنوان «rollback مستقل» مجاز نیست.
+  4. **هرگز SQL را «تکه‌تکه Revert» نکنید**؛ هرگز restore روی Production بدون تأیید مالک انجام نشود.
 
-## ۱۰. معیارهای توقف / شکست / Rollback (Stop & Failure Criteria)
+## ۱۰. معیارهای توقف / شکست (Stop & Failure Criteria)
 
 استقرار را **متوقف** کنید اگر هر یک از موارد زیر رخ داد:
 1. قبل از migration شمارهٔ ۱: پیدا شدن حتی یک گروه تکراری در `(user_id, idempotencyKey)` در `yehja_orders`.
 2. `migration aborted` به‌دلیل تیکت با status نامعتبر (شمارهٔ ۳).
 3. هر کوئری بخش ۶ (الف تا ج) ردیفی برگرداند.
-4. پس از استقرار، هر یک از این‌ها: RPC موجود نیست؛ policy عمومی روی `yehja_coupons` بازمانده؛ smoke test بخش ۸.۳ موفق نشد؛ خطای ۵xx روی `/admin-api` در ۵ درخواست اول.
-5. هر نشانهٔ از دست رفتن شمارندهٔ مصرف یا افزایش بیشتر از شمارهٔ تلاش‌های واقعی (باید از smoke test/لاگ مشخص شود).
-6. اختلاف بین نسخهٔ دپلوی‌شدهٔ `admin-api` و نسخهٔ گزارش‌شده در داشبورد (مثلاً پایین‌تر از v28 یا عدم افزایش).
+4. `supabase migration list` ناسازگاری Local/Remote نشان داد (و مالک تصمیمِ repair نگرفته است).
+5. `supabase db push --dry-run` migrationهایی را نشان داد که مالک انتظارشان را ندارد.
+6. پس از استقرار، هر یک از این‌ها: RPC موجود نیست؛ policy عمومی روی `yehja_coupons` بازمانده؛ ۸.۱ ردیف غیرمنتظره برگرداند؛ یا خطای ۵xx روی `/admin-api` در ۵ درخواست اول.
+7. هر نشانهٔ از دست رفتن/دور خوردن شمارندهٔ مصرف (باید از لاگ/smoke test Staging مشخص شود).
+8. اختلاف بین نسخهٔ دپلوی‌شدهٔ `admin-api` در داشبورد و نسخهٔ گزارش‌شده توسط CLI/داشبورد.
 
-در صورت توقف: تصمیم با مالک است؛ این Runbook بدون تأیید مالک rollback/ترمیم انجام نمی‌دهد.
+در صورت توقف: تصمیم با مالک است؛ این Runbook بدون تأیید مالک rollback/ترمیم انجام نمی‌دهد و **Rollback همیشه مسیر بخش ۹ را طی می‌کند**.
 
 ## ۱۱. چک‌لیست قبل از استقرار مالک (Pre-deploy)
 
-- [ ] backup دیتابیس گرفته و بازگردانی آن روی نمونهٔ تستی اثبات شده.
-- [ ] بخش ۶ الف تا ج بدون ردیف اجرا و تأیید شد.
-- [ ] بخش ۶ د و هـ مطابق انتظار است (policyهای عمومی باز؛ RPC غایب).
-- [ ] ترتیب اعمال migrationها به‌ترتیب بخش ۴ تعیین شد (push یک‌جا یا مرحله‌ای در SQL Editor).
-- [ ] مالک تصمیم گرفت که اعمال با `supabase db push` (همهٔ فایل‌ها فوری) یا مرحله‌ای (تک‌تک فایل‌ها در SQL Editor) انجام شود.
-- [ ] `OWNER_PHONE` و سایر ENVهای تابع بدون تغییر باقی می‌مانند؛ هیچ secret جدیدی ساخته/حذف نمی‌شود.
+- [ ] backup دیتابیس گرفته و بازگردانی آن روی نمونهٔ تستی/Staging اثبات شده (بخش ۳).
+- [ ] بخش ۶ (الف تا ج) بدون ردیف اجرا و تأیید شد.
+- [ ] بخش ۶ (د و هـ) مطابق انتظار است (policyهای عمومی باز؛ RPC غایب).
+- [ ] `supabase migration list` یکدستی Local/Remote را تأیید کرد؛ در صورت ناسازگاری، `migration repair` با تصمیم مالک انجام شد.
+- [ ] `supabase db push --dry-run` دقیقاً migrationهای بخش ۴ را به‌همان ترتیب نشان داد.
+- [ ] مسیر اجرا (A یا B) با دلیل انتخاب شد؛ اگر B، ثبت تاریخچه با `migration repair` برنامه‌ریزی شد.
+- [ ] `OWNER_PHONE` و سایر ENVها بدون تغییر باقی می‌مانند؛ هیچ secret جدیدی ساخته/حذف نمی‌شود.
+- [ ] `verify_jwt` تابع `admin-api` در داشبورد بررسی و تأیید شد (بدون تغییر).
 - [ ] تأیید شده که `send-sms-hook` دپلوی نمی‌شود (v16 بدون تغییر).
 - [ ] یک «پنجرهٔ نگهداری» انتخاب شده و کاربران/پنل در جریان قرار گرفته‌اند (یا تصمیم گرفته شده بدون توقف اجرا شود).
-- [ ] مالک می‌داند که rollback یعنی «بازگردانی backup» و دادهٔ بین backup و استقرار از بین خواهد رفت.
-- [ ] بعد از استقرار، بخش ۸ کامل اجرا و نتیجه ثبت شود.
+- [ ] مالک می‌داند rollback یعنی بخش ۹ (forward fix یا restore کامل backup + از دست رفتن داده).
+- [ ] بعد از استقرار، بخش ۸ کامل اجرا و نتیجه ثبت شود؛ بخش ۸.۳ (Staging) قبل/بعد استقرار مستند شود.
 
-## ۱۲. کنترل‌ها و صداقت گزارش
+## ۱۲. کنترل‌ها، هشدارهای حل‌نشده و نامعلوم‌ها
 
 - هیچ‌یک از دستورات این سند اجرا نشده؛ خروجی ادعاشده‌ای در گزارش مالک ثبت **نمی‌شود** مگر زمانی که واقعاً اجرا و خروجی گرفته شده باشد.
 - مرز مسئولیت: این سند جایگزین تصمیم مالک نیست؛ تمام «اجرا» با تأیید مالک و ترجیحاً در یک پنجرهٔ نگهداری انجام می‌شود.
-- هشدارهای بازدارندهٔ شناخته‌شده که این سند رفع نمی‌کند: (۱) leaked-password protection خاموش در Supabase Auth؛ (۲) `pg_net` در schema عمومی.
-- نامعلوم‌ها (باید در اجرا پر شوند): نسخهٔ CLI؛ تعداد دقیق ردیف‌های خراب در کوپن‌ها؛ verify_jwt تابع در داشبورد؛ وجود جدول `yehja_secrets`؛ شمارهٔ نسخهٔ نهایی `admin-api` بعد از دپلوی.
+- **هشدارهای امنیتی حل‌نشده (اعلام صریح — رفع‌نشده‌اند):**
+  1. leaked-password protection در Supabase Auth خاموش است.
+  2. `pg_net` در schema عمومی است (advisor).
+- **نامعلوم‌ها (باید در اجرای واقعی پر شوند — این سند آن‌ها را حل‌شده اعلام نمی‌کند):**
+  - نسخهٔ CLI روی سیستم مالک.
+  - تعداد دقیق و هویت ردیف‌های خراب در کوپن‌ها (کوئری ۶-ب).
+  - وضعیت `verify_jwt` توابع در داشبورد.
+  - وجود جدول `yehja_secrets` و مقادیر آن.
+  - شمارهٔ نسخهٔ نهایی `admin-api` بعد از دپلوی.
+  - سازگاری نسبت نسخهٔ CLI با زیرفرمان `db dump`/`migration repair` (با `--help` بررسی شود).
+- هیچ سکرتی در این سند نوشته نشده؛ هر مثال شامل مقدار ساختگی/جای‌گذار (`<PROJECT_REF>`, `<HOST>`) است.
 
 ---
 پایان سند.
