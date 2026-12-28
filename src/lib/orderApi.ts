@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { serverOrderProblem } from './dedupOrder'
 
 // ثبت سفارش فقط از طریق Edge Function (action=place_order) — تنها مسیر مجاز ثبت سفارش.
 // قیمت، موجودی، تخفیف و هزینهٔ ارسال فقط در سمت سرور (تراکنش yehja_place_order_transactional)
@@ -83,8 +84,8 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
         return {
           id: String(r.id ?? ''),
           title: String(r.title ?? ''),
-          qty: Math.max(1, Math.floor(Number(r.qty)) || 1),
-          unitPrice: Math.max(0, Math.round(Number(r.unitPrice) || 0)),
+          qty: Number(r.qty),
+          unitPrice: Number(r.unitPrice),
         }
       })
     : []
@@ -92,6 +93,23 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
   const createdAtMs = typeof rawOrder.createdAtMs === 'number' && Number.isFinite(rawOrder.createdAtMs) ? rawOrder.createdAtMs
     : typeof rawOrder.created_at === 'string' ? (Date.parse(rawOrder.created_at) || undefined)
     : undefined
+  const candidate = {
+    id: rawOrder.id,
+    code: String(rawOrder.code ?? ''),
+    subtotal: Number(rawOrder.subtotal),
+    shippingCost: Number(rawOrder.shippingCost),
+    shippingMethod: typeof rawOrder.shippingMethod === 'string' ? rawOrder.shippingMethod : '',
+    discount: Number(rawOrder.discount),
+    total: Number(rawOrder.total),
+    status: String(rawOrder.status ?? 'pending'),
+    items,
+  }
+  // اعتبارسنجی سخت‌گیرانه — هیچ عددی ساختگی/تطهیرشده به کلاینت نمی‌رسد؛ نقص ⇒ نتیجه نامشخص (کلید حفظ می‌شود)
+  const problem = serverOrderProblem(candidate)
+  if (problem) {
+    return { ok: false, ambiguous: true, error: 'پاسخ نامشخص از سرور (دادهٔ سفارش ناقص)؛ نتیجهٔ سفارش مشخص نیست. دوباره تلاش کنید (سفارش تکراری ثبت نمی‌شود).' }
+  }
+
   return {
     ok: true,
     deduplicated: body.deduplicated === true,
@@ -99,12 +117,12 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
     order: {
       id: rawOrder.id,
       code: String(rawOrder.code ?? ''),
-      subtotal: Math.max(0, Math.round(Number(rawOrder.subtotal) || 0)),
-      shippingCost: Math.max(0, Math.round(Number(rawOrder.shippingCost) || 0)),
+      subtotal: Number(rawOrder.subtotal),
+      shippingCost: Number(rawOrder.shippingCost),
       shippingMethod: typeof rawOrder.shippingMethod === 'string' ? rawOrder.shippingMethod : '',
       shippingMethodId: optStr(rawOrder.shippingMethodId),
-      discount: Math.max(0, Math.round(Number(rawOrder.discount) || 0)),
-      total: Math.max(0, Math.round(Number(rawOrder.total) || 0)),
+      discount: Number(rawOrder.discount),
+      total: Number(rawOrder.total),
       paymentProvider: String(rawOrder.paymentProvider ?? 'cod'),
       status: String(rawOrder.status ?? 'pending'),
       paymentStatus: optStr(rawOrder.paymentStatus),

@@ -1627,3 +1627,37 @@ Deno.test('P7 سفارش قبلی با دادهٔ غیرقابل تطبیق (ite
   assertMatch(String((await r2.json()).tracking ?? ''), /^t-[0-9a-f]{12}$/)
   assertEquals(stubState.orders.length, 1)
 })
+
+Deno.test('P8 سفارش قبلی با قلم qty=0 (خراب) ⇒ پیش‌بررسی ۵۰۰ می‌دهد نه dedup/409؛ RPC صدا نمی‌خورد؛ سفارش دوم ساخته نمی‌شود', async () => {
+  RESET()
+  const key = 'idem-test-pc08-aaaa-bbbb-cccc-dddddddddddd'
+  await post('tok-user1', orderBody(key))
+  assertEquals(stubState.rpcCalls, 1)
+  const prior = stubState.orders[0] as Record<string, unknown>
+  const data = prior.data as Record<string, unknown>
+  // قلم خراب: تعداد صفر — mergeQtyMap باید fail-closed شود (نه نادیده گرفتن قلم)
+  ;(data.items as Record<string, unknown>[]).push({ id: 'prod-evil', title: 'قلم خراب', qty: 0, unitPrice: 100000 })
+  const stockBefore = stubState.stock.get('prod-1')
+  const rpcBefore = stubState.rpcCalls
+  const r2 = await post('tok-user1', orderBody(key))
+  assertEquals(r2.status, 500, 'دادهٔ ناقص ذخیره‌شده هرگز dedup/409 تلقی نمی‌شود — fail-closed')
+  const d2 = await r2.json()
+  assertMatch(String(d2.tracking ?? ''), /^t-[0-9a-f]{12}$/)
+  assertEquals(stubState.rpcCalls, rpcBefore, 'هیچ RPC‌ای اجرا نشد')
+  assertEquals(stubState.orders.length, 1, 'سفارش دومی ساخته نشد')
+  assertEquals(stubState.stock.get('prod-1'), stockBefore, 'موجودی دست‌نخورده')
+})
+
+Deno.test('P9 قلم با qty اعشاری در سفارش ذخیره‌شده ⇒ canonicalFromStored=null ⇒ ۵۰۰؛ هرگز سفارش ساختگی بازگردانده نمی‌شود', async () => {
+  RESET()
+  const key = 'idem-test-pc09-aaaa-bbbb-cccc-dddddddddddd'
+  await post('tok-user1', orderBody(key))
+  const prior = stubState.orders[0] as Record<string, unknown>
+  const data = prior.data as Record<string, unknown>
+  ;(data.items as Record<string, unknown>[])[0].qty = 1.5 // qty غیرصحیح — هرگز به ۱ گرد/تبدیل نمی‌شود
+  const rpcBefore = stubState.rpcCalls
+  const r2 = await post('tok-user1', orderBody(key))
+  assertEquals(r2.status, 500)
+  assertEquals(stubState.rpcCalls, rpcBefore)
+  assertEquals(stubState.orders.length, 1)
+})

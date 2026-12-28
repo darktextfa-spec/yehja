@@ -34,6 +34,35 @@ function asNonNegFinite(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0
 }
 
+/**
+ * اعتبارسنجی دادهٔ «سفارشِ ثبت‌شدهٔ سرور» — همان معیاری که orderApi برای ok:true به‌کار می‌برد.
+ * هر نقص ⇒ شرح مشکل (رشته)؛ یعنی پاسخ "موفق" هرگز سفارش جعلی/ناقص باز نمی‌گرداند.
+ */
+export function serverOrderProblem(so: DedupServerOrder | null | undefined): string | null {
+  if (!so || typeof so !== 'object') return 'بدنهٔ سفارش وجود ندارد'
+  if (typeof so.id !== 'string' || so.id.length === 0) return 'شناسهٔ سفارش نامعتبر'
+  if (typeof so.code !== 'string' || so.code.length === 0) return 'کد سفارش نامعتبر'
+  for (const [k, v] of Object.entries({ subtotal: so.subtotal, shippingCost: so.shippingCost, discount: so.discount, total: so.total })) {
+    if (!asNonNegFinite(v)) return `مبلغ «${k}» نامعتبر`
+  }
+  if (!Array.isArray(so.items) || so.items.length === 0) return 'اقلام سفارش خالی/نامعتبر'
+  for (const it of so.items) {
+    if (!it || typeof it !== 'object') return 'قلم سفارش معتبر نیست'
+    if (typeof it.id !== 'string' || it.id.length === 0) return 'شناسهٔ قلم سفارش نامعتبر'
+    if (typeof it.title !== 'string' || it.title.length === 0) return 'عنوان قلم سفارش نامعتبر'
+    if (typeof it.qty !== 'number' || !Number.isInteger(it.qty) || it.qty < 1) return 'تعداد قلم سفارش نامعتبر'
+    if (!asNonNegFinite(it.unitPrice)) return 'قیمت واحد نامعتبر'
+  }
+  if (typeof so.shippingMethod !== 'string' || so.shippingMethod.length === 0) return 'روش ارسال نامعتبر'
+  return null
+}
+
+/** ادغام سفارش بازیابی‌شده در فهرست — additive/idempotent؛ هرگز چیزی را بازنویسی نمی‌کند */
+export function mergeRecoveredOrder<T extends { id: string }>(orders: T[], order: T): { orders: T[]; added: boolean } {
+  if (orders.some((o) => o.id === order.id)) return { orders, added: false }
+  return { orders: [order, ...orders], added: true }
+}
+
 export function recoverDeduplicatedOrder(so: DedupServerOrder | null | undefined, userId: string): RecoverDedupResult {
   const incomplete = (detail: string): RecoverDedupResult => ({
     ok: false,
@@ -41,21 +70,8 @@ export function recoverDeduplicatedOrder(so: DedupServerOrder | null | undefined
     error: `پاسخ سفارشِ تکراری از سرور ناقص است (${detail})؛ هیچ سفارشی ساخته نشد. وضعیت را در «سفارش‌های من» بررسی کنید.`,
   })
 
-  if (!so || typeof so !== 'object') return incomplete('بدنهٔ سفارش وجود ندارد')
-  if (typeof so.id !== 'string' || so.id.length === 0) return incomplete('شناسهٔ سفارش نامعتبر')
-  if (typeof so.code !== 'string' || so.code.length === 0) return incomplete('کد سفارش نامعتبر')
-  for (const [k, v] of Object.entries({ subtotal: so.subtotal, shippingCost: so.shippingCost, discount: so.discount, total: so.total })) {
-    if (!asNonNegFinite(v)) return incomplete(`مبلغ «${k}» نامعتبر`)
-  }
-  if (!Array.isArray(so.items) || so.items.length === 0) return incomplete('اقلام سفارش خالی/نامعتبر')
-  for (const it of so.items) {
-    if (!it || typeof it !== 'object') return incomplete('قلم سفارش معتبر نیست')
-    if (typeof it.id !== 'string' || it.id.length === 0) return incomplete('شناسهٔ قلم سفارش نامعتبر')
-    if (typeof it.title !== 'string' || it.title.length === 0) return incomplete('عنوان قلم سفارش نامعتبر')
-    if (!asNonNegFinite(it.qty) || it.qty < 1 || !Number.isInteger(it.qty)) return incomplete('تعداد قلم سفارش نامعتبر')
-    if (!asNonNegFinite(it.unitPrice)) return incomplete('قیمت واحد نامعتبر')
-  }
-  if (typeof so.shippingMethod !== 'string' || so.shippingMethod.length === 0) return incomplete('روش ارسال نامعتبر')
+  const problem = serverOrderProblem(so)
+  if (problem || !so) return incomplete(problem ?? 'بدنهٔ سفارش وجود ندارد')
 
   const createdAt = Number.isFinite(so.createdAtMs) && (so.createdAtMs as number) > 0 ? (so.createdAtMs as number) : Date.now()
   const status = KNOWN_STATUS.includes(so.status as OrderStatus) ? (so.status as OrderStatus) : 'pending'

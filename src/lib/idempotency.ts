@@ -222,12 +222,32 @@ const cleanDraft = (d?: Partial<OrderDraft> | null): OrderDraft | null => {
   }
 }
 
+const STATE_RANK: Record<OrderKeyState, number> = { not_attempted: 0, attempted: 1 }
+
+const DRAFTS_SAME = (a: OrderDraft | null, b: OrderDraft | null): boolean =>
+  (!a && !b) || (!!a && !!b && SAME_DRAFT(a, b))
+
+/**
+ * draftهای دو نسخه را ادغام می‌کند؛ ناسازگاری ⇒ CorruptStorageError — هیچ‌کدام بازنویسی نمی‌شوند.
+ * قانون: هیچ draftی (یادداشت/کوپن/روش ارسال/نشانی) هرگز در مهاجرت گم نمی‌شود.
+ */
+function mergeV2V3Draft(legacy: OrderDraft | null, current: OrderDraft | null): OrderDraft | null {
+  if (!legacy) return current
+  if (!current) return cleanDraft(legacy) // مهاجرت payload تلاش (ممیزی: High — draft هرگز drop نمی‌شود)
+  if (SAME_DRAFT(legacy, current)) return current
+  throw new CorruptStorageError('دو نسخه از وضعیت سفارش (v2/v3) با یادداشت/کوپن/روش ارسال/نشانی متفاوت وجود دارند؛ هیچ‌کدام بازنویسی نشدند. بررسی دستی لازم است.')
+}
+
 /**
  * سازگاری v2/v3 — اسلات «مؤثر» را برمی‌گرداند یا خطای fail-closed می‌دهد:
  *  - EMPTY هر دو ⇒ { cur: null }
- *  - v2 VALID + v3 EMPTY ⇒ مهاجرت با حفظ کلید (تأیید read-back)؛ v2 پاک و تأیید می‌شود؛ cur = مهاجرت‌شده
- *  - v2 VALID + v3 VALID با کلید یکسان ⇒ v2 تکراری؛ cur = v3 (بدون overwrite خودسرانه)
- *  - v2 VALID + v3 VALID با کلید متفاوت ⇒ CorruptStorageError — هیچ‌کدام تغییر نمی‌کند
+ *  - v2 VALID + v3 EMPTY ⇒ مهاجرت با حفظ کلید **و draft** (تأیید read-back)؛ پاک‌سازی v2 حتماً تأیید می‌شود؛ شکست هرکدام ⇒ خطا و ادامه ممنوع
+ *  - v2 VALID + v3 VALID:
+ *      · کلید متفاوت ⇒ CorruptStorageError — هیچ‌کدام تغییر نمی‌کند
+ *      · اثرانگشت (fingerprint) متفاوت ⇒ CorruptStorageError — Attempt قبلی ممکن است هنوز مصرف‌نشده باشد؛ هیچ‌کدام تغییر نمی‌کنند
+ *      · v3.state از v2.state عقب‌روتر باشد (attempted v2 → not_attempted v3) ⇒ CorruptStorageError — Attempt قبلی حفظ می‌شود
+ *      · v3 مساوی یا جلوتر + draftها سازگار ⇒ v2 تکراری است: draft ادغام/مهاجرت می‌شود (تأییدشده)، سپس v2 پاک و **حتماً** تأیید می‌شود؛ شکست پاک‌سازی ⇒ CorruptStorageError (هیچ عملیاتی ادامه نمی‌یابد)
+ *  - v2 VALID + v3 CORRUPT ⇒ CorruptStorageError — هیچ‌کدام بازنویسی نمی‌شوند
  *  - هر CORRUPT ⇒ CorruptStorageError — هیچ اسلات جدیدی ساخته نمی‌شود
  */
 async function reconcileV2AndV3(
@@ -245,20 +265,38 @@ async function reconcileV2AndV3(
         key: legacyRead.entry.key,
         state: legacyRead.entry.state,
         at: legacyRead.entry.at,
-        draft: null,
+        draft: cleanDraft(legacyRead.entry.draft), // payload تلاش حفظ می‌شود
         src: 'v2',
       }
       await writeSlotVerified(storage, slot, p) // خطا ⇒ throw؛ v2 دست‌نخورده
       const removed = await removeSlotVerified(storage, legacySlot)
-      if (!removed) console.warn('yehja-order-idem: legacy v2 slot could not be verified-removed after migration')
+      if (!removed) {
+        // Attempt هنوز در v2 هست ولی v3 هم نوشته شد؛ ادامه ممنوع — هر دو تلاش حفظ می‌شوند تا بررسی انسانی.
+        throw new CorruptStorageError('مهاجرت به v3 انجام شد ولی پاک‌سازیِ تأییدشدهٔ اسلات v2 شکست خورد؛ هیچ عملیاتی ادامه نمی‌یابد. بررسی دستی لازم است.')
+      }
       return { cur: p }
     }
     if (v3Read.status === 'VALID') {
       if (legacyRead.entry.key !== v3Read.entry.key) {
         throw new CorruptStorageError('دو نسخه از وضعیت تلاش سفارش (v2/v3) با کلیدهای متفاوت وجود دارد؛ هیچ‌کدام بازنویسی نشد. بررسی دستی لازم است.')
       }
-      await removeSlotVerified(storage, legacySlot) // best-effort verified
-      return { cur: v3Read.entry }
+      if (legacyRead.entry.fp !== v3Read.entry.fp) {
+        throw new CorruptStorageError('اثرانگشت تلاش در v2 و v3 متفاوت است؛ Attempt قبلی ممکن است هنوز مصرف‌نشده باشد — هیچ‌کدام بازنویسی نشدند. بررسی دستی لازم است.')
+      }
+      if (STATE_RANK[v3Read.entry.state] < STATE_RANK[legacyRead.entry.state]) {
+        throw new CorruptStorageError('وضعیت Attempt در v3 از نسخهٔ v2 قدیمی‌تر است (attempted عقب‌روی کرده)؛ Attempt قبلی حفظ می‌شود و هیچ‌کدام بازنویسی نمی‌شوند. بررسی دستی لازم است.')
+      }
+      const mergedDraft = mergeV2V3Draft(legacyRead.entry.draft, v3Read.entry.draft)
+      let cur = v3Read.entry
+      if (!DRAFTS_SAME(v3Read.entry.draft, mergedDraft)) {
+        cur = { ...v3Read.entry, draft: mergedDraft, at: Date.now() }
+        await writeSlotVerified(storage, slot, cur) // تأییدشده؛ v2 دست‌نخورده می‌ماند
+      }
+      const removed = await removeSlotVerified(storage, legacySlot)
+      if (!removed) {
+        throw new CorruptStorageError('دو نسخه با کلید و محتوای یکسان تأیید شدند ولی پاک‌سازیِ اسلات v2 شکست خورد؛ هیچ عملیاتی ادامه نمی‌یابد تا بررسی دستی انجام شود.')
+      }
+      return { cur }
     }
     // v3Read === 'CORRUPT'
     throw new CorruptStorageError('اسلات v3 خراب است در حالی که Attempt قدیمی v2 موجود است؛ هیچ‌کدام بازنویسی نشد.')
@@ -347,16 +385,19 @@ export async function markOrderAttempted(
 }
 
 /**
- * پاک‌سازیِ attempted با تأیید read-back؛ true فقط اگر واقعاً پاک شده باشد.
- * هرگز کلیدی نمی‌سازد؛ در شکست ⇒ false (Checkout fail-closed می‌ماند و دوباره تلاش می‌کند).
+ * پاک‌سازیِ attempted با تأیید read-back — **هم اسلات v3 هم اسلات legacy v2**؛ true فقط اگر هر دو واقعاً پاک شده باشند.
+ * هرگز کلیدی نمی‌سازد؛ در شکست هرکدام ⇒ false (Checkout fail-closed می‌ماند و دوباره تلاش می‌کند).
  */
 export async function clearOrderKeyVerified(
   storage: IdemStore | null,
   userId: string | null | undefined = '',
 ): Promise<boolean> {
   if (!storage) return false
-  const slot = await slotKey(userId)
-  return removeSlotVerified(storage, slot)
+  const [v2ok, v3ok] = await Promise.all([
+    removeSlotVerified(storage, await legacySlotKey(userId)),
+    removeSlotVerified(storage, await slotKey(userId)),
+  ])
+  return v2ok && v3ok
 }
 
 /** خطای قطعی 4xx: تلاش قبلی خاتمه‌یافته تلقی می‌شود؛ پاک‌سازی تأییدشده؛ در شکست ⇒ false. */
@@ -377,16 +418,17 @@ export async function clearOrderKey(
   return clearOrderKeyVerified(storage, userId)
 }
 
-/** view اسلات کاربر بدون ساخت کلید؛ CORRUPT ⇒ خطا (fail-closed) */
+/** view هر دو اسلات کاربر (v3 و legacy v2) بدون ساخت کلید و بدون هیچ نوشتنی؛ CORRUPT ⇒ خطا (fail-closed) */
 export async function peekOrderAttempt(
   storage: IdemStore | null,
   userId: string | null | undefined = '',
 ): Promise<OrderKeyInfo | null> {
   if (!storage) return null
-  const slot = await slotKey(userId)
-  const read = await readV3(storage, slot)
-  if (read.status === 'CORRUPT') throw new CorruptStorageError()
-  return read.status === 'VALID' ? toInfo(read.entry, true) : null
+  const [legacyRead, v3Read] = await Promise.all([readV2(storage, await legacySlotKey(userId)), readV3(storage, await slotKey(userId))])
+  if (legacyRead.status === 'CORRUPT') throw new CorruptStorageError()
+  if (v3Read.status === 'CORRUPT') throw new CorruptStorageError()
+  const effective = v3Read.status === 'VALID' ? v3Read.entry : legacyRead.status === 'VALID' ? legacyRead.entry : null
+  return effective ? toInfo(effective, true) : null
 }
 
 /** آیا payload فعلی با fingerprintِ کلید attempted یکی است؟ */
@@ -461,4 +503,83 @@ export async function restoreOrderAttempt(
   draft?: OrderDraft | null,
 ): Promise<OrderKeyInfo> {
   return ensureOrderKey(store, fingerprint, userId, draft)
+}
+// ---------- پاک‌سازیِ ناتمام (clear-pending marker) ----------
+const CLEAR_PENDING_PREFIX = 'yehja-order-clear-pending'
+const clearPendingSlot = (userId: string | null | undefined) => slotKeyWithPrefix(CLEAR_PENDING_PREFIX, userId)
+
+export interface ClearPendingInfo {
+  /** دلیل marker: سفارش در سرور ثبت شد ولی پاک‌سازی محلی ناتمام ماند، یا خطای قطعی خورد و پاک‌سازی شکست خورد — هر دو «ایمن برای پاک‌سازی مجدد» هستند */
+  reason: 'server-success' | 'definitive-failure'
+  orderId: string | null
+  code: string | null
+  at: number
+}
+
+/** marker را تأییدشده می‌نویسد؛ false ⇒ هیچ تضمینی نیست و Checkout روی همین mount باقی می‌ماند (fail-closed) */
+export async function markOrderClearPending(
+  store: IdemStore | null,
+  userId: string | null | undefined,
+  info: { reason: 'server-success' | 'definitive-failure'; orderId?: string | null; code?: string | null },
+): Promise<boolean> {
+  if (!store) return false
+  const p = {
+    v: 1 as const,
+    reason: info.reason,
+    orderId: info.orderId ? String(info.orderId).slice(0, 64) : null,
+    code: info.code ? String(info.code).slice(0, 40) : null,
+    at: Date.now(),
+  }
+  const slot = await clearPendingSlot(userId)
+  try { store.setItem(slot, JSON.stringify(p)) } catch { return false }
+  let back: string | null = null
+  try { back = store.getItem(slot) } catch { return false }
+  if (!back) return false
+  try {
+    const b = JSON.parse(back) as Record<string, unknown> | null
+    return !!b && b.v === 1 && b.reason === p.reason && b.orderId === p.orderId && b.code === p.code
+  } catch { return false }
+}
+
+/** marker را می‌خواند؛ خرابی ⇒ CorruptStorageError (Checkout fail-closed می‌شود) */
+export async function peekOrderClearPending(
+  store: IdemStore | null,
+  userId: string | null | undefined,
+): Promise<ClearPendingInfo | null> {
+  if (!store) return null
+  const slot = await clearPendingSlot(userId)
+  let raw: string | null = null
+  try { raw = store.getItem(slot) } catch { throw new CorruptStorageError('خواندن وضعیت «پاک‌سازی ناتمام» ممکن نشد؛ ثبت سفارش بعدی مسدود می‌ماند.') }
+  if (!raw) return null
+  try {
+    const p = JSON.parse(raw) as Record<string, unknown> | null
+    if (p && (p.reason === 'server-success' || p.reason === 'definitive-failure') && Number.isFinite(Number(p.at))) {
+      return {
+        reason: p.reason,
+        orderId: typeof p.orderId === 'string' ? p.orderId : null,
+        code: typeof p.code === 'string' ? p.code : null,
+        at: Number(p.at),
+      }
+    }
+  } catch { /* fall through */ }
+  throw new CorruptStorageError('وضعیت «پاک‌سازی ناتمام» ذخیره‌شده خراب است؛ ثبت سفارش بعدی مسدود می‌ماند.')
+}
+
+/** پاک‌سازیِ تأییدشدهٔ marker؛ false ⇒ marker ممکن است مانده باشد */
+export async function clearOrderClearPendingVerified(
+  store: IdemStore | null,
+  userId: string | null | undefined,
+): Promise<boolean> {
+  if (!store) return false
+  return removeSlotVerified(store, await clearPendingSlot(userId))
+}
+
+/** پاک‌سازیِ کامل و تأییدشده: attempt (v3+v2) + marker — فقط وقتی همه تأیید شوند true */
+export async function clearAllAttemptStateVerified(
+  store: IdemStore | null,
+  userId: string | null | undefined,
+): Promise<boolean> {
+  const slots = await clearOrderKeyVerified(store, userId)
+  const marker = await clearOrderClearPendingVerified(store, userId)
+  return slots && marker
 }

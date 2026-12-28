@@ -3,7 +3,7 @@
 //  ۱) تابع بازیابی هیچ اثر جانبی ندارد (خالص) و سفارش را فقط از دادهٔ سرور می‌سازد؛
 //  ۲) گارد ساختاریِ فایل AppContext.tsx: شاخهٔ deduplicated نباید شامل مراجع کسر موجودی/فروش/کوپن/آدیت باشد.
 import { assertEquals, assertStringIncludes, assertStrictEquals } from 'jsr:@std/assert'
-import { recoverDeduplicatedOrder, cartMatchesServerItems } from '../../src/lib/dedupOrder.ts'
+import { recoverDeduplicatedOrder, cartMatchesServerItems, serverOrderProblem, mergeRecoveredOrder } from '../../src/lib/dedupOrder.ts'
 import type { DedupServerOrder } from '../../src/lib/dedupOrder.ts'
 
 const here = new URL('.', import.meta.url).pathname
@@ -104,4 +104,39 @@ Deno.test('D5 گارد ساختاری AppContext: شاخهٔ deduplicated هیچ
   assertStringIncludes(branch, 'cartMatchesServerItems')
   assertEquals(branch.includes("note: (input.note"), false, 'یادداشت از فرم ساخته نمی‌شود')
   assertEquals(branch.includes('Date.now()\n    const order'), false, 'createdAt کورکورانه از کلاینت نیست')
+})
+
+// ===================== افزودهٔ ممیزی مستقل: validator مشترک + merge runtime =====================
+
+Deno.test('D6 mergeRecoveredOrder در runtime: سفارش جدید اضافه می‌شود؛ موارد تکراری دوباره اضافه نمی‌شوند؛ آرایهٔ ورودی بازنویسی نمی‌شود', () => {
+  const existing = [{ id: 'ord-old-1', code: 'OLD' }]
+  const merged = mergeRecoveredOrder(existing, { id: 'ord-new-9', code: 'NEW' })
+  assertEquals(merged.added, true)
+  assertEquals(merged.orders.length, 2)
+  assertEquals(merged.orders[0].id, 'ord-new-9')
+  // تکراری: همان آرایه بازگردانده می‌شود، added=false
+  const merged2 = mergeRecoveredOrder(merged.orders, { id: 'ord-new-9', code: 'NEW' })
+  assertEquals(merged2.added, false)
+  assertEquals(merged2.orders, merged.orders)
+  // آرایهٔ اصلی mutate نشده
+  assertEquals(existing.length, 1)
+})
+
+Deno.test('D7 serverOrderProblem: پاسخ صحیح ⇒ null؛ هر گونهٔ خرابی ⇒ شرح مشکل (همان معیاری که orderApi قبل از ok:true به‌کار می‌برد)', () => {
+  assertEquals(serverOrderProblem(baseServer), null)
+  const bad: Array<[string, Partial<DedupServerOrder> | null]> = [
+    ['null', null],
+    ['qty صفر', { items: [{ ...baseServer.items[0], qty: 0 }] }],
+    ['qty اعشاری', { items: [{ ...baseServer.items[0], qty: 1.5 }] }],
+    ['qty NaN', { items: [{ ...baseServer.items[0], qty: Number.NaN }] }],
+    ['unitPrice NaN', { items: [{ ...baseServer.items[0], unitPrice: Number.NaN }] }],
+    ['total NaN', { total: Number.NaN }],
+    ['subtotal منفی', { subtotal: -1 }],
+    ['code خالی', { code: '' }],
+    ['shippingMethod خالی', { shippingMethod: '' }],
+  ]
+  for (const [label, patch] of bad) {
+    const so = patch === null ? null : ({ ...baseServer, ...patch } as DedupServerOrder)
+    assertEquals(typeof serverOrderProblem(so), 'string', label)
+  }
 })

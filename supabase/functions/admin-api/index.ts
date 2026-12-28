@@ -155,45 +155,74 @@ const asObj = (v: unknown): Record<string, unknown> => (v && typeof v === 'objec
 const cleanNum = (v: unknown): number | undefined => { const n = Number(v); return Number.isFinite(n) ? n : undefined }
 const cleanStr = (v: unknown, max: number): string | undefined => typeof v === 'string' ? v.trim().slice(0, max) : undefined
 const cleanBool = (v: unknown): boolean | undefined => typeof v === 'boolean' ? v : undefined
-function placedOrderFromRow(o: { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown }) {
+// شکست fail-closed: هر نقص داده (اقلام/مبلغ/کد) ⇒ null — هرگز qty ساختگی ۱ یا عدد ساختگی صفر تحویل داده نمی‌شود
+function placedOrderFromRow(o: { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown }): {
+  id: string; code: string; subtotal: number; shippingCost: number; shippingMethod: string; shippingMethodId: string;
+  discount: number; total: number; paymentProvider: string; status: string; paymentStatus: string;
+  addressLine: string; note: string; couponCode: string; createdAtMs: number;
+  items: { id: string; title: string; qty: number; unitPrice: number }[]
+} | null {
   const d = asObj(o.data)
-  const items = Array.isArray(d.items) ? (d.items as unknown[]).map((it) => { const r = asObj(it); return { id: String(r.id ?? ''), title: String(r.title ?? '').slice(0, 180), qty: Number(r.qty ?? 1) || 1, unitPrice: Number(r.unitPrice ?? 0) || 0 } }) : []
+  const itemsIn = Array.isArray(d.items) ? (d.items as unknown[]) : null
+  if (!itemsIn || itemsIn.length === 0) return null
+  const items: { id: string; title: string; qty: number; unitPrice: number }[] = []
+  for (const raw of itemsIn) {
+    const r = asObj(raw)
+    const id = String(r.id ?? '').trim()
+    const title = String(r.title ?? '').trim()
+    const qty = Number(r.qty)
+    const unitPrice = Number(r.unitPrice)
+    if (!id || title.length === 0) return null
+    if (!Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1) return null
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) return null
+    items.push({ id, title: title.slice(0, 180), qty, unitPrice })
+  }
+  const nonNegFinite = (v: unknown): number | null => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : null }
+  const subtotal = nonNegFinite(d.subtotal); const shippingCost = nonNegFinite(d.shippingCost)
+  const discount = nonNegFinite(d.discount); const total = nonNegFinite(o.total_amount)
+  if (subtotal === null || shippingCost === null || discount === null || total === null) return null
+  const code = String(o.order_number ?? '')
+  if (!code) return null
+  const createdAtMs = Number(d.createdAt ?? 0) || (Date.parse(String(o.created_at ?? '')) || 0)
   return {
     id: o.id,
-    code: String(o.order_number ?? ''),
-    subtotal: Number(d.subtotal ?? 0) || 0,
-    shippingCost: Number(d.shippingCost ?? 0) || 0,
+    code,
+    subtotal,
+    shippingCost,
     shippingMethod: String(d.shippingMethod ?? ''),
     shippingMethodId: String(d.shippingMethodId ?? ''),
-    discount: Number(d.discount ?? 0) || 0,
-    total: Number(o.total_amount ?? 0) || 0,
+    discount,
+    total,
     paymentProvider: 'cod',
     status: String(o.status ?? 'pending'),
     paymentStatus: String(o.payment_status ?? 'pending'),
     addressLine: String(d.addressLine ?? ''),
     note: String(d.note ?? ''),
     couponCode: String(d.couponCode ?? ''),
-    createdAtMs: Number(d.createdAt ?? 0) || (Date.parse(String(o.created_at ?? '')) || 0),
+    createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
     items,
   }
 }
 
 // مقایسهٔ canonical و deterministic payload سفارش: اقلام (ادغام و مرتب)+نشانی+یادداشت+روش ارسال+کوپن.
 // هرگز به ترتیب آیتم‌ها، فیلدهای نامرئی یا اطلاعات کاربر وابسته نیست.
-const mergeQtyMap = (itemsIn: unknown): Map<string, number> => {
+// هر قلم نامعتبر ⇒ null (fail-closed) — هرگز قلم خراب را نادیده نمی‌گیرد:
+const mergeQtyMap = (itemsIn: unknown): Map<string, number> | null => {
+  if (!Array.isArray(itemsIn)) return null
   const m = new Map<string, number>()
-  if (!Array.isArray(itemsIn)) return m
   for (const raw of itemsIn) {
     const it = asObj(raw)
     const id = typeof it.id === 'string' ? it.id.trim().slice(0, 120) : ''
-    const qty = Math.floor(Number(it.qty))
-    if (!id || !Number.isFinite(qty) || qty < 1 || qty > 99) continue
+    const qty = Number(it.qty)
+    if (!id || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1) return null
     m.set(id, (m.get(id) ?? 0) + qty)
   }
   return m
 }
-const canonicalPayload = (args: { items: unknown; addressLine: string; note: string; shippingMethodId: string; couponCode: string }): string => {
-  const items = [...mergeQtyMap(args.items)].map(([id, qty]) => ({ id, qty })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+const canonicalPayload = (args: { items: unknown; addressLine: string; note: string; shippingMethodId: string; couponCode: string }): string | null => {
+  const merged = mergeQtyMap(args.items)
+  if (!merged) return null
+  const items = [...merged].map(([id, qty]) => ({ id, qty })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return JSON.stringify({
     i: items,
     a: args.addressLine,
@@ -207,7 +236,7 @@ const canonicalFromStored = (row: { data?: unknown }): string | null => {
   const d = asObj(row?.data)
   if (!d || typeof d !== 'object') return null
   const items = mergeQtyMap(Array.isArray(d.items) ? d.items : null)
-  if (items.size === 0) return null
+  if (!items || items.size === 0) return null
   const addressLine = String(d.addressLine ?? '').trim()
   if (addressLine.length < 5) return null
   const note = String(d.note ?? '').trim()
@@ -1311,6 +1340,11 @@ const handler = async (req: Request): Promise<Response> => {
       const newTracking = () => 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
       // canonicalِ همین payload — کمی قبل از هر RPC ساخته و تا پایان همین درخواست ثابت می‌ماند
       const currentPayload = canonicalPayload({ items: [...qtyById].map(([id, qty]) => ({ id, qty })), addressLine, note, shippingMethodId, couponCode })
+      if (currentPayload === null) {
+        const t = newTracking()
+        console.error('place_order canonical build failed', t)
+        return json({ error: 'بررسی محتوای سفارش ممکن نشد؛ هیچ سفارشی ثبت نشد. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+      }
       const mismatchResponse = (tracking: string, status = 409) =>
         json({ error: 'این کلید قبلاً با محتوای متفاوت ثبت شده است؛ سفارش تکراری ساخته نمی‌شود. (کد پیگیری: ' + tracking + ')', code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH', tracking }, status)
       const reportMismatch = async (existingId: string) => {
@@ -1338,7 +1372,13 @@ const handler = async (req: Request): Promise<Response> => {
         }
         if (existingCanon === currentPayload) {
           // عیناً همان درخواست: سفارش قبلی بازگردانده می‌شود — بدون RPC، بدون هیچ Side Effect
-          return json({ ok: true, deduplicated: true, order: placedOrderFromRow(existing) })
+          const dedupOrder = placedOrderFromRow(existing)
+          if (!dedupOrder) {
+            const t = newTracking()
+            console.error('place_order dedup found unreadable existing order (invalid stored items)', t, existing.id)
+            return json({ error: 'سفارش قبلی با این کلید پیدا شد ولی داده‌اش قابل ارائه نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+          }
+          return json({ ok: true, deduplicated: true, order: dedupOrder })
         }
         const t = await reportMismatch(existing.id)
         return mismatchResponse(t)
@@ -1388,6 +1428,12 @@ const handler = async (req: Request): Promise<Response> => {
         return json({ error: 'پاسخ نامشخص از پایگاه‌داده؛ نتیجهٔ سفارش مشخص نیست. کلید تلاش مجدد حفظ شد.', tracking: t }, 500)
       }
       const placed = placedOrderFromRow(orderRow as { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown })
+      if (!placed) {
+        const t = newTracking()
+        console.error('place_order placed order row failed validation', t)
+        // سفارش شاید در DB ثبت شده باشد ولی داده‌اش قابل ارائه نیست — نتیجه مشخص نیست؛ هیچ اثر جانبی‌ای اجرا نمی‌شود
+        return json({ error: 'پاسخ سفارش از پایگاه‌داده ناقص است؛ نتیجهٔ سفارش مشخص نیست. کلید تلاش مجدد حفظ شد. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+      }
       if (rpcParsed.deduplicated === true) {
         // سفارش عیناً تکراری (احتمال race با پیش‌بررسی): قبل از بازگشت، payload دوباره تطبیق داده می‌شود
         const raceCanon = canonicalFromStored(orderRow as { data?: unknown })

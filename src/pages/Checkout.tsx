@@ -6,7 +6,8 @@ import {
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import {
-  fingerprintOrder, getSessionStore, peekOrderAttempt, verifyAttemptedPayload, clearOrderKeyVerified,
+  fingerprintOrder, getSessionStore, peekOrderAttempt, verifyAttemptedPayload,
+  peekOrderClearPending, clearOrderClearPendingVerified, markOrderClearPending, clearAllAttemptStateVerified,
   WebCryptoUnavailableError, OrderKeyPersistError, CorruptStorageError,
   classifyPlaceOrderOutcome, beginOrderAttempt, finishOrderAttemptSuccess,
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
@@ -63,6 +64,8 @@ export default function Checkout() {
   // سفارش در سرور ثبت شد ولی پاک‌سازی تأییدشدهٔ Storage شکست خورد:
   // موفقیت اعلام می‌شود؛ ثبت سفارش بعدی مسدود می‌ماند؛ فقط «تلاش دوباره برای پاک‌سازی» مجاز است.
   const [storageStuck, setStorageStuck] = useState(false)
+  // کد سفارشی که در سرور ثبت شد ولی پاک‌سازی محلی ناتمام ماند (برای نمایش در بنر) — null یعنی «پاک‌سازی ناتمام بدون سفارش تازه»
+  const [stuckOrderCode, setStuckOrderCode] = useState<string | null>(null)
 
   // گام ۱) قبل از هر fingerprint: پیش‌نویس اسلات (در صورت وجود) به فرم بازگردانده می‌شود تا با
   // محتوای attempted یکی شود. بدون این گام، fp محاسبه‌شده از فرمِ بازنشانی‌شده ≠ fp تلاش قبلی می‌شود.
@@ -82,6 +85,27 @@ export default function Checkout() {
           if (draftAddr) setSelectedAddressId(draftAddr.id)
         }
         setAwaitingAttempt(peek?.state === 'attempted')
+        // marker «پاک‌سازی ناتمام»: اگر تلاش attempted هم باقی باشد ⇒ مسدود کامل و دکمهٔ پاک‌سازی نمایش داده می‌شود (حتی بعد از Refresh)
+        try {
+          const marker = await peekOrderClearPending(getSessionStore(), userId)
+          if (!alive) return
+          if (marker) {
+            if (peek?.state === 'attempted') {
+              setStuckOrderCode(marker.code)
+              setStorageStuck(true)
+              setAwaitingAttempt(true)
+            } else {
+              // attempt قبلاً پاک شده؛ marker مانده است (مثلاً از شکست قبلیِ پاک‌سازی marker) — تأییدشده برمی‌داریم
+              try { await clearOrderClearPendingVerified(getSessionStore(), userId) } catch { /* best effort */ }
+            }
+          }
+        } catch {
+          // marker خراب/غیرقابل‌خواندن ⇒ fail-closed: مسدود کامل بمان
+          if (!alive) return
+          setStuckOrderCode(null)
+          setStorageStuck(true)
+          setAwaitingAttempt(true)
+        }
       } catch (e) {
         if (e instanceof CorruptStorageError) {
           if (alive) {
@@ -272,11 +296,13 @@ export default function Checkout() {
         const fin = await finishOrderAttemptSuccess(store, userId, fp)
         setAppliedCode(''); setCouponInfo(null); setCouponCode('')
         if (!fin.cleared) {
-          // سفارش ثبت شد، ولی پاک‌سازی تأیید نشد: موفقیت اعلام می‌شود؛ ثبت سفارش بعدی مسدود می‌ماند.
+          // سفارش ثبت شد، ولی پاک‌سازی تأیید نشد: marker می‌گذاریم تا بعد از Refresh/بازگشت هم بازیابی شود؛
+          // موفقیت اعلام می‌شود؛ ثبت سفارش بعدی مسدود می‌ماند و دکمهٔ «تلاش دوباره برای پاک‌سازی» درست همین‌جا در دسترس است.
+          await markOrderClearPending(store, userId, { reason: 'server-success', orderId: res.order.id, code: res.order.code })
+          setStuckOrderCode(res.order.code)
           setStorageStuck(true)
           setAwaitingAttempt(true)
           toast(`سفارش ${res.order.code} در سرور ثبت شد، اما وضعیت محلی سفارش پاک نشد؛ برای امنیت، ثبت سفارش بعدی در این تب مجاز نیست تا پاک‌سازی تأییدشده انجام شود.`, 'warn')
-          navigate('/account?tab=orders')
           return
         }
         setStorageStuck(false)
@@ -307,6 +333,9 @@ export default function Checkout() {
       const fp = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
       const fresh = await finishOrderAttemptDefinitiveFailure(store, userId, fp)
       if (!fresh) {
+        // خطای قطعی (عدم ثبت) ثابت شد ولی پاک‌سازی محلی شکست خورد؛ marker برای بازیابی بعد از Refresh
+        await markOrderClearPending(store, userId, { reason: 'definitive-failure' })
+        setStuckOrderCode(null)
         setStorageStuck(true)
         setAwaitingAttempt(true)
         toast('خطا در ثبت سفارش و همچنین پاک‌سازی وضعیت محلی شکست خورد؛ ثبت سفارش بعدی تا پاک‌سازی تأییدشده مسدود می‌ماند.', 'warn')
@@ -324,8 +353,9 @@ export default function Checkout() {
 
   // پاک‌سازی مجدد به‌صورت امن و قابل تأیید — تنها عملیات مجاز در وضعیت storageStuck
   const retryClear = async () => {
-    const ok = await clearOrderKeyVerified(getSessionStore(), userId)
+    const ok = await clearAllAttemptStateVerified(getSessionStore(), userId)
     if (!ok) { toast('پاک‌سازی دوباره ناموفق بود؛ چند لحظه دیگر تلاش کنید.', 'warn'); return }
+    setStuckOrderCode(null)
     setStorageStuck(false)
     setAwaitingAttempt(false)
     try {
@@ -490,8 +520,8 @@ export default function Checkout() {
           )}
           {storageStuck && (
             <div role="alert" className="mt-3 rounded-2xl border border-red-300 bg-red-50 p-3 text-[10px] leading-6 text-red-900">
-              <p className="font-black">سفارش شما ثبت شد، اما وضعیت محلی پاک نشد.</p>
-              <p className="mt-0.5">تا پاک‌سازی تأییدشده انجام نشود، ثبت سفارش بعدی در این تب مسدود است.</p>
+              <p className="font-black">{stuckOrderCode ? `سفارش ${stuckOrderCode} ثبت شد، اما وضعیت محلی پاک نشد.` : 'وضعیت محلی تلاش قبلی پاک‌سازی نشد.'}</p>
+              <p className="mt-0.5">ثبت سفارش بعدی در این تب مسدود است تا پاک‌سازی تأییدشده انجام شود. می‌توانید «تلاش دوباره برای پاک‌سازی» را بزنید؛ سپس سفارش تازه می‌توانید ثبت کنید.</p>
               <button onClick={retryClear} className="mt-1.5 rounded-xl border border-red-400 bg-white px-3 py-1.5 font-black text-red-800 hover:bg-red-100">تلاش دوباره برای پاک‌سازی</button>
             </div>
           )}

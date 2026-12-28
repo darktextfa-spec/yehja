@@ -12,7 +12,7 @@ import { uid } from '../lib/format'
 import { supabase, OWNER_PHONE } from '../lib/supabase'
 import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
 import { placeOrderRemote } from '../lib/orderApi'
-import { recoverDeduplicatedOrder, cartMatchesServerItems } from '../lib/dedupOrder'
+import { recoverDeduplicatedOrder, cartMatchesServerItems, mergeRecoveredOrder } from '../lib/dedupOrder'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
 export interface GitCommit { id: string; at: number; message: string; author: string }
@@ -343,8 +343,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, ambiguous: true, code: recovered.code, error: recovered.error }
       }
       const order = recovered.order
-      // فقط در صورت لازم: سفارش قبلی به state محلی اضافه می‌شود (اگر نبود) — بدون کسر موجودی/افزایش فروش/کوپن/آدیت
-      setState((s) => (s.orders.some((o) => o.id === order.id) ? s : { ...s, orders: [order, ...s.orders] }))
+      // فقط در صورت لازم: سفارش قبلی به state محلی اضافه می‌شود (اگر نبود) — بدون کسر موجودی/افزایش فروش/کوپن/آدیت/autoCommit
+      setState((s) => {
+        const m = mergeRecoveredOrder(s.orders, order)
+        return m.added ? { ...s, orders: m.orders } : s
+      })
       // cart فقط اگر دقیقاً برابر اقلام سرور باشد پاک می‌شود؛ در غیر این صورت دست‌نخورده می‌ماند
       if (cartMatchesServerItems(cartLines, so.items.map((i) => ({ id: i.id, qty: i.qty })))) setCart([])
       return { ok: true, order, deduplicated: true }

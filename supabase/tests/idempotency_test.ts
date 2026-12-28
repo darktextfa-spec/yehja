@@ -6,6 +6,7 @@ import {
   classifyPlaceOrderOutcome, beginOrderAttempt, finishOrderAttemptSuccess,
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
   clearOrderKeyVerified, CorruptStorageError,
+  markOrderClearPending, peekOrderClearPending, clearOrderClearPendingVerified, clearAllAttemptStateVerified,
   WebCryptoUnavailableError, OrderKeyPersistError,
 } from '../../src/lib/idempotency.ts'
 
@@ -368,6 +369,8 @@ Deno.test('S23 فقط اسلات v2 وجود دارد ⇒ مهاجرت key-prese
   const v3SlotVal = [...store._map.keys()].find((k) => k.startsWith('yehja-order-idem-v3:'))!
   assertEquals(JSON.parse(store.getItem(v3SlotVal)!).key, key)
   assertEquals(JSON.parse(store.getItem(v3SlotVal)!).v, 3)
+  const migrated = JSON.parse(store.getItem(v3SlotVal)!)
+  assertEquals(migrated.draft, { a: 'SAVE10', s: 'ship-express', d: 'addr-1', n: 'یادداشت قدیم' }, 'draft Attempt باید به v3 مهاجرت کند')
 })
 
 Deno.test('S24 هر دو اسلات v2/v3 معتبر با کلید متفاوت ⇒ fail-closed؛ هیچ‌کدام بازنویسی نمی‌شود', async () => {
@@ -428,4 +431,129 @@ Deno.test('S28 finishOrderAttemptDefinitiveFailure در صورت شکست پاک
   assertEquals(await finishOrderAttemptDefinitiveFailure(broken, 'prof-1', fp), null)
   // داده attempted دست‌نخورده باقی ماند
   assertEquals((await peekOrderAttempt(store, 'prof-1'))?.state, 'attempted')
+})
+
+// ===================== افزودهٔ ممیزی مستقل (تعارض v2/v3 + پاک‌سازی + marker) =====================
+
+Deno.test('S29 تعارض کلید یکسان با state متفاوت (v2 attempted ↔ v3 not_attempted) ⇒ fail-closed؛ هیچ‌کدام تغییر نمی‌کنند', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = 'yehja-order-idem-v3:' + (await sha256Hex('slot:prof-1')).slice(0, 16)
+  const key = 'shared-key-same-123456'
+  const legacyRaw = JSON.stringify({ v: 2, fp, key, state: 'attempted', at: 10, draft: null })
+  const v3Raw = JSON.stringify({ v: 3, fp, key, state: 'not_attempted', at: 20, draft: null })
+  store.setItem(legacySlot, legacyRaw)
+  store.setItem(v3Slot, v3Raw)
+  await assertRejects(() => ensureOrderKey(store, fp, 'prof-1', baseDraft), CorruptStorageError)
+  assertEquals(store.getItem(legacySlot), legacyRaw, 'v2 دست‌نخورده ماند')
+  assertEquals(store.getItem(v3Slot), v3Raw, 'v3 دست‌نخورده ماند')
+})
+
+Deno.test('S30 کلید و fp یکسان + v2 not_attempted → v3 attempted (v3 جلوتر) ⇒ پذیرفته می‌شود؛ v2 تأییدشده پاک می‌شود', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = 'yehja-order-idem-v3:' + (await sha256Hex('slot:prof-1')).slice(0, 16)
+  const key = 'shared-key-progressed1'
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key, state: 'not_attempted', at: 10, draft: null }))
+  store.setItem(v3Slot, JSON.stringify({ v: 3, fp, key, state: 'attempted', at: 20, draft: null }))
+  const info = await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  assertEquals(info.key, key)
+  assertEquals(info.state, 'attempted')
+  assertEquals(store.getItem(legacySlot), null, 'v2 تکراری تأییدشده پاک شد')
+})
+
+Deno.test('S31 کلید و fp و state یکسان ولی draft متفاوت ⇒ fail-closed؛ هیچ‌کدام بازنویسی نمی‌شوند', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = 'yehja-order-idem-v3:' + (await sha256Hex('slot:prof-1')).slice(0, 16)
+  const key = 'shared-key-draft-diff1'
+  const legacyRaw = JSON.stringify({ v: 2, fp, key, state: 'attempted', at: 10, draft: { a: 'SAVE10', s: 'x', d: 'y', n: 'یادداشت الف' } })
+  const v3Raw = JSON.stringify({ v: 3, fp, key, state: 'attempted', at: 20, draft: { a: 'SAVE10', s: 'x', d: 'y', n: 'یادداشت ب' } })
+  store.setItem(legacySlot, legacyRaw)
+  store.setItem(v3Slot, v3Raw)
+  await assertRejects(() => ensureOrderKey(store, fp, 'prof-1', baseDraft), CorruptStorageError)
+  assertEquals(store.getItem(legacySlot), legacyRaw)
+  assertEquals(store.getItem(v3Slot), v3Raw)
+})
+
+Deno.test('S32 مهاجرت v2→v3: draft (یادداشت/کوپن/روش ارسال/نشانی) به v3 منتقل و با peek قابل بازیابی است', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const legacyDraft = { a: 'SAVE10', s: 'ship-express', d: 'addr-1', n: 'یادداشت تلاش' }
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key: 'legacy-key-draft-1', state: 'attempted', at: 77, draft: legacyDraft }))
+  const info = await ensureOrderKey(store, fp, 'prof-1', null)
+  assertEquals(info.draft, legacyDraft)
+  const peek = await peekOrderAttempt(store, 'prof-1')
+  assertEquals(peek?.draft, legacyDraft, 'بعد از مهاجرت، peek باید draft تلاش را برگرداند')
+  assertEquals(peek?.state, 'attempted')
+})
+
+Deno.test('S33 مهاجرت موفق اما پاک‌سازی v2 شکست می‌خورد ⇒ خطا و توقف؛ هیچ عملیاتی ادامه نمی‌یابد؛ با تلاش مجدد بازیابی می‌شود', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const key = 'legacy-key-migration-1'
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key, state: 'attempted', at: 5, draft: null }))
+  // removeItem فقط برای اسلات v2 شکست می‌خورد؛ برای v3 سالم است
+  const v2Stubborn = {
+    getItem: store.getItem,
+    setItem: store.setItem,
+    removeItem: (k: string) => { if (k === legacySlot) throw new Error('legacy v2 removal denied'); store.removeItem(k) },
+  }
+  await assertRejects(() => ensureOrderKey(v2Stubborn, fp, 'prof-1', baseDraft), CorruptStorageError)
+  // v3 نوشته شد ولی هیچ تصمیمی ادامه پیدا نکرد؛ v2 دست‌نخورده ماند
+  assertEquals(store.getItem(legacySlot) !== null, true, 'v2 حفظ شده')
+  // تلاش مجدد با storage سالم: همان کلید، مهاجرت dup-v2 تأییدشده، attempt حفظ
+  const info = await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  assertEquals(info.key, key, 'کلید تلاش حفظ می‌شود (هرگز کلید تازه)')
+  assertEquals(info.state, 'attempted')
+  assertEquals(store.getItem(legacySlot), null, 'v2 تکراری تأییدشده پاک شد')
+})
+
+Deno.test('S34 clearOrderKeyVerified هم v3 هم v2 را تأییدشده پاک می‌کند؛ شکست هرکدام ⇒ false', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  const legacySlot = await legacySlotFor('prof-1')
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key: 'old-v2-key-123456', state: 'not_attempted', at: 1, draft: null }))
+  const v2Stuck = {
+    getItem: store.getItem,
+    setItem: store.setItem,
+    removeItem: (k: string) => { if (k === legacySlot) throw new Error('denied'); store.removeItem(k) },
+  }
+  assertEquals(await clearOrderKeyVerified(v2Stuck, 'prof-1'), false, 'v2 ماندگار ⇒ false (fail-closed)')
+  assertEquals(await clearOrderKeyVerified(store, 'prof-1'), true, 'حالا هر دو پاک شدند')
+  assertEquals(store._map.size, 0)
+})
+
+Deno.test('S35 marker پاک‌سازی-ناتمام: mark ⇒ peek (reason/code/orderId) ⇒ clearAllAttemptStateVerified همه‌چیز را تأییدشده پاک می‌کند', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  await markOrderAttempted(store, 'prof-1')
+  const okMark = await markOrderClearPending(store, 'prof-1', { reason: 'server-success', orderId: 'ord-xyz', code: 'YHJ-TEST-9' })
+  assertEquals(okMark, true)
+  const peeked = await peekOrderClearPending(store, 'prof-1')
+  assertEquals(peeked?.reason, 'server-success')
+  assertEquals(peeked?.orderId, 'ord-xyz')
+  assertEquals(peeked?.code, 'YHJ-TEST-9')
+  assertEquals(await clearAllAttemptStateVerified(store, 'prof-1'), true)
+  assertEquals(await peekOrderClearPending(store, 'prof-1'), null)
+  assertEquals(await peekOrderAttempt(store, 'prof-1'), null)
+  assertEquals(store._map.size, 0)
+})
+
+Deno.test('S36 marker پاک‌سازی-ناتمام با setItem خراب ⇒ mark false و هیچ داده‌ای جعل نمی‌شود', async () => {
+  const store = memStore()
+  const markerOnlyBroken = {
+    getItem: store.getItem,
+    setItem: (k: string, v: string) => { if (k.startsWith('yehja-order-clear-pending:')) throw new Error('denied'); store.setItem(k, v) },
+    removeItem: store.removeItem,
+  }
+  assertEquals(await markOrderClearPending(markerOnlyBroken, 'prof-1', { reason: 'definitive-failure' }), false)
+  assertEquals([...store._map.keys()].filter((k) => k.startsWith('yehja-order-clear-pending:')).length, 0)
 })

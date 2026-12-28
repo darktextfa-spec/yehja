@@ -249,3 +249,28 @@ Deno.test('R13 اسلات attempted ماندگار ولی storage خواندنی
   assertEquals(out.completeOrderCalled, false)
   assertEquals(out.stage, 'persist_blocked')
 })
+
+Deno.test('R14 گارد ساختاری Checkout: ترتیب پیش‌ارسال (restore→begin→completeOrder) حفظ است؛ discardAttempt/انصراف وجود ندارد؛ marker wiring موجود است', () => {
+  const src = Deno.readTextFileSync(new URL('../../src/pages/Checkout.tsx', import.meta.url))
+  const handlerStart = src.indexOf('const handlePlaceOrder')
+  assertEquals(handlerStart > 0, true)
+  const handlerEnd = src.indexOf('const retryClear', handlerStart)
+  const handler = handlerEnd > 0 ? src.slice(handlerStart, handlerEnd) : src.slice(handlerStart)
+  const iRestore = handler.indexOf('restoreOrderAttempt')
+  const iBegin = handler.indexOf('beginOrderAttempt')
+  const iComplete = handler.indexOf('const res = await completeOrder')
+  assertEquals(iRestore > 0 && iBegin > iRestore && iComplete > iBegin, true, 'ترتیب restore → begin → completeOrder باید در کد حفظ باشد')
+  // هیچ مسیر انصراف/چرخش تلاش‌ای نباید وجود داشته باشد
+  assertEquals(src.includes('discardAttempt'), false, 'discardAttempt نباید وجود داشته باشد')
+  assertEquals(src.includes('انصراف از تلاش'), false, 'دکمهٔ انصراف نباید وجود داشته باشد')
+  // wiring بازیابی بعد از Refresh برای پاک‌سازی ناتمام موجود است
+  assertEquals(src.includes('peekOrderClearPending'), true, 'گام ۱ باید marker پاک‌سازی-ناتمام را بررسی کند')
+  assertEquals(src.includes('clearAllAttemptStateVerified'), true, 'retryClear باید همهٔ وضعیت محلی را تأییدشده پاک کند')
+  // در شاخهٔ !fin.cleared نباید navigate صدا زده شود (کاربر باید دکمهٔ پاک‌سازی را ببیند)
+  const stuckBranch = src.indexOf('if (!fin.cleared)')
+  assertEquals(stuckBranch > 0, true)
+  const stuckEnd = src.indexOf('setStorageStuck(false)', stuckBranch)
+  assertEquals(stuckEnd > stuckBranch, true, 'شاخهٔ موفقیتِ بعد از پاک‌سازی ناتمام یافت نشد')
+  const stuckSection = src.slice(stuckBranch, stuckEnd)
+  assertEquals(stuckSection.includes('navigate('), false, 'در شاخهٔ پاک‌سازی ناتمام نباید navigate صدا زده شود')
+})

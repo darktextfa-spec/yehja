@@ -144,7 +144,7 @@
 - **مسئلهٔ اصلیِ قبلی:** `getItem` خطا / JSON خراب / اسキーمای نامعتبر با «EMPTY» (کلید تازه) یکسان دانسته می‌شد ⇒ Attempt حل‌نشده گم و سفارش تکراری ممکن بود.
 - **مدل جدید (`src/lib/idempotency.ts`):**
   - `readSlot` سه‌وضعیتی: `EMPTY | VALID | CORRUPT` — هیچ خطا/خرابی‌ای EMPTY تلقی نمی‌شود.
-  - `writeSlotVerified` (setItem + readback کامل با schema اعتبارسنجی) و `removeSlotVerified` (removeItem + readback باید null باشد) — شکست هرکدام ⇒ خطا/false، هرگز «محاسبهٔ انجام‌شده فرض» نیست.
+  - `writeSlotVerified` (setItem + readback کامل با schema اعتبارسنجی) و `removeSlotVerified` (removeItem + readback باید null باشد) — شکست هرکدام ⇒ خطا/false، هرگز «محاسبهٔ انجام‌شده فرض» نیست. `clearOrderKeyVerified` **هم v3 هم legacy v2** را تأییدشده پاک می‌کند.
   - `CorruptStorageError` (زیرشاخهٔ `OrderKeyPersistError`): attempted/draft/key هرگز overwrite یا بازسازی نمی‌شود.
   - `beginOrderAttempt` پس از mark، اسلات must-attempted می‌شود و **قبل از هر ارسال** تأیید می‌شود؛ شکست ⇒ ارسال نمی‌شود (R6/R11/R13).
   - `finishOrderAttemptSuccess` پاک‌سازی را از موفقیتِ سرور جدا می‌کند: اگر clear تأیید نشد ⇒ **هیچ کلید تازه‌ای ساخته نمی‌شود**، سفارش بعدی در این تب مسدود (`storageStuck`)، فقط «تلاش دوباره برای پاک‌سازی» مجاز و امن است (S19–S22؛ Checkout).
@@ -154,9 +154,14 @@
 ## ۱۳. سازگاری v2/v3 اسلات Attempt (همین PR)
 
 - اسلات v2 (`yehja-order-idem-v2:`) قبل از v3 خوانده می‌شود (`readV2`)؛ هرگز نادیده گرفته نمی‌شود.
-- قانون‌ها (`reconcileV2AndV3`):
-  - فقط v2 VALID ⇒ **مهاجرت key-preserving** به v3 (با `src:'v2'`) + write تأییدشده + remove v2 تأییدشده؛ در شکست هرکدام ⇒ خطا و v2 دست‌نخورده (S23).
-  - هر دو VALID با کلید یکسان ⇒ dupِ v2 حذف (verified)، v3 مرجع است (S23/S24 ضمنی)؛ کلیدهای متفاوت ⇒ `CorruptStorageError` و **هیچ‌کدام بازنویسی نمی‌شوند** (S24).
+- قانون‌ها (`reconcileV2AndV3`) — **تطابق کامل کلید+اثرانگشت+وضعیت+draft، نه فقط کلید**:
+  - فقط v2 VALID ⇒ **مهاجرت key-preserving** به v3 (با `src:'v2'`) **با حفظ draft** (`src:'v2'` + draft منتقل می‌شود) + write تأییدشده + remove v2 **حتماً** تأییدشده؛ شکست پاک‌سازی ⇒ `CorruptStorageError` و توقف کامل (هرگز warn-and-continue) — S23/S32/S33.
+  - هر دو VALID با کلید یکسان:
+    - **fp متفاوت ⇒ CorruptStorageError** — Attempt قبلی ممکن است مصرف‌نشده باشد؛ هیچ‌کدام rewritten نمی‌شوند (S29 family).
+    - **v3.state از v2 عقب‌روتر (attempted→not_attempted) ⇒ CorruptStorageError** — Attempt حفظ می‌شود (S29).
+    - draftهای متفاوت ⇒ CorruptStorageError (S31)؛ v3 خالی و v2 دارای draft ⇒ draft به v3 مهاجرت می‌کند (تأییدشده).
+    - v3 مساوی/جلوتر و draftها سازگار ⇒ dup v2 تأییدشده حذف می‌شود؛ شکست پاک‌سازی ⇒ CorruptStorageError و توقف (S30/S33/S34).
+    - کلیدهای متفاوت ⇒ CorruptStorageError — هیچ‌کدام rewritten نمی‌شوند (S24).
   - v2 CORRUPT ⇒ خطا؛ v3 ساخته نمی‌شود (S25). v3 CORRUPT با v2 VALID ⇒ خطا؛ هیچ‌کدام overwrite نمی‌شوند.
   - v2 attempted با fingerprint متفاوت ⇒ همان کلید حفظ و attempted می‌ماند (S26).
   - هیچ مسیرِ «ساخت کلید تازه هنگام وجود Attempt» نداریم — حتی اگر caller اشتباه کند (`rotateOrderKey` گارد دارد — S17).
@@ -189,3 +194,14 @@ RPC/پاسخ:
    ├─ ambiguous (network/5xx/JSON ناقص) → کلید حفظ؛ صبر یا retry با همان payload
    └─ 409 mismatch → کلید حفظ، سفارش تازه ساخته نمی‌شود؛ پشتیبانی بررسی می‌کند
 ```
+
+## ۱۶. اصلاحات تکمیلی ممیزی مستقل (commit پس از 2a47e70)
+
+نقص‌های گزارش‌شده و راه‌حل‌های پیاده‌شده (هیچ Migration/RPC/SQL تغییری نکرد):
+
+1. **Critical — تعارض v2/v3 با کلید یکسان و state متفاوت**: `reconcileV2AndV3` حالا کلید + fingerprint + state (با رتبهٔ not_attempted<attempted) + draft را می‌سنجد؛ عقب‌روی Attempted⇒CorruptStorageError و توقف کامل (S29–S31).
+2. **High — حذف Draft در مهاجرت**: draft از v2 به v3 منتقل می‌شود (هرگز `null` ساختگی نمی‌شود)؛ تست مهاجرت draft round-trip (S32).
+3. **High — پاک‌سازی v2 تأییدنشده**: مهاجرت (v2-only یا سازگار) فقط وقتی ادامه می‌یابد که پاک‌سازی v2 تأیید شود؛ شکست ⇒ CorruptStorageError و توقف (هرگز warn)؛ `clearOrderKeyVerified` هم v3 و هم v2 را تأییدشده پاک می‌کند (S33/S34).
+4. **High — دکمهٔ «تلاش دوباره برای پاک‌سازی» بعد از Refresh**: marker `yehja-order-clear-pending:<slot>` ({v:1, reason, orderId?, code?, at}) پس از server-success/خطای قطعی با شکست پاک‌سازی نوشته (verified) و روی Mount خوانده می‌شود؛ اگر attempted باقی مانده باشد ⇒ بنر + مسدودسازی + دکمه؛ اگر attempt قبلاً پاک شده باشد ⇒ marker تأییدشده پاک و مسیر عادی؛ خرابی marker ⇒ fail-closed (S35/S36، Checkout گام ۱، R14).
+5. **High — اعتبارسنجی deduplicated و جعل داده**: `mergeQtyMap` هر قلم نامعتبر را رد می‌کند (هرگز silently drop)، `placedOrderFromRow` هر نقص (qty غیرصحیح/صفر، مبلغ نامحدود، کد خالی، اقلام خالی) را رد و به ۵۰۰ می‌رساند (P8/P9)؛ `orderApi` در کلاینت دیگر qty را ۱ و مبلغ‌ها را ۰ فیکس نمی‌کند — هر نقص ⇒ `ambiguous` (کلید حفظ)؛ معیار مشترک `serverOrderProblem` در `dedupOrder.ts` به‌کار می‌رود (D7)؛ سفارش merge با `mergeRecoveredOrder` additive/idempotent است (D6)؛ D5 همچنان گارد ساختاری AppContext است.
+6. **تست‌ها**: R14 گارد ساختاری Checkout (ترتیب restore→begin→completeOrder، حذف discardAttempt، wiring marker)؛ D5/D6/D7؛ محدودیت‌های شناخته‌شدهٔ قبلی پابرجاست: Handler واقعی React رندر نمی‌شود (pipeline با همان توابع پروداکشن + گارد ساختاری پوشش داده می‌شود)؛ تست‌های stub ≠ اثبات E2E/دیتابیس واقعی؛ CI وجود ندارد.
