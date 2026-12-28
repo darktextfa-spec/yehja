@@ -84,7 +84,7 @@ BEGIN
     v_used := 0;
   ELSIF jsonb_typeof(v_used_raw) = 'number' THEN
     v_num := (v_used_raw::text)::numeric;
-    IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 1000000000 THEN
+    IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 2147483647 THEN
       RAISE EXCEPTION 'coupon usedCount corrupt for %', v_id USING errcode = 'P0012';
     END IF;
     v_used := v_num::integer;
@@ -103,6 +103,17 @@ BEGIN
       v_num := (v_kv.value::text)::numeric;
       IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 1000000 THEN
         RAISE EXCEPTION 'coupon usedByPhoneCounts[%] out of range for %', v_kv.key, v_id USING errcode = 'P0012';
+      END IF;
+    END LOOP;
+  END IF;
+
+  IF v_data ? 'usedByPhones' THEN
+    IF jsonb_typeof(v_data->'usedByPhones') <> 'array' THEN
+      RAISE EXCEPTION 'coupon usedByPhones corrupt for %', v_id USING errcode = 'P0012';
+    END IF;
+    FOR v_kv IN SELECT t.value FROM jsonb_array_elements(v_data->'usedByPhones') AS t(value) LOOP
+      IF jsonb_typeof(v_kv.value) <> 'string' THEN
+        RAISE EXCEPTION 'coupon usedByPhones contains non-string entry for %', v_id USING errcode = 'P0012';
       END IF;
     END LOOP;
   END IF;

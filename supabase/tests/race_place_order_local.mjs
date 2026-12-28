@@ -408,6 +408,42 @@ async function main() {
       check(`usedCount خراب در ${code} پس از رد، دست‌نخورده ماند (نه صفر شد)`, left.u === (code === 'USEDNEG' ? '-1' : code === 'USEDFLOAT' ? '1.5' : code === 'USEDSTR' ? 'abc' : '2147483649'))
     }
   }
+  // سناریوی ۶.۹-ب: usedByPhones موجود ولی خراب + شمارندهٔ خراب با maxUsesPerPhone=0 ⇒ quote و consume هر دو fail-closed
+  const usedPhonesBad = [
+    ['PHNULL', '09121234567'],   // usedByPhones: null
+    ['PHSTR', '09121234567'],    // usedByPhones: "corrupted-history"
+    ['PHOBJ', '09121234567'],    // usedByPhones: object
+    ['PHNSTR', '09121234567'],   // usedByPhones: [123, ...] کلیدِ نادرستِ غیررشته‌ای
+    ['ZEROBAD', '09121234567'],  // maxUsesPerPhone=0 + شمارندهٔ منفی در نقشه
+    ['ZEROBAD2', '09121234567'], // بدون سقف هر شماره + شمارندهٔ کسری در نقشه
+    ['ZEROBAD3', '09121234567'], // maxUsesPerPhone=0 + usedByPhones رشته‌ای
+  ]
+  for (const [code, phone] of usedPhonesBad) {
+    const q = await admin.query(`SELECT public.yehja_quote_coupon($1, 100000, $2) AS r`, [code, phone])
+    const qr = q.rows[0].r
+    check(`quote(${code}) رد می‌کند (ok:false؛ مستقل از سقف)`, qr && qr.ok === false)
+    let placeErr = null
+    try {
+      await placeOrder(clients[0], { user: 'user-uphones-' + code, phone, items: [{ id: 'prod-big', qty: 1 }], key: 'idem-uphones-' + code.toLowerCase() + '-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: code })
+    } catch (e) { placeErr = String(e.message) }
+    check(`سفارش با ${code} با خطای P0002 رد شد (رفتار یکسان quote/consume)`, !!placeErr && /P0002|قابل استفاده نیست/.test(placeErr))
+  }
+  // toggle روی کوپن با usedByPhones خراب ⇒ P0012 (عدم صفرسازی سابقه)
+  let phToggleErr = null
+  try {
+    await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-phstr', NULL, '{"isActive": false}'::jsonb) AS r`)
+  } catch (e) { phToggleErr = String(e.message) }
+  check('toggle روی usedByPhones خراب ⇒ خطای P0012', !!phToggleErr && /P0012|corrupt/.test(phToggleErr))
+  // ذخیرهٔ کوپن با usedByPhones خراب ⇒ P0012
+  let phSaveErr = null
+  try {
+    await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-phnonstr', NULL, '{"title": "x"}'::jsonb) AS r`)
+  } catch (e) { phSaveErr = String((e && e.code) || e.message) }
+  check('save روی usedByPhones خراب ⇒ خطای P0012', !!phSaveErr && /P0012|corrupt|non-string/.test(phSaveErr))
+  // کوپن legacy سالم با سقف ۰ (بدون maxUsesPerPhone) همچنان کار می‌کند
+  await admin.query(`INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES ('cpn-zerofixed', 'ZEROFIX', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"usedByPhones":["09127770001"]}'::jsonb) ON CONFLICT (id) DO NOTHING`)
+  const zerofix = await placeOrder(clients[1], { user: 'user-zerofix', phone: '09127770002', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-zerofix-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'ZEROFIX' })
+  check('کوپن سالم بدون سقف هر شماره مصرف شد', zerofix.deduplicated === false)
   // سفارش موفق با کوپن سالم GOODC (۱ مصرف قبلی + شمارندهٔ ۱)
   const goodc = await placeOrder(clients[5], { user: 'user-goodc', phone: '09121234567', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-goodc-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'GOODC' })
   check('کوپن سالم GOODC مصرف شد (deduplicated=false)', goodc.deduplicated === false)

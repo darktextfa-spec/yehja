@@ -138,5 +138,14 @@ INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES
   ('cpn-usedover', 'USEDOVER', true, '{"type":"percent","value":10,"usedCount":2147483649,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb),
   ('cpn-goodc', 'GOODC', true, '{"type":"percent","value":10,"usedCount":1,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567"],"usedByPhoneCounts":{"09121234567":1}}'::jsonb),
   -- کوپن هم‌زمانی: شمارندهٔ صفر با maxUsesPerPhone بالا؛ برای اثبات عدم lost update بین سفارش و به‌روزرسانی مدیریت
-  ('cpn-conc', 'CONCC', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":50,"usedByPhones":[],"usedByPhoneCounts":{}}'::jsonb);
+  ('cpn-conc', 'CONCC', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":50,"usedByPhones":[],"usedByPhoneCounts":{}}'::jsonb),
+  -- usedByPhones موجود ولی خراب (آرایه نیست / عضو غیررشته‌ای) — باید در همهٔ لایه‌ها fail-closed رد شود
+  ('cpn-phnull', 'PHNULL', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":2,"usedByPhones":null}'::jsonb),
+  ('cpn-phstr', 'PHSTR', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":2,"usedByPhones":"corrupted-history"}'::jsonb),
+  ('cpn-phobj', 'PHOBJ', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":2,"usedByPhones":{"09121234567":1}}'::jsonb),
+  ('cpn-phnonstr', 'PHNSTR', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":2,"usedByPhones":[123,"09121234567"]}'::jsonb),
+  -- شمارندهٔ خراب ولی بدون سقف مصرف هر شماره (maxUsesPerPhone=0) — استعلام نیز مستقل از سقف رد می‌کند
+  ('cpn-zerobad', 'ZEROBAD', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":0,"usedByPhones":[],"usedByPhoneCounts":{"09121234567":-1}}'::jsonb),
+  ('cpn-zerobad2', 'ZEROBAD2', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"usedByPhoneCounts":{"09121234567":2.5}}'::jsonb),
+  ('cpn-zerobad3', 'ZEROBAD3', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":0,"usedByPhones":"not-an-array","usedByPhoneCounts":{"09121234567":1}}'::jsonb);
 `

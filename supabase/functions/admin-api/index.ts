@@ -590,34 +590,45 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
     const phones = Array.isArray(cd?.phones) ? (cd.phones as unknown[]).map(String) : []
     if (phones.length > 0 && !phones.includes(phone)) return { ok: false, error: 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.' }
   }
+  // «usedByPhones» در صورت وجود باید آرایهٔ رشته‌ها باشد؛ فقط نبودنِ کامل کلید به آرایهٔ خالی می‌رسد (هر مسیر)
+  const usedByRaw = cd?.usedByPhones
+  if (usedByRaw !== undefined) {
+    if (!Array.isArray(usedByRaw) || !usedByRaw.every((x) => typeof x === 'string')) {
+      return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+    }
+  }
+  // «usedByPhoneCounts» مستقل از فعال‌بودن سقف هر شماره اعتبارسنجی می‌شود (ساختار + تمام مقدارها)
+  const countsRaw = cd?.usedByPhoneCounts
+  // کلیدِ موجود با مقدار null خراب است؛ فقط undefined (نبودن کلید) مجاز به fallback است
+  const countsIsObject = !!countsRaw && typeof countsRaw === 'object' && !Array.isArray(countsRaw)
+  if (countsRaw !== undefined && !countsIsObject) {
+    return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+  }
+  let validatedCounts: Record<string, number> | null = null
+  if (countsIsObject) {
+    const counts = countsRaw as Record<string, unknown>
+    // اعتبارسنجی کل map (fail-closed): هر مقدار باید عددِ صحیحِ غیرمنفیِ ≤ ۱٬۰۰۰٬۰۰۰ باشد
+    const out: Record<string, number> = {}
+    for (const k of Object.keys(counts)) {
+      const v = counts[k]
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1000000) {
+        return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+      }
+      out[k] = v
+    }
+    validatedCounts = out
+  }
   const maxPerPhoneR = strictCountedNumber(cd?.maxUsesPerPhone, 100)
   if (!maxPerPhoneR.ok) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
   const maxPerPhone = maxPerPhoneR.value
   if (maxPerPhone > 0) {
     // منبع حقیقت: شمارندهٔ پایدار usedByPhoneCounts؛ فقط نبودنِ کلید به fallback آرایهٔ قدیمی می‌رود؛
     // کلید/map خراب ⇒ رد به‌صورت fail-closed، هرگز صفر تلقی نمی‌شود (همان منطق yehja_quote_coupon)
-    const countsRaw = cd?.usedByPhoneCounts
-    // کلیدِ موجود با مقدار null خراب است؛ فقط undefined (نبودن کلید) مجاز به fallback است
-    const countsIsObject = !!countsRaw && typeof countsRaw === 'object' && !Array.isArray(countsRaw)
-    if (countsRaw !== undefined && !countsIsObject) {
-      return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
-    }
-    let usedByPhoneCount: number | null = null
-    if (countsIsObject) {
-      const counts = countsRaw as Record<string, unknown>
-      // اعتبارسنجی کل map (fail-closed): هر مقدار باید عددِ صحیحِ غیرمنفیِ ≤ ۱٬۰۰۰٬۰۰۰ باشد
-      for (const k of Object.keys(counts)) {
-        const v = counts[k]
-        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1000000) {
-          return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
-        }
-      }
-      if (Object.prototype.hasOwnProperty.call(counts, phone)) {
-        usedByPhoneCount = counts[phone] as number
-      }
-    }
-    if (usedByPhoneCount === null) {
-      const usedBy = Array.isArray(cd?.usedByPhones) ? (cd.usedByPhones as unknown[]).map(String) : []
+    let usedByPhoneCount: number
+    if (validatedCounts && Object.prototype.hasOwnProperty.call(validatedCounts, phone)) {
+      usedByPhoneCount = validatedCounts[phone] as number
+    } else {
+      const usedBy = (usedByRaw as string[] | undefined) ?? []
       usedByPhoneCount = usedBy.filter((x) => x === phone).length
     }
     if (usedByPhoneCount >= maxPerPhone) return { ok: false, error: 'این کد تخفیف قبلاً برای این شماره استفاده شده است.' }

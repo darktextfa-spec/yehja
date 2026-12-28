@@ -174,8 +174,14 @@ function installFetchStub() {
       const rawUsed = data.usedCount
       let used = 0
       if (rawUsed !== undefined && rawUsed !== null) {
-        if (typeof rawUsed !== 'number' || !Number.isInteger(rawUsed) || rawUsed < 0) return Promise.resolve(jsonRes({ code: 'P0012', message: 'usedCount corrupt' }, 400))
+        if (typeof rawUsed !== 'number' || !Number.isInteger(rawUsed) || rawUsed < 0 || rawUsed > 2147483647) return Promise.resolve(jsonRes({ code: 'P0012', message: 'usedCount corrupt' }, 400))
         used = rawUsed
+      }
+      const usedByArr = data.usedByPhones
+      if (usedByArr !== undefined && usedByArr !== null) {
+        if (!Array.isArray(usedByArr) || !usedByArr.every((x) => typeof x === 'string')) return Promise.resolve(jsonRes({ code: 'P0012', message: 'usedByPhones corrupt' }, 400))
+      } else if (usedByArr === null) {
+        return Promise.resolve(jsonRes({ code: 'P0012', message: 'usedByPhones corrupt' }, 400))
       }
       const counts = data.usedByPhoneCounts
       if (counts !== undefined && counts !== null) {
@@ -723,4 +729,70 @@ Deno.test('۳۳) couponQuote — usedCount/usageLimit/maxUsesPerPhone خراب �
   RESET()
   stubState.coupons = [{ id: 'ok0', code: 'LIMITOK', is_active: true, data: { type: 'percent', value: 10, minOrderAmount: 0, usedByPhones: [], usedCount: 0, usageLimit: 0 } }]
   assertEquals((await couponCheck(100000, 'LIMITOK')).status, 200)
+})
+
+Deno.test('۳۴) couponQuote — usedByPhones موجود ولی خراب (null/رشته/شیء/عضو غیررشته‌ای) ⇒ 400', async () => {
+  const variants: Array<Record<string, unknown>> = [
+    { usedByPhones: null },
+    { usedByPhones: 'corrupted-history' },
+    { usedByPhones: { '09121234567': 1 } },
+    { usedByPhones: [123, '09121234567'] },
+    { usedByPhones: [null] },
+    { usedByPhones: true },
+  ]
+  for (const [i, bad] of variants.entries()) {
+    RESET()
+    stubState.coupons = [{ id: 'up-' + i, code: 'UP' + i, is_active: true, data: { type: 'percent', value: 10, usedCount: 2, minOrderAmount: 0, maxUsesPerPhone: 2, ...bad } }]
+    const r = await couponCheck(100000, 'UP' + i)
+    assertEquals(r.status, 400, 'expected 400 for usedByPhones=' + JSON.stringify(bad.usedByPhones))
+  }
+  // سالم: آرایهٔ رشته‌ها با سقف ۲ و سابقهٔ ۱ ⇒ ۲۰۰
+  RESET()
+  stubState.coupons = [{ id: 'up-ok', code: 'UP_OK', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: ['09121234567'] } }]
+  assertEquals((await couponCheck(100000, 'UP_OK')).status, 200)
+})
+
+Deno.test('۳۵) couponQuote — شمارندهٔ خراب در usedByPhoneCounts با maxUsesPerPhone=۰/بدون سقف ⇒ 400', async () => {
+  const variants: Array<Record<string, unknown>> = [
+    { maxUsesPerPhone: 0, usedByPhoneCounts: { '09121234567': -1 } },
+    { maxUsesPerPhone: 0, usedByPhoneCounts: { '09121234567': 2.5 } },
+    { maxUsesPerPhone: 0, usedByPhoneCounts: { '09121234567': '2' } },
+    { usedByPhoneCounts: { other: 1, mine: 1000001 } }, // نبودن سقف هر شماره
+    { usedByPhoneCounts: null },
+    { usedByPhoneCounts: [1] },
+    { usedByPhoneCounts: 'map' },
+  ]
+  for (const [i, bad] of variants.entries()) {
+    RESET()
+    stubState.coupons = [{ id: 'z-' + i, code: 'ZBAD' + i, is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, usedByPhones: [], ...bad } }]
+    const r = await couponCheck(100000, 'ZBAD' + i)
+    assertEquals(r.status, 400, 'expected 400 for ' + JSON.stringify(bad))
+  }
+  // سالم: maxUsesPerPhone=0 و نقشهٔ معتبر ⇒ ۲۰۰
+  RESET()
+  stubState.coupons = [{ id: 'z-ok', code: 'Z_OK', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, usedByPhones: [], maxUsesPerPhone: 0, usedByPhoneCounts: { '09121234567': 5 } } }]
+  assertEquals((await couponCheck(100000, 'Z_OK')).status, 200)
+})
+
+Deno.test('۳۶) couponCheck/coupon_check روی سقف ۲ و شمارندهٔ صفر (legacy سالم) ⇒ ۲۰۰؛ سابقهٔ ۲ ⇒ 400', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'leg', code: 'LEGACY0', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: [] } }]
+  assertEquals((await couponCheck(100000, 'LEGACY0')).status, 200)
+  RESET()
+  stubState.coupons = [{ id: 'leg2', code: 'LEGACY2', is_active: true, data: { type: 'percent', value: 10, usedCount: 2, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: ['09121234567', '09121234567'] } }]
+  assertEquals((await couponCheck(100000, 'LEGACY2')).status, 400)
+})
+
+Deno.test('۳۷) مسیر واقعی handler: coupon_toggle با P0012 از RPC ⇒ ۴۰۹ (integration از طریق handler)', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'tg-int', code: 'TGINT', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, usedByPhones: 'corrupted-history' } }]
+  const r = await postAdmin('tok-admin1', 'coupon_toggle', { id: 'tg-int', is_active: false })
+  assertEquals(r.status, 409)
+})
+
+Deno.test('۳۸) مسیر واقعی handler: coupon_save (کوپن موجود) با P0012 از RPC ⇒ ۴۰۹', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'sv-int', code: 'SVINT', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, usedByPhones: [123] } }]
+  const r = await postAdmin('tok-admin1', 'coupon_save', { id: 'sv-int', code: 'SVINT', type: 'percent', value: 20, title: 'x', usageLimit: 5, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 1, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(r.status, 409)
 })
