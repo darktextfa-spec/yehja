@@ -86,3 +86,29 @@
 | append اتمیک پاسخ تیکت | Function/Table change | ❌ فقط طرح (§۴) |
 | RLS/مجوزهای نهایی seller | Policy/Schema + Edge | ❌ فقط طرح (§۵) |
 | Migration دادهٔ قدیمی | Data change | ❌ فقط طرح (§۶ و LEGACY_ORDER_ITEMS_MIGRATION_PLAN.md) |
+
+## ۸. گارد «وضعیت مالی ناسازگار» در لغو سفارش (گارد Edge پیاده شد؛ گارد SQL فقط طرح)
+
+- **وضعیت امروز (پیاده‌شده در این PR):** `update_order` در شاخهٔ `cancelled` قبل از هر RPC،
+  `status` و `payment_status` را می‌خواند؛ اگر **هرکدام** `paid` باشد — حتی اگر دیگری
+  `pending` باشد — پاسخ کنترل‌شده `409 ORDER_ALREADY_PAID` با `tracking` + ثبت
+  `security_event` (`order_cancel_blocked_paid_order`) + audit برمی‌گردد.
+  `yehja_cancel_order` هرگز صدا نمی‌خورد؛ هیچ برگشت موجودی‌ای رخ نمی‌دهد.
+  `cancelled` قبلی همچنان noop امن است؛ `refunded` بازنویسی نمی‌شود. RPC همچنان
+  `P0009` را به‌عنوان لایهٔ دوم (defense-in-depth) دارد.
+- **تعمیقِ لایهٔ SQL (فقط طرح — نیازمند تأیید مستقل مالک + migration + بکاپ):**
+  داخل `yehja_cancel_order` (پس از `SELECT … FOR UPDATE`)، قبل از هر `UPDATE` یا
+  برگشت موجودی:
+  ```sql
+  IF v_order.status = 'paid' OR coalesce(v_order.payment_status, 'pending') = 'paid' THEN
+    RAISE EXCEPTION 'order is paid; refund path required: %', p_order_id
+      USING errcode = 'P0009';
+  END IF;
+  ```
+  همچنین پیشنهاد می‌شود گارد اقلام قدیمی/خالی (`ORDER_ITEMS_LEGACY_INCOMPATIBLE`) به‌صورت
+  اعتبارسنجیِ داخل تابع هم اعمال شود تا مسیرهای مستقیمِ RPC هم ایمن شوند.
+- **تست‌های مورد انتظار پس از اجرا (بستر دورریختنی):** paid|pending، processing|paid،
+  pending|paid (هر سه ⇒ P0009 → 409)، pending|pending (لغو عادی)، cancelled|pending (dedup)،
+  refunded|refunded (نهایی)، و هیچ تغییری در stock یا status سفارش.
+- **چرا حالا نه:** تغییر Function = Schema change؛ خارج از مجوز این مأموریت. اجرای آن
+  فقط با تأیید صریح مالک و پس از راستی‌آزمایی روی بستر دورریختنی مجاز است.

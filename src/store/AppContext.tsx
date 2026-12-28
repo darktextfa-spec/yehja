@@ -127,7 +127,7 @@ interface AppContextValue extends SiteState {
   clearCart: () => void
   toggleFavorite: (productId: string) => void
   validateCoupon: (code: string, subtotal: number) => { ok: boolean; error?: string; discount: number }
-  completeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; order?: Order; error?: string; ambiguous?: boolean }>
+  completeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; order?: Order; error?: string; ambiguous?: boolean; deduplicated?: boolean }>
   walletCharge: (userId: string, amount: number, title: string) => void
   // ادمین
   saveCategory: (c: Category) => void
@@ -331,6 +331,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     })
     if (!res.ok) return { ok: false, error: res.error, ambiguous: res.ambiguous }
 
+    const deduplicated = res.deduplicated === true
     // پاسخ معتبرِ سرور: مبلغ و وضعیت از اینجا می‌آید — هرگز از محاسبهٔ کلاینت.
     const so = res.order
     const createdAt = Date.now()
@@ -355,13 +356,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : s.coupons
       // کیف پول و تراکنشِ «موفق» اینجا ثبت نمی‌شود: پرداخت درب محل است و هنوز
       // هیچ پولی منتقل نشده (payment_status روی سرور = pending می‌ماند).
+      const orders = s.orders.some((o) => o.id === order.id) ? s.orders : [order, ...s.orders]
       return maybeAutoCommit({
-        ...s, products, coupons, orders: [order, ...s.orders],
+        ...s, products, coupons, orders,
         auditLog: [{ id: uid('al'), at: createdAt, actor: u.email, action: `ثبت سفارش ${order.code} (پرداخت درب محل)` }, ...s.auditLog],
       }, `feat: سفارش ${order.code}`)
     })
     setCart([])
-    return { ok: true, order }
+    return { ok: true, order, deduplicated }
   }
 
   const walletCharge: AppContextValue['walletCharge'] = (userId, amount, title) => {

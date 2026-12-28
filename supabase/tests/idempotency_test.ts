@@ -1,7 +1,11 @@
-// تست‌های ماژول idempotency ثبت سفارش (خالص/محلی — بدون دیتابیس).
-import { assertEquals, assertNotEquals, assertMatch } from 'jsr:@std/assert'
+// تست‌های ماژول idempotency ثبت سفارش — SHA-256 + چرخهٔ‌عمر not_attempted/attempted.
+import { assertEquals, assertNotEquals, assertMatch, assertStringIncludes } from 'jsr:@std/assert'
 import {
-  cyrb53, fingerprintOrder, genIdempotencyKey, ensureOrderKey, clearOrderKey, rotateOrderKey,
+  sha256Hex, fingerprintOrder, genIdempotencyKey, ensureOrderKey, rotateOrderKey,
+  markOrderAttempted, resolveDefinitiveFailure, clearOrderKey, peekOrderAttempt,
+  classifyPlaceOrderOutcome, beginOrderAttempt, finishOrderAttemptSuccess,
+  finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
+  WebCryptoUnavailableError,
 } from '../../src/lib/idempotency.ts'
 
 function memStore() {
@@ -24,105 +28,188 @@ const baseEffective = {
 }
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/
+const FP_RE = /^[0-9a-f]{64}$/
 
-Deno.test('I1 اثرانگشت برای سفارش یکسان ثابت و برای هر تغییرِ مؤثره متفاوت است', () => {
-  const a = fingerprintOrder(baseEffective, 'prof-1')
-  assertEquals(a, fingerprintOrder(structuredClone(baseEffective), 'prof-1'))
-  assertNotEquals(a, fingerprintOrder({ ...baseEffective, items: [['product-1', 3], ['product-2', 1]] }, 'prof-1')) // qty
-  assertNotEquals(a, fingerprintOrder({ ...baseEffective, items: [['product-1', 2]] }, 'prof-1'))                    // اقلام
-  assertNotEquals(a, fingerprintOrder({ ...baseEffective, addressId: 'addr-2' }, 'prof-1'))                          // نشانی
-  assertNotEquals(a, fingerprintOrder({ ...baseEffective, shippingId: 'ship-regular' }, 'prof-1'))                    // روش ارسال
-  assertNotEquals(a, fingerprintOrder({ ...baseEffective, appliedCode: 'SAVE20' }, 'prof-1'))                        // کوپن
-  assertNotEquals(a, fingerprintOrder({ ...baseEffective, note: 'بدون یادداشت' }, 'prof-1'))                          // یادداشت
-  assertNotEquals(a, fingerprintOrder(baseEffective, 'prof-2'))                                                       // کاربر
-  assertNotEquals(a, fingerprintOrder(baseEffective, null))                                                           // مهمان
+Deno.test('S1 تابع sha256Hex با وکتور رسمی SHA-256 (abc) سازگار است', async () => {
+  assertEquals(await sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  assertEquals(await sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
+  assertEquals((await sha256Hex('')).length, 64)
 })
 
-Deno.test('I2 اثرانگشت شامل هیچ دادهٔ خام (آدرس/شماره/یادداشت) نیست — فقط هش ۱۶ کاراکتری', () => {
-  const fp = fingerprintOrder(baseEffective, 'prof-1')
-  assertMatch(fp, /^[0-9a-f]{16}$/)
-  assertEquals(fp.includes('تهران'), false)
-  assertEquals(fp.includes('SAVE10'), false)
+Deno.test('S2 اثرانگشت برای سفارش یکسان ثابت و برای هر تغییرِ مؤثره متفاوت است', async () => {
+  const a = await fingerprintOrder(baseEffective, 'prof-1')
+  assertMatch(a, FP_RE)
+  assertEquals(a, await fingerprintOrder(structuredClone(baseEffective), 'prof-1'))
+  assertNotEquals(a, await fingerprintOrder({ ...baseEffective, items: [['product-1', 3], ['product-2', 1]] }, 'prof-1'))
+  assertNotEquals(a, await fingerprintOrder({ ...baseEffective, items: [['product-1', 2]] }, 'prof-1'))
+  assertNotEquals(a, await fingerprintOrder({ ...baseEffective, addressId: 'addr-2' }, 'prof-1'))
+  assertNotEquals(a, await fingerprintOrder({ ...baseEffective, addr: { id: 'addr-2', city: 'شیراز', street: 'x' } }, 'prof-1'))
+  assertNotEquals(a, await fingerprintOrder({ ...baseEffective, shippingId: 'ship-regular' }, 'prof-1'))
+  assertNotEquals(a, await fingerprintOrder({ ...baseEffective, appliedCode: 'SAVE20' }, 'prof-1'))
+  assertNotEquals(a, await fingerprintOrder({ ...baseEffective, note: 'بدون یادداشت' }, 'prof-1'))
+  assertNotEquals(a, await fingerprintOrder(baseEffective, 'prof-2'))
+  assertNotEquals(a, await fingerprintOrder(baseEffective, null))
 })
 
-Deno.test('I3 refresh صفحه با همان اثرانگشت همان کلید را برمی‌گرداند (بازسازی از sessionStorage)', () => {
+Deno.test('S3 هیچ دادهٔ خام (آدرس/شماره/یادداشت) در storage ذخیره نمی‌شود', async () => {
   const store = memStore()
-  const fp = fingerprintOrder(baseEffective, 'prof-1')
-  const k1 = ensureOrderKey(store, fp, 'prof-1')
-  const k2 = ensureOrderKey(store, fp, 'prof-1') // صفحهٔ تازهٔ همان تب
-  assertEquals(k1, k2)
-  assertMatch(k1, KEY_RE)
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  await ensureOrderKey(store, fp, 'prof-1')
+  for (const [k, v] of store._map) {
+    assertEquals(k.includes('prof-1'), false, 'کلید اسلات نباید شناسهٔ کاربران را خام داشته باشد')
+    assertEquals(v.includes('تهران'), false)
+    assertEquals(v.includes('SAVE10'), false)
+    assertEquals(v.includes('زنگ'), false)
+  }
 })
 
-Deno.test('I4 پاسخ نامشخص (خطای شبکه/۵xx): کلید پاک نمی‌شود؛ تلاش مجدد همان کلید را می‌گیرد', () => {
+Deno.test('S4 namespace کاربران تداخل ندارد: همان سفارش برای دو کاربر دو کلید مستقل؛ پاک‌کردن یکی دیگری را نمی‌شکند', async () => {
   const store = memStore()
-  const fp = fingerprintOrder(baseEffective, 'prof-1')
-  const k1 = ensureOrderKey(store, fp, 'prof-1')
-  // شبکه مرد و هیچ clearOrderKey ای صدا نخورد (رفتار checkout در مسیر ambiguous)
-  const retry = ensureOrderKey(store, fp, 'prof-1')
-  assertEquals(retry, k1)
-  // اسلات هنوز همهٔ مؤثره‌ها را با هش نگه می‌دارد
-  const raw = store.getItem('yehja-order-idem-v1:' + cyrb53('prof-1'))!
-  assertEquals(raw.includes('تهران'), false)
-})
-
-Deno.test('I5 موفقیت قطعی ⇒ clearOrderKey؛ ثبت سفارش یکسان بعدی کلید تازه می‌گیرد', () => {
-  const store = memStore()
-  const fp = fingerprintOrder(baseEffective, 'prof-1')
-  const k1 = ensureOrderKey(store, fp, 'prof-1')
-  clearOrderKey(store, 'prof-1')
-  const k2 = ensureOrderKey(store, fp, 'prof-1')
-  assertNotEquals(k1, k2)
-})
-
-Deno.test('I6 تغییر مؤثره‌های سبد، کلید تازه می‌سازد و کلید قدیمی پاک می‌شود', () => {
-  const store = memStore()
-  const fp1 = fingerprintOrder(baseEffective, 'prof-1')
-  const k1 = ensureOrderKey(store, fp1, 'prof-1')
-  const changed = { ...baseEffective, items: [['product-1', 1]] }
-  const fp2 = fingerprintOrder(changed, 'prof-1')
-  const k2 = ensureOrderKey(store, fp2, 'prof-1')
-  assertNotEquals(k1, k2)
-  assertEquals(store.getItem('yehja-order-idem-v1:' + cyrb53('prof-1'))!.includes(fp2), true)
-})
-
-Deno.test('I7 استقلال کاربران: اسلات‌های جدا؛ کلید کاربر B جای کلید کاربر A را نمی‌گیرد', () => {
-  const store = memStore()
-  const fpA = fingerprintOrder(baseEffective, 'prof-A')
-  const fpB = fingerprintOrder(baseEffective, 'prof-B')
-  const kA = ensureOrderKey(store, fpA, 'prof-A')
-  const kB = ensureOrderKey(store, fpB, 'prof-B')
+  const fpA = await fingerprintOrder(baseEffective, 'prof-A')
+  const fpB = await fingerprintOrder(baseEffective, 'prof-B')
+  const kA = (await ensureOrderKey(store, fpA, 'prof-A')).key
+  const kB = (await ensureOrderKey(store, fpB, 'prof-B')).key
   assertNotEquals(kA, kB)
-  assertEquals(ensureOrderKey(store, fpA, 'prof-A'), kA) // اسلات A دست‌نخورده
+  await markOrderAttempted(store, 'prof-A')
+  assertEquals((await peekOrderAttempt(store, 'prof-B'))?.state ?? 'not_attempted', 'not_attempted')
+  await clearOrderKey(store, 'prof-B')
+  assertEquals((await peekOrderAttempt(store, 'prof-A'))?.state, 'attempted') // attempted کاربر A دست‌نخورده
 })
 
-Deno.test('I8 مقدار خراب در storage ⇒ کلید تازهٔ معتبر ساخته و رونویسی می‌شود', () => {
+Deno.test('S5 not_attempted roundtrip: کلید ثابت می‌ماند تا fingerprint تغییر کند', async () => {
   const store = memStore()
-  const slot = 'yehja-order-idem-v1:' + cyrb53('prof-1')
-  store.setItem(slot, 'not-json{{{')
-  const fp = fingerprintOrder(baseEffective, 'prof-1')
-  const k = ensureOrderKey(store, fp, 'prof-1')
-  assertMatch(k, KEY_RE)
-  store.setItem(slot, JSON.stringify({ v: 1, fp, key: '!!bad key!!', at: 1 }))
-  const k2 = ensureOrderKey(store, fp, 'prof-1')
-  assertMatch(k2, KEY_RE)
-  assertNotEquals(k2, '!!bad key!!')
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const i1 = await ensureOrderKey(store, fp, 'prof-1')
+  assertEquals(i1.state, 'not_attempted')
+  assertEquals(i1.restored, false)
+  const i2 = await ensureOrderKey(store, fp, 'prof-1')
+  assertEquals(i2.key, i1.key)
+  assertEquals(i2.restored, true)
+  const fp2 = await fingerprintOrder({ ...baseEffective, appliedCode: 'OTHER' }, 'prof-1')
+  const i3 = await ensureOrderKey(store, fp2, 'prof-1')
+  assertNotEquals(i3.key, i1.key)
 })
 
-Deno.test('I9 genIdempotencyKey همیشه قالب قرارداد سرور را می‌سازد', () => {
+Deno.test('S6 attempted: بعد از Refresh، keyِ تلاش مبهم حفظ می‌شود — حتی اگر fingerprint تغییر کرده باشد (initialization)', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const i1 = await ensureOrderKey(store, fp, 'prof-1')
+  await beginOrderAttempt(store, 'prof-1')
+  // refresh با state بازنشانی‌شده: note و appliedCode خالی می‌شوند
+  const resetEffective = { ...baseEffective, note: '', appliedCode: '' }
+  const fpReset = await fingerprintOrder(resetEffective, 'prof-1')
+  const i2 = await restoreOrderAttempt(store, fpReset, 'prof-1')
+  assertEquals(i2.key, i1.key)
+  assertEquals(i2.state, 'attempted')
+  assertEquals(i2.restored, true)
+})
+
+Deno.test('S7 attempted: حتی با تغییر کاملِ cart هم کلید حفظ می‌شود تا تعیین تکلیف تلاش قبلی', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const i1 = await ensureOrderKey(store, fp, 'prof-1')
+  await beginOrderAttempt(store, 'prof-1')
+  const fpOther = await fingerprintOrder({ ...baseEffective, items: [['product-9', 5]] }, 'prof-1')
+  const i2 = await ensureOrderKey(store, fpOther, 'prof-1')
+  assertEquals(i2.key, i1.key)
+  assertEquals(i2.state, 'attempted')
+})
+
+Deno.test('S8 خطای قطعی 4xx: تلاش قبلی خاتمه می‌یابد و کلید تازه not_attempted برای ورودی اصلاح‌شده ساخته می‌شود', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const i1 = await ensureOrderKey(store, fp, 'prof-1')
+  await beginOrderAttempt(store, 'prof-1')
+  const fresh = await finishOrderAttemptDefinitiveFailure(store, 'prof-1', fp)
+  assertNotEquals(fresh.key, i1.key)
+  assertEquals(fresh.state, 'not_attempted')
+  assertEquals((await peekOrderAttempt(store, 'prof-1'))?.key, fresh.key)
+})
+
+Deno.test('S9 موفقیت قطعی / پاسخ deduplicated: کلید مصرف‌شده پاک می‌شود و سفارش بعدی کلید مستقل می‌گیرد', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const i1 = await ensureOrderKey(store, fp, 'prof-1')
+  await beginOrderAttempt(store, 'prof-1')
+  assertEquals(classifyPlaceOrderOutcome({ ok: true, deduplicated: false }), { kind: 'success', deduplicated: false })
+  assertEquals(classifyPlaceOrderOutcome({ ok: true, deduplicated: true }), { kind: 'success', deduplicated: true })
+  const fresh = await finishOrderAttemptSuccess(store, 'prof-1', fp)
+  assertNotEquals(fresh.key, i1.key)
+  assertEquals(fresh.state, 'not_attempted')
+})
+
+Deno.test('S10 پاسخ مبهم (شبکه/5xx): finishOrderAttemptAmbiguous چیزی پاک نمی‌کند؛ بعد از Refresh همان کلید attempted برمی‌گردد', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const i1 = await ensureOrderKey(store, fp, 'prof-1')
+  await beginOrderAttempt(store, 'prof-1')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: true, error: 'network' }).kind, 'ambiguous')
+  await finishOrderAttemptAmbiguous()
+  const i2 = await restoreOrderAttempt(store, fp, 'prof-1')
+  assertEquals(i2.key, i1.key)
+  assertEquals(i2.state, 'attempted')
+})
+
+Deno.test('S11 classifyPlaceOrderOutcome: 4xx قطعی را از مبهم جدا می‌کند', () => {
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'bad' }).kind, 'definitive_failure')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: true, error: 'x' }).kind, 'ambiguous')
+})
+
+Deno.test('S12 نبود Web Crypto ⇒ fingerprint خطای صریح می‌دهد و هیچ fallback ضعیفی نیست', async () => {
+  const originalDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true })
+  try {
+    let threw = false
+    try {
+      await fingerprintOrder(baseEffective, 'prof-1')
+    } catch (e) {
+      threw = e instanceof WebCryptoUnavailableError
+    }
+    assertEquals(threw, true)
+    let threw2 = false
+    try {
+      await ensureOrderKey(memStore(), 'not-a-hash', 'prof-1')
+    } catch (e) {
+      threw2 = e instanceof WebCryptoUnavailableError
+    }
+    assertEquals(threw2, true)
+  } finally {
+    if (originalDesc) Object.defineProperty(globalThis, 'crypto', originalDesc)
+  }
+})
+
+Deno.test('S13 مقدار خراب در storage ⇒ کلید تازهٔ معتبر؛ کلید نامعتبر سرور هرگز برنمی‌گردد', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  // ذخیرهٔ با fingerprint جعلی/غیر SHA-256
+  store.setItem('yehja-order-idem-v2:' + 'x'.repeat(16), 'not-json{{{')
+  const i1 = await ensureOrderKey(store, fp, 'prof-1')
+  assertMatch(i1.key, KEY_RE)
+  // یافتن اسلات واقعی کاربر و نوشتن دادهٔ خراب
+  const slot = [...store._map.keys()].find((k) => k !== 'yehja-order-idem-v2:' + 'x'.repeat(16))!
+  store.setItem(slot, JSON.stringify({ v: 2, fp: 'zz-not-sha256', key: '!!bad!!', state: 'attempted', at: 1 }))
+  const i2 = await ensureOrderKey(store, fp, 'prof-1')
+  assertMatch(i2.key, KEY_RE)
+  assertNotEquals(i2.key, '!!bad!!')
+  assertEquals(i2.state, 'not_attempted')
+})
+
+Deno.test('S14 genIdempotencyKey همیشه قالب قرارداد سرور را می‌سازد', () => {
   for (let i = 0; i < 50; i++) assertMatch(genIdempotencyKey(), KEY_RE)
 })
 
-Deno.test('I10 clearOrderKey روی اسلات خالی/storage خطاکننده بی‌خطر است', () => {
+Deno.test('S15 rotateOrderKey در حالت attempted هر بار کلید متفاوت می‌سازد و attempted می‌نویسد', async () => {
   const store = memStore()
-  clearOrderKey(store, 'prof-1') // نبود ورودی — نباید خطا بدهد
-  const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('denied') }, removeItem: () => { throw new Error('denied') } }
-  clearOrderKey(broken, 'prof-1') // خطای داخلی بلعیده می‌شود — UI نباید بشکند
-  assertEquals(typeof ensureOrderKey(broken, fingerprintOrder(baseEffective, 'prof-1'), 'prof-1'), 'string')
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const a = await rotateOrderKey(store, fp, 'prof-1', 'attempted')
+  const b = await rotateOrderKey(store, fp, 'prof-1', 'attempted')
+  assertNotEquals(a.key, b.key)
+  assertEquals((await peekOrderAttempt(store, 'prof-1'))?.state, 'attempted')
 })
 
-Deno.test('I11 rotateOrderKey هر بار کلید متفاوت می‌سازد', () => {
+Deno.test('S16 clearOrderKey بی‌خطر است روی اسلات خالی و storage خطاکننده', async () => {
   const store = memStore()
-  const fp = fingerprintOrder(baseEffective, 'prof-1')
-  assertNotEquals(rotateOrderKey(store, fp, 'prof-1'), rotateOrderKey(store, fp, 'prof-1'))
+  await clearOrderKey(store, 'prof-1')
+  const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('denied') }, removeItem: () => { throw new Error('denied') } }
+  await clearOrderKey(broken, 'prof-1')
 })

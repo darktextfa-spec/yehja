@@ -10,6 +10,9 @@ const stubState = {
   cancelCalls: 0,
   // وضعیت سطر سفارش برای تست‌های CAS (مقایسه-و-تنظیم) قابل تغییر است
   orderRowStatus: 'pending',
+  orderRowPaymentStatus: 'pending',
+  auditEntries: [] as { action: string; target: string | null; details: unknown }[],
+  securityEvents: [] as { event_type: string; details: unknown }[],
   stock: new Map<string, number>([['prod-1', 10]]),
   orders: [] as Record<string, unknown>[],
   rpcCalls: 0,
@@ -166,7 +169,14 @@ function installFetchStub() {
       stubState.abandonedCartCalls++
       return Promise.resolve(jsonRes(null, 204))
     }
-    if (path === '/rest/v1/yehja_audit_logs') return Promise.resolve(jsonRes(null, 201))
+    if (path === '/rest/v1/yehja_audit_logs') {
+      try { const row = JSON.parse(bodyText); stubState.auditEntries.push({ action: String(row?.action ?? ''), target: row?.target ?? null, details: row?.details }) } catch { /* خام */ }
+      return Promise.resolve(jsonRes(null, 201))
+    }
+    if (path === '/rest/v1/yehja_security_events') {
+      try { const row = JSON.parse(bodyText); stubState.securityEvents.push({ event_type: String(row?.event_type ?? ''), details: row?.details }) } catch { /* خام */ }
+      return Promise.resolve(jsonRes(null, 201))
+    }
     if (path === '/rest/v1/yehja_coupons') {
       if (method === 'POST') {
         let row: Record<string, unknown> = {}
@@ -306,7 +316,7 @@ function installFetchStub() {
         return Promise.resolve(jsonRes(rows))
       }
       // خواندن وضعیت + ساختار اقلام برای لغو/تغییر وضعیت (لغو و verified-purchase والد همند؛ والد همواره تابع data می‌خواند)
-      if (select.includes('status') && qs.get('id')) return Promise.resolve(jsonRes([{ status: stubState.orderRowStatus, data: stubState.orderData }]))
+      if (select.includes('status') && qs.get('id')) return Promise.resolve(jsonRes([{ status: stubState.orderRowStatus, payment_status: stubState.orderRowPaymentStatus, data: stubState.orderData }]))
       // فقط برای بررسیِ سفارش اول (کد خوشامدگویی)
       return Promise.resolve(jsonRes([]))
     }
@@ -327,6 +337,9 @@ const RESET = () => {
   stubState.cancelMode = 'ok'
   stubState.cancelCalls = 0
   stubState.orderRowStatus = 'pending'
+  stubState.orderRowPaymentStatus = 'pending'
+  stubState.auditEntries = []
+  stubState.securityEvents = []
   stubState.stock = new Map([['prod-1', 10]])
   stubState.orders = []
   stubState.rpcCalls = 0
@@ -475,6 +488,11 @@ function assertEquals<T>(actual: T, expected: T, msg?: string) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     throw new Error((msg ? msg + ' — ' : '') + `actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`)
   }
+}
+
+function assertMatch(actual: string, re: RegExp, msg?: string) {
+  if (re.test(actual)) return
+  throw new Error((msg ? msg + ' — ' : '') + `actual=${JSON.stringify(actual)} does not match ${String(re)}`)
 }
 
 const postAdmin = (tok: string, action: string, body: unknown) =>
@@ -1368,4 +1386,115 @@ Deno.test('۶۰) my_orders برای seller کار می‌کند و فقط سفا
   assertEquals(res.status, 200)
   const d = await res.json()
   assertEquals((d.orders as { id: string }[]).map((o) => o.id), ['o-s1'])
+})
+
+// ---------- بخش گارد وضعیت مالی ناسازگار در لغو سفارش ----------
+
+Deno.test('۶۱) لغو سفارش با status=paid و payment_status=pending ⇒ ۴۰۹ (ORDER_ALREADY_PAID) — RPC هرگز صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderRowStatus = 'paid'
+  stubState.orderRowPaymentStatus = 'pending'
+  const stockBefore = new Map(stubState.stock)
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-paid-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(data.code, 'ORDER_ALREADY_PAID')
+  assertEquals(stubState.cancelCalls, 0)
+  assertEquals(stubState.orderRowStatus, 'paid')               // سفارش تغییر نکرد
+  assertEquals([...stubState.stock], [...stockBefore])          // هیچ موجودی تغییر نکرد
+})
+
+Deno.test('۶۲) لغو سفارش با status=processing و payment_status=paid ⇒ ۴۰۹ (ORDER_ALREADY_PAID) — RPC هرگز صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderRowStatus = 'processing'
+  stubState.orderRowPaymentStatus = 'paid'
+  const stockBefore = new Map(stubState.stock)
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-paid-2', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(data.code, 'ORDER_ALREADY_PAID')
+  assertEquals(stubState.cancelCalls, 0)
+  assertEquals(stubState.orderRowStatus, 'processing')
+  assertEquals([...stubState.stock], [...stockBefore])
+})
+
+Deno.test('۶۳) لغو سفارش با status=pending و payment_status=paid ⇒ ۴۰۹ (ORDER_ALREADY_PAID) — RPC هرگز صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderRowStatus = 'pending'
+  stubState.orderRowPaymentStatus = 'paid'
+  const stockBefore = new Map(stubState.stock)
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-paid-3', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(data.code, 'ORDER_ALREADY_PAID')
+  assertEquals(stubState.cancelCalls, 0)
+  assertEquals(stubState.orderRowStatus, 'pending')
+  assertEquals([...stubState.stock], [...stockBefore])
+})
+
+Deno.test('۶۴) لغو سفارش با pending|pending و اقلام معتبر ⇒ ۲۰۰ — مسیر لغو عادی باز می‌ماند', async () => {
+  RESET()
+  stubState.orderRowStatus = 'pending'
+  stubState.orderRowPaymentStatus = 'pending'
+  stubState.cancelMode = 'auto'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-ok-1', status: 'cancelled' })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.cancelCalls, 1)
+  assertEquals(stubState.orderRowStatus, 'cancelled')
+})
+
+Deno.test('۶۵) لغو سفارش cancelled|pending ⇒ noop امن — RPC صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderRowStatus = 'cancelled'
+  stubState.orderRowPaymentStatus = 'pending'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-noop-1', status: 'cancelled' })
+  assertEquals(res.status, 200)
+  assertEquals((await res.json()).noop, true)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۶۶) لغو سفارش refunded|refunded ⇒ ۴۰۹ وضعیت نهایی — RPC صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderRowStatus = 'refunded'
+  stubState.orderRowPaymentStatus = 'refunded'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-ref-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.cancelCalls, 0)
+  assertEquals(stubState.orderRowStatus, 'refunded')
+})
+
+Deno.test('۶۷) مسیر ممنوعِ پرداختی: tracking معتبر + audit + security_event ثبت می‌شود؛ پاسخ «استرداد وجه» می‌خواهد', async () => {
+  RESET()
+  stubState.orderRowStatus = 'processing'
+  stubState.orderRowPaymentStatus = 'paid'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-paid-audit', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertMatch(String(data.tracking ?? ''), /^t-[0-9a-f]{12}$/)
+  assertEquals(data.code, 'ORDER_ALREADY_PAID')
+  assertEquals(typeof data.error, 'string')
+  assertEquals(String(data.error).includes('استرداد'), true)
+  // audit ثبت شد
+  const auditHit = stubState.auditEntries.find((a) => a.action === 'order_cancel_blocked_paid_order')
+  assertEquals(!!auditHit, true)
+  assertEquals(String(auditHit?.target), 'o-paid-audit')
+  // security_event ثبت شد
+  const secHit = stubState.securityEvents.find((s) => s.event_type === 'order_cancel_blocked_paid_order')
+  assertEquals(!!secHit, true)
+})
+
+Deno.test('۶۸) status=shipped + payment_status=paid ⇒ لغو همچنان ۴۰۹ پرداختی (گارد مالی پیش از منطق ناسازگاری اقلام)؛ refunded|pending نیز ۴۰۹ است', async () => {
+  RESET()
+  stubState.orderRowStatus = 'shipped'
+  stubState.orderRowPaymentStatus = 'paid'
+  const r1 = await postAdmin('tok-admin1', 'update_order', { id: 'o-paid-4', status: 'cancelled' })
+  assertEquals(r1.status, 409)
+  assertEquals((await r1.json()).code, 'ORDER_ALREADY_PAID')
+  assertEquals(stubState.cancelCalls, 0)
+  RESET()
+  stubState.orderRowStatus = 'refunded'
+  stubState.orderRowPaymentStatus = 'pending'
+  const r2 = await postAdmin('tok-admin1', 'update_order', { id: 'o-ref-2', status: 'cancelled' })
+  assertEquals(r2.status, 409)
+  assertEquals(stubState.cancelCalls, 0)
 })

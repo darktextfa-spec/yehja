@@ -1476,17 +1476,28 @@ const handler = async (req: Request): Promise<Response> => {
         return json({ error: 'id and a valid operational status are required (processing, shipped, delivered, cancelled). payment status cannot be set here.' }, 400)
       }
       const oid = encodeURIComponent(String(body.id))
-      // وضعیت پیشین و «ساختار اقلام» برای گارد لغوِ سفارش‌های قدیمی خوانده می‌شود (۲ فیلد لازم برای لغو امن).
-      const prevRes = await rest('yehja_orders?select=status,data&id=eq.' + oid + '&limit=1')
+      // وضعیت پیشین (عملیاتی + مالی) و «ساختار اقلام» برای گارد لغوِ سفارش‌های قدیمی خوانده می‌شود.
+      const prevRes = await rest('yehja_orders?select=status,payment_status,data&id=eq.' + oid + '&limit=1')
       if (!prevRes.ok) throw new Error('rest failure: ' + prevRes.status)
       const prevRows = await prevRes.json()
       const prevStatus = String(prevRows?.[0]?.status ?? '')
+      const prevPaymentStatus = String(prevRows?.[0]?.payment_status ?? '')
       if (!prevStatus) return json({ error: 'order not found' }, 404)
       const target = String(body.status)
       if (target === 'cancelled') {
         // سفارش‌های نهایی: برای cancelled بی‌خطر (noop) و برای refunded ممنوع — بدون ورود به RPC و بدون ریسک برگشت موجودی
         if (prevStatus === 'cancelled') return json({ ok: true, noop: true })
         if (prevStatus === 'refunded') return json({ error: 'وضعیت این سفارش نهایی است.' }, 409)
+        // گارد وضعیت مالی: اگر «status» یا «payment_status» پرداخت‌شده باشد — حتی اگر دیگری
+        // pending باشد — لغو مستقیم ممنوع است و مسیر استرداد وجه لازم است. قبل از هر RPC و قبل
+        // از هر تغییر موجودی، پاسخ کنترل‌شده و قابل پیگیری برمی‌گردد.
+        if (prevStatus === 'paid' || prevPaymentStatus === 'paid') {
+          const t = 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+          console.error('cancel blocked: order is paid', t, String(body.id), 'status=' + prevStatus, 'payment_status=' + prevPaymentStatus)
+          try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'order_cancel_blocked_paid_order', severity: 'high', details: 'account ' + String(profile?.id ?? '') + ' cancel of order ' + String(body.id) + ' blocked: status=' + prevStatus + ' payment_status=' + prevPaymentStatus + '; tracking=' + t }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+          await audit(profile, 'order_cancel_blocked_paid_order', String(body.id), { tracking: t, status: prevStatus, payment_status: prevPaymentStatus })
+          return json({ error: 'این سفارش پرداخت‌شده است؛ لغو مستقیم ممکن نیست و مسیر استرداد وجه لازم است. (کد پیگیری: ' + t + ')', code: 'ORDER_ALREADY_PAID', tracking: t }, 409)
+        }
         // گارد سازگاری ساختار اقلام: RPC لغو (yehja_cancel_order) فقط کلید «id» اقلام را می‌خواند،
         // اما سفارش‌های قدیمی اقلام را با «productId» ذخیره کرده‌اند. هر قلم ناخوانا/قدیمی/مخلوط ⇒
         // هیچ عملیاتی که ممکن است موجودی را نادرست تغییر دهد اجرا نمی‌شود؛ پاسخ کنترل‌شده و قابل پیگیری.

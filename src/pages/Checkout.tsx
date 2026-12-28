@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   MapPin, Truck, TicketPercent, Wallet, ShieldCheck, CheckCircle2, Plus, Trash2,
   AlertTriangle, PackageCheck, Banknote, ChevronDown,
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
-import { genIdempotencyKey } from '../lib/orderApi'
-import { ensureOrderKey, clearOrderKey, fingerprintOrder, getSessionStore } from '../lib/idempotency'
+import {
+  fingerprintOrder, getSessionStore, rotateOrderKey, WebCryptoUnavailableError,
+  classifyPlaceOrderOutcome, beginOrderAttempt, finishOrderAttemptSuccess,
+  finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
+  type OrderKeyInfo,
+} from '../lib/idempotency'
 import { couponCheckRemote } from '../lib/storefrontApi'
 import { SHIPPING_METHODS, PROVINCES } from '../data/seed'
 import ProductArt from '../components/ProductArt'
@@ -31,27 +35,52 @@ export default function Checkout() {
   const [placing, setPlacing] = useState(false)
   const [note, setNote] = useState('')
 
-  // کلید idempotency + اثرانگشت مؤثره‌ها در sessionStorage ماندگار می‌شوند:
-  // Refresh صفحه کلید را از بین نمی‌برد و retry پس از پاسخ نامشخص، سفارش تکراری نمی‌سازد.
-  // دادهٔ خامِ نشانی/سبد ذخیره نمی‌شود؛ فقط هشِ اثرانگشت ماندگار است (fingerprintOrder).
+  // کلید idempotency + اثرانگشت SHA-256 در sessionStorage ماندگار می‌شوند:
+  // Refresh کلید را از بین نمی‌برد؛ اگر تلاش قبلی در وضعیت attempted/مبهم بود همان کلید حفظ می‌شود؛
+  // هیچ دادهٔ خام (نشانی/شماره/یادداشت) ذخیره نمی‌شود — فقط هش.
+  const userId = currentUser?.id ?? null
+  const selectedAddress = currentUser?.addresses.find((a) => a.id === selectedAddressId) ?? null
   const effectiveOrder = {
     items: cart.map((l) => [l.productId, l.qty]),
     shippingId,
     appliedCode,
     note: note.trim(),
     addressId: selectedAddressId,
-    addr: currentUser?.addresses.find((a) => a.id === selectedAddressId) ?? null,
+    addr: selectedAddress,
   }
-  const fingerprint = fingerprintOrder(effectiveOrder, currentUser?.id ?? null)
-  const [idemKey, setIdemKey] = useState(() => ensureOrderKey(getSessionStore(), fingerprint, currentUser?.id ?? null))
-  const fingerprintRef = useRef(fingerprint)
+  const effectiveOrderJson = JSON.stringify(effectiveOrder)
+  // آماده‌بودن: کاربر مشخص باشد و (اگر نشانی وجود دارد) نشانیِ پیش‌فرض تعیین شده باشد.
+  // قبل از آماده‌شدن، fingerprint محاسبه/ذخیره نمی‌شود و دکمهٔ ثبت فعال نمی‌شود.
+  const orderReady = !!currentUser && (currentUser.addresses.length === 0 || selectedAddressId !== '')
+  const [keyInfo, setKeyInfo] = useState<OrderKeyInfo | null>(null)
+  const [fingerprintHex, setFingerprintHex] = useState<string | null>(null)
+  const [idemUnavailable, setIdemUnavailable] = useState<string | null>(null)
+  const [awaitingAttempt, setAwaitingAttempt] = useState(false)
+
   useEffect(() => {
-    if (fingerprintRef.current === fingerprint) return
-    fingerprintRef.current = fingerprint
-    // مؤثره‌ها تغییر کرده‌اند (یا sessionStorage خالی شده): کلید قبلی دور انداخته می‌شود و
-    // برای این مؤثره‌های جدید کلید مستقل ساخته/بازیابی می‌شود.
-    setIdemKey(ensureOrderKey(getSessionStore(), fingerprint, currentUser?.id ?? null))
-  }, [fingerprint])
+    if (!orderReady) return
+    let alive = true
+    const run = async () => {
+      try {
+        const fp = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
+        const info = await restoreOrderAttempt(getSessionStore(), fp, userId)
+        if (!alive) return
+        setFingerprintHex(fp)
+        setKeyInfo(info)
+        setAwaitingAttempt(info.state === 'attempted')
+        setIdemUnavailable(null)
+      } catch (e) {
+        if (!alive) return
+        setKeyInfo(null)
+        setFingerprintHex(null)
+        setIdemUnavailable(e instanceof WebCryptoUnavailableError
+          ? e.message
+          : 'آماده‌سازی کلید ثبت سفارش ناموفق بود؛ ثبت سفارش تا رفع این مشکل در دسترس نیست.')
+      }
+    }
+    void run()
+    return () => { alive = false }
+  }, [orderReady, effectiveOrderJson, userId])
 
   const lines = useMemo(() => cart.map((l) => ({ l, p: products.find((x) => x.id === l.productId)! })).filter((x) => x.p), [cart, products])
   const subtotal = lines.reduce((s, { p, l }) => s + (p.salePrice ?? p.price) * l.qty, 0)
@@ -109,7 +138,6 @@ export default function Checkout() {
     )
   }
 
-  const selectedAddress = currentUser.addresses.find((a) => a.id === selectedAddressId) ?? null
   const addressLine = selectedAddress
     ? `${selectedAddress.province}، ${selectedAddress.city}، ${selectedAddress.line} — ${selectedAddress.receiver} — ${selectedAddress.phone}`
     : ''
@@ -145,31 +173,63 @@ export default function Checkout() {
 
   const handlePlaceOrder = async () => {
     if (placing) return
+    if (!currentUser) { toast('برای ثبت سفارش وارد حساب شوید.', 'warn'); return }
+    if (idemUnavailable || !keyInfo) { toast(idemUnavailable ?? 'در حال آماده‌سازی کلید ثبت سفارش… چند لحظه دیگر تلاش کنید.', 'warn'); return }
     if (!addressLine) { toast('ابتدا یک نشانی انتخاب یا ثبت کنید.', 'warn'); return }
     setPlacing(true)
+    const store = getSessionStore()
     try {
+      // ۱) قبل از هر ارسال، اسلات attempted ماندگار می‌شود — حتی اگر همین لحظه Refresh بشود.
+      await beginOrderAttempt(store, userId)
+      setAwaitingAttempt(true)
       const res = await completeOrder({
         addressLine,
         note: note.trim() || undefined,
         shippingMethodId: shipping.id,
         couponCode: appliedCode || undefined,
-        idempotencyKey: idemKey,
+        idempotencyKey: keyInfo.key,
       })
-      if (res.ok && res.order) {
-        // موفقیت قطعی: کلید مصرف‌شده دور انداخته می‌شود (هم در حافظه و هم در sessionStorage)
-        clearOrderKey(getSessionStore(), currentUser?.id ?? null)
-        setIdemKey(genIdempotencyKey())
+      const cls = classifyPlaceOrderOutcome(res)
+      if (cls.kind === 'success' && res.order) {
+        // موفقیت قطعی (یا deduplicated): کلید مصرف‌شده پاک می‌شود؛ سفارش بعدی کلید مستقل می‌گیرد.
+        const fp = fingerprintHex ?? await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
+        await finishOrderAttemptSuccess(store, userId, fp)
+        setAwaitingAttempt(false)
         setAppliedCode(''); setCouponInfo(null); setCouponCode('')
-        toast(`سفارش ${res.order.code} ثبت شد؛ مبلغ نهایی ${formatToman(res.order.total)} — پرداخت درب محل هنگام تحویل.`)
+        if (cls.deduplicated) {
+          toast(`این سفارش پیش‌تر ثبت شده بود (کد ${res.order.code})؛ سفارش تکراری ثبت نشد.`)
+        } else {
+          toast(`سفارش ${res.order.code} ثبت شد؛ مبلغ نهایی ${formatToman(res.order.total)} — پرداخت درب محل هنگام تحویل.`)
+        }
         navigate('/account?tab=orders')
         return
       }
-      // در پاسخ نامشخص (قطعی‌خطای سرور) یا خطای شبکه، کلید idempotency عمداً حفظ می‌شود
-      // تا تلاش مجدد سفارش تکراری نسازد. پیام خطا از سمت سرور می‌آید.
-      toast(res.error ?? 'خطا در ثبت سفارش؛ دوباره تلاش کنید.', 'warn')
+      if (cls.kind === 'ambiguous') {
+        // پاسخ دوپهلو (شبکه/تایم‌اوت/5xx): کلید حفظ می‌شود؛ با Refresh هم همان attempted بازیابی می‌شود.
+        await finishOrderAttemptAmbiguous()
+        setAwaitingAttempt(true)
+        toast(res.error ?? 'نتیجهٔ ثبت سفارش نامشخص است؛ چند لحظه دیگر دوباره تلاش کنید (سفارش تکراری ثبت نمی‌شود).', 'warn')
+        return
+      }
+      // خطای قطعی (4xx): تلاش قبلی خاتمه یافت؛ کلید تازه برای ورودی اصلاح‌شده ساخته می‌شود.
+      const fp = fingerprintHex ?? await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
+      const fresh = await finishOrderAttemptDefinitiveFailure(store, userId, fp)
+      setKeyInfo(fresh)
+      setAwaitingAttempt(false)
+      toast(res.error ?? 'خطا در ثبت سفارش', 'warn')
     } finally {
       setPlacing(false)
     }
+  }
+
+  // کنار گذاشتن صریحِ تلاش نامشخص: کاربر می‌پذیرد تلاش قبلی را دیگری ادامه نمی‌دهد؛
+  // کلید قبلی دور انداخته می‌شود و کلید مستقلِ not_attempted ساخته می‌شود.
+  const discardAttempt = async () => {
+    if (!fingerprintHex) return
+    const info = await rotateOrderKey(getSessionStore(), fingerprintHex, userId, 'not_attempted')
+    setKeyInfo(info)
+    setAwaitingAttempt(false)
+    toast('تلاش قبلی کنار گذاشته شد؛ برای این سفارش کلید جدید ساخته می‌شود.')
   }
 
   return (
@@ -313,7 +373,20 @@ export default function Checkout() {
             <div className="flex justify-between border-t border-brand-900/10 pt-2 text-[15px] font-black text-brand-950"><dt>جمع تقریبی</dt><dd>{formatToman(total)}</dd></div>
           </dl>
           <p className="mt-1.5 text-[9px] leading-4 text-brand-800/55">ارقام بالا صرفاً برآورد هستند؛ قیمت، موجودی، تخفیف، هزینهٔ ارسال و مبلغ نهایی در زمان ثبت، روی سرور محاسبه و قطعی می‌شود.</p>
-          <button onClick={handlePlaceOrder} disabled={placing} className="mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70">
+          {idemUnavailable && (
+            <div role="alert" className="mt-3 rounded-2xl border border-red-300 bg-red-50 p-3 text-[10.5px] leading-6 text-red-800">
+              <p className="font-black">ثبت سفارش در این مرورگر در دسترس نیست</p>
+              <p>{idemUnavailable}</p>
+            </div>
+          )}
+          {awaitingAttempt && !idemUnavailable && (
+            <div role="alert" className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-[10px] leading-6 text-amber-900">
+              <p className="font-black">نتیجهٔ تلاش قبلی برای ثبت سفارش نامشخص است.</p>
+              <p>سفارش ممکن است ثبت شده باشد. با «تلاش دوباره» همان کلید امن فرستاده می‌شود و سفارش تکراری ساخته نمی‌شود — حتی بعد از تازه‌کردن صفحه.</p>
+              <button onClick={discardAttempt} className="mt-1.5 rounded-xl border border-amber-400 bg-white px-3 py-1.5 font-black text-amber-900 hover:bg-amber-100">انصراف از تلاش قبلی و ساخت کلید جدید</button>
+            </div>
+          )}
+          <button onClick={handlePlaceOrder} disabled={placing || !!idemUnavailable || !keyInfo} className="mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70">
             <ShieldCheck size={19} /> {placing ? 'در حال ثبت سفارش…' : 'ثبت سفارش — پرداخت درب محل'}
           </button>
           <p className="mt-2 flex items-center justify-center gap-1 text-center text-[9px] text-brand-800/55"><AlertTriangle size={10} /> پرداخت درب محل؛ مبلغ هنگام تحویل گرفته می‌شود و سفارش تا آن زمان «در انتظار» می‌ماند.</p>
