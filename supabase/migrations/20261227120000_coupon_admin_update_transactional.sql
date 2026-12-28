@@ -154,8 +154,8 @@ BEGIN
       WHEN 'usageLimit' THEN
         IF jsonb_typeof(v_val) <> 'number' THEN RAISE EXCEPTION 'usageLimit must be a number' USING errcode = 'P0013'; END IF;
         v_num := (v_val::text)::numeric;
-        IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 1000000 THEN
-          RAISE EXCEPTION 'usageLimit must be an integer in [0, 1000000]' USING errcode = 'P0013';
+        IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 2147483647 THEN
+          RAISE EXCEPTION 'usageLimit must be an integer in [0, 2147483647]' USING errcode = 'P0013';
         END IF;
         v_apply := v_apply || jsonb_build_object('usageLimit', v_num::integer);
       WHEN 'minOrderAmount', 'maxDiscountAmount' THEN

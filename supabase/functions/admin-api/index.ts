@@ -1872,7 +1872,7 @@ const handler = async (req: Request): Promise<Response> => {
       if (exists) {
         // به‌روزرسانی اتمیک در دیتابیس (yehja_admin_update_coupon): قفل ردیف + ادغام فقط فیلدهای مدیریتی؛
         // شمارنده‌های مصرف (usedCount/usedByPhones/usedByPhoneCounts) از ردیف تازه خوانده می‌شوند — هرگز lost update نمی‌شوند.
-        const expectedUsedCount = (() => { const n = Number(exRows[0]?.data?.usedCount ?? 0); return Number.isFinite(n) && n >= 0 && n <= 1000000000 ? Math.floor(n) : null })()
+        const expectedUsedCount = (() => { const n = Number(exRows[0]?.data?.usedCount ?? 0); return Number.isFinite(n) && n >= 0 && n <= 2147483647 ? Math.floor(n) : null })()
         const fields: Record<string, unknown> = { code, title, type, value, isActive, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc, audience, phones, maxUsesPerPhone, expiresAt }
         const rpcRes = await rest('rpc/yehja_admin_update_coupon', {
           method: 'POST',

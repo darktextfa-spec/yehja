@@ -796,3 +796,17 @@ Deno.test('۳۸) مسیر واقعی handler: coupon_save (کوپن موجود) 
   const r = await postAdmin('tok-admin1', 'coupon_save', { id: 'sv-int', code: 'SVINT', type: 'percent', value: 20, title: 'x', usageLimit: 5, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 1, audience: 'all', phones: [], isActive: true, expiresAt: null })
   assertEquals(r.status, 409)
 })
+
+Deno.test('۳۹) coupon_save — شمارندهٔ بالای ۱ میلیارد (≤ int4) گارد هم‌زمانی را null نمی‌کند', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'bigcnt', code: 'BIGCNT', is_active: true, data: { type: 'percent', value: 10, title: 'مثل قدیم', usedCount: 1500000000, usedByPhones: [], usedByPhoneCounts: {} } }]
+  const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'bigcnt', code: 'BIGCNT', type: 'percent', value: 10, title: 'تازه', usageLimit: 100, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.lastCouponRpc?.p_expected_used_count, 1500000000)
+  // بالای int4 ⇒ گارد null (RPC خودش P0012 می‌دهد ⇒ ۴۰۹)
+  RESET()
+  stubState.coupons = [{ id: 'big2', code: 'BIG2', is_active: true, data: { type: 'percent', value: 10, title: 'x', usedCount: 2147483648, usedByPhones: [] } }]
+  const res2 = await postAdmin('tok-admin1', 'coupon_save', { id: 'big2', code: 'BIG2', type: 'percent', value: 10, title: 'x', usageLimit: 100, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res2.status, 409)
+  assertEquals(stubState.lastCouponRpc?.p_expected_used_count ?? null, null)
+})

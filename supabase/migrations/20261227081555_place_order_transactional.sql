@@ -620,6 +620,14 @@ BEGIN
       FROM jsonb_array_elements_text(coalesce(v_coupon_data->'usedByPhones', '[]'::jsonb)) AS t(p)
       WHERE t.p = p_customer_phone;
     END IF;
+    -- مرز کران شمارندهٔ هر شماره: اگر روی ۱٬۰۰۰٬۰۰۰ باشد، مصرف قبل از عبور رد می‌شود (fail-closed)
+    IF v_phone_count >= 1000000 THEN
+      RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
+    END IF;
+    -- مرز کران شمارندهٔ کل: اگر روی ۲٬۱۴۷٬۴۸۳٬۶۴۷ باشد، مصرف قبل از overflow رد می‌شود (fail-closed)
+    IF v_used_consume >= 2147483647 THEN
+      RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
+    END IF;
     v_phone_count := v_phone_count + 1;
     v_counts := jsonb_set(v_counts, ARRAY[p_customer_phone], to_jsonb(v_phone_count), true);
     -- آرایهٔ قدیمی فقط برای سازگاری عقب‌رو نگه داشته می‌شود (بریده به ۱۰۰۰ ورود)؛ هرگز مبنای تصمیم نیست

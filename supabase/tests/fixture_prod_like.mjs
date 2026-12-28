@@ -147,5 +147,9 @@ INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES
   -- شمارندهٔ خراب ولی بدون سقف مصرف هر شماره (maxUsesPerPhone=0) — استعلام نیز مستقل از سقف رد می‌کند
   ('cpn-zerobad', 'ZEROBAD', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":0,"usedByPhones":[],"usedByPhoneCounts":{"09121234567":-1}}'::jsonb),
   ('cpn-zerobad2', 'ZEROBAD2', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"usedByPhoneCounts":{"09121234567":2.5}}'::jsonb),
-  ('cpn-zerobad3', 'ZEROBAD3', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":0,"usedByPhones":"not-an-array","usedByPhoneCounts":{"09121234567":1}}'::jsonb);
+  ('cpn-zerobad3', 'ZEROBAD3', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":0,"usedByPhones":"not-an-array","usedByPhoneCounts":{"09121234567":1}}'::jsonb),
+  -- مرزی: شمارندهٔ هر شماره دقیقاً روی سقف کران (۱٬۰۰۰٬۰۰۰) با maxUsesPerPhone=۰ — مصرف باید قبل از عبور رد شود
+  ('cpn-bndcnt', 'BNDCNT', true, '{"type":"percent","value":10,"usedCount":999999,"minOrderAmount":0,"maxUsesPerPhone":0,"usedByPhones":[],"usedByPhoneCounts":{"09121234567":1000000}}'::jsonb),
+  -- مرزی: usedCount دقیقاً روی int4 max بدون سقف کلی (usageLimit=۰) — مصرف باید قبل از overflow رد شود
+  ('cpn-bndfull', 'BNDFULL', true, '{"type":"percent","value":10,"usedCount":2147483647,"minOrderAmount":0,"maxUsesPerPhone":0,"usedByPhones":[],"usedByPhoneCounts":{}}'::jsonb);
 `

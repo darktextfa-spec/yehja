@@ -428,6 +428,39 @@ async function main() {
     } catch (e) { placeErr = String(e.message) }
     check(`سفارش با ${code} با خطای P0002 رد شد (رفتار یکسان quote/consume)`, !!placeErr && /P0002|قابل استفاده نیست/.test(placeErr))
   }
+  // سناریوی ۶.۹-ج: مرز کران‌ها — شمارنده دقیقاً روی سقف ⇒ مصرف قبل از عبور رد می‌شود و داده دست‌نخورده می‌ماند
+  const bndQuoteA = await admin.query(`SELECT public.yehja_quote_coupon('BNDCNT', 100000, '09121234567') AS r`)
+  check('quote مرزی BNDCNT موفق است (۱٬۰۰۰٬۰۰۰ در کران مجاز)', bndQuoteA.rows[0].r?.ok === true)
+  let bndErrA = null
+  try {
+    await placeOrder(clients[2], { user: 'user-bndcnt', phone: '09121234567', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-bndcnt-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'BNDCNT' })
+  } catch (e) { bndErrA = String(e.message) }
+  check('سفارش با BNDCNT با خطای P0002 رد شد (عبور از ۱٬۰۰۰٬۰۰۰ مجاز نیست)', !!bndErrA && /P0002|قابل استفاده نیست/.test(bndErrA))
+  const bndCntRow = (await admin.query(`SELECT (data->'usedByPhoneCounts'->>'09121234567')::int AS pc, (data->>'usedCount')::int AS u FROM public.yehja_coupons WHERE code='BNDCNT'`)).rows[0]
+  check('پس از رد مرزی: شمارنده ۱٬۰۰۰٬۰۰۰ و usedCount ۹۹۹۹۹۹ دست‌نخورده ماند', bndCntRow.pc === 1000000 && bndCntRow.u === 999999)
+  // کلیدِ دیگر با مقدار کم همچنان قابل مصرف است (رد شدن فقط شمارندهٔ سقف‌دار را نشانه می‌رود)
+  const bndQuoteB = await admin.query(`SELECT public.yehja_quote_coupon('BNDCNT', 100000, '09121111111') AS r`)
+  check('برای شماره‌ای دیگر BNDCNT همچنان معتبر است', bndQuoteB.rows[0].r?.ok === true)
+  const bndQuoteFull = await admin.query(`SELECT public.yehja_quote_coupon('BNDFULL', 100000, '09121234567') AS r`)
+  check('quote مرزی BNDFULL موفق است (int4 max در کران مجاز)', bndQuoteFull.rows[0].r?.ok === true)
+  let bndErrB = null
+  try {
+    await placeOrder(clients[2], { user: 'user-bndfull', phone: '09127770009', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-bndfull-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'BNDFULL' })
+  } catch (e) { bndErrB = String(e.message) }
+  check('سفارش با BNDFULL با خطای P0002 رد شد (overflow مجاز نیست)', !!bndErrB && /P0002|قابل استفاده نیست/.test(bndErrB))
+  const bndFullRow = (await admin.query(`SELECT (data->>'usedCount')::bigint AS u FROM public.yehja_coupons WHERE code='BNDFULL'`)).rows[0]
+  check('پس از رد مرزی BNDFULL: usedCount روی ۲۱۴۷۴۸۳۶۴۷ دست‌نخورده ماند', Number(bndFullRow.u) === 2147483647)
+  // RPC مدیریتی: usageLimit=۲٬۰۰۰٬۰۰۰ (بالای یک‌میلیون ولی زیر int4) اکنون پذیرفته می‌شود؛ بالای int4 رد می‌شود
+  const adminLimitOk = await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-1', NULL, jsonb_build_object('usageLimit', 2000000)) AS r`)
+  check('RPC: usageLimit=۲٬۰۰۰٬۰۰۰ پذیرفته شد (int4)', adminLimitOk.rows[0].r?.ok === true)
+  const limitRow = (await admin.query(`SELECT (data->>'usageLimit')::bigint AS u FROM public.yehja_coupons WHERE id='cpn-1'`)).rows[0]
+  check('usageLimit ثبت‌شده برابر ۲٬۰۰۰٬۰۰۰ است', Number(limitRow.u) === 2000000)
+  await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-1', NULL, jsonb_build_object('usageLimit', 100))`)
+  let overLimitErr = null
+  try {
+    await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-1', NULL, jsonb_build_object('usageLimit', 2147483648)) AS r`)
+  } catch (e) { overLimitErr = String((e && e.code) || e.message) }
+  check('RPC: usageLimit=۲٬۱۴۷٬۴۸۳٬۶۴۸ رد شد (P0013)', !!overLimitErr && /P0013/.test(overLimitErr))
   // toggle روی کوپن با usedByPhones خراب ⇒ P0012 (عدم صفرسازی سابقه)
   let phToggleErr = null
   try {
