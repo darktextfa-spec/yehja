@@ -3,6 +3,7 @@ import { ShoppingCart, ChevronDown, Truck, StickyNote, RefreshCw, ShieldAlert } 
 import { adminApi, type RemoteOrder } from '../../lib/adminApi'
 import { cx, formatToman, toFaDigits, shamsiTime } from '../../lib/format'
 
+// همهٔ وضعیت‌ها برای نمایش/فیلتر:
 const STATUS_OPTS = [
   { value: 'pending', label: 'در انتظار پرداخت' },
   { value: 'paid', label: 'پرداخت شد' },
@@ -12,6 +13,9 @@ const STATUS_OPTS = [
   { value: 'cancelled', label: 'لغو شد' },
   { value: 'refunded', label: 'استرداد وجه' },
 ]
+// وضعیت‌های «عملیاتی» که از پنل قابل تغییرند — وضعیت مالی (paid/refunded) هرگز از اینجا ثبت نمی‌شود.
+const OPERATIONAL_OPTS = STATUS_OPTS.filter((s) => ['processing', 'shipped', 'delivered', 'cancelled'].includes(s.value))
+const FINAL_STATUSES = ['cancelled', 'refunded']
 const statusLabel = (s: string) => STATUS_OPTS.find((x) => x.value === s)?.label ?? s
 
 export default function OrdersAdmin() {
@@ -116,10 +120,12 @@ export default function OrdersAdmin() {
                   {o.data?.note && <p><b>یادداشت مشتری:</b> {o.data.note}</p>}
                 </div>
                 <div className="space-y-2">
-                  <label className="block text-[9.5px] font-black text-brand-800/70">تغییر وضعیت
-                    <select value={o.status} disabled={busyId === o.id} onChange={(e) => changeStatus(o, e.target.value)} className="mt-0.5 h-10 w-full rounded-xl border border-brand-900/15 bg-cream px-2 text-[11px] outline-none focus:border-saffron-500">
-                      {STATUS_OPTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  <label className="block text-[9.5px] font-black text-brand-800/70">تغییر وضعیت عملیاتی
+                    <select value={o.status} disabled={busyId === o.id || FINAL_STATUSES.includes(o.status)} onChange={(e) => changeStatus(o, e.target.value)} className="mt-0.5 h-10 w-full rounded-xl border border-brand-900/15 bg-cream px-2 text-[11px] outline-none focus:border-saffron-500 disabled:opacity-50">
+                      {!OPERATIONAL_OPTS.some((s) => s.value === o.status) && <option value={o.status} disabled>{statusLabel(o.status)} (وضعیت فعلی)</option>}
+                      {OPERATIONAL_OPTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                     </select>
+                    <span className="mt-1 block text-[8.5px] font-medium leading-4 text-brand-800/55">وضعیت پرداخت فقط از مسیر تأیید سروری ثبت می‌شود و از این فرم قابل تغییر نیست. لغو سفارش تراکنشی است و برای سفارش‌های پرداخت‌شده ممکن نیست.</span>
                   </label>
                   <label className="block text-[9.5px] font-black text-brand-800/70"><Truck size={11} className="inline" /> کد رهگیری پستی
                     <div className="mt-0.5 flex gap-1.5">

@@ -925,12 +925,14 @@ const handler = async (req: Request): Promise<Response> => {
       const pRes = await rest('yehja_products?select=id&id=eq.' + encodeURIComponent(productId) + '&limit=1')
       const pRows = pRes.ok ? await pRes.json() : []
       if (pRows.length !== 1) return json({ error: 'این محصول پیدا نشد.' }, 404)
-      // راستی‌آزمایی خرید: سفارش‌های غیرلغو این شماره که شامل این محصول هستند
+      // راستی‌آزمایی خرید: فقط «تحویل قطعی» (status=delivered) مالکیت قطعی را اثبات می‌کند.
+      // سفارش pending / processing / shipped / cancelled / refunded خرید تأییدشده نیست؛
+      // وضعیت پرداخت از هیچ مسیر سروری قابل اتکا تنظیم نمی‌شود، پس مبنا فقط delivered است.
       let verifiedPurchase = false
       try {
-        const oRes = await rest('yehja_orders?select=data&customer_phone=eq.' + encodeURIComponent(phone) + '&status=not.in.(cancelled,refunded)&order=created_at.desc&limit=50')
+        const oRes = await rest('yehja_orders?select=data&customer_phone=eq.' + encodeURIComponent(phone) + '&status=eq.delivered&order=created_at.desc&limit=50')
         const orders = (oRes.ok ? await oRes.json() : []) as { data: Record<string, unknown> | null }[]
-        verifiedPurchase = orders.some((o) => Array.isArray(o?.data?.items) && (o.data!.items as { id?: unknown }[]).some((it) => String(it?.id ?? '') === productId))
+        verifiedPurchase = orders.some((o) => Array.isArray(o?.data?.items) && (o.data!.items as Record<string, unknown>[]).some((it) => String(it?.id ?? '') === productId || String(it?.productId ?? '') === productId))
       } catch (e) { console.error('verified purchase check failed', e) }
       const displayName = maskDisplayName(String(profile.first_name || profile.last_name ? (String(profile.first_name ?? '') + ' ' + String(profile.last_name ?? '')).trim() : String(profile.name ?? '')))
       const row = {
@@ -1455,19 +1457,53 @@ const handler = async (req: Request): Promise<Response> => {
 
     if (req.method === 'POST' && action === 'update_order') {
       const body = await req.json().catch(() => ({}))
-      const allowed = ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded']
-      if (!body?.id || !allowed.includes(body?.status)) return json({ error: 'id and a valid status are required' }, 400)
-      if (!isAdmin && !['processing', 'shipped', 'delivered'].includes(String(body.status))) {
-        return json({ error: 'forbidden: seller can only set processing, shipped or delivered' }, 403)
+      // وضعیت «عملیاتی» سفارش: فقط همین‌ها از این مسیر قابل ثبت‌اند.
+      // وضعیت مالی سفارش (paid / refunded / payment_status) هرگز از مرورگر یا این endpoint ثبت نمی‌شود:
+      //  - «paid» فقط از مسیر تأیید معتبر پرداخت سروری قابل ثبت است (هنوز وجود ندارد ⇒ ممنوع است)؛
+      //  - «refunded» فقط پس از تأیید واقعیِ استرداد وجه قابل ثبت است (هنوز وجود ندارد ⇒ ممنوع)؛
+      //  - بازگشت به «pending» مجاز نیست.
+      const allowed = ['processing', 'shipped', 'delivered', 'cancelled']
+      if (!body?.id || !allowed.includes(body?.status)) {
+        return json({ error: 'id and a valid operational status are required (processing, shipped, delivered, cancelled). payment status cannot be set here.' }, 400)
       }
       const oid = encodeURIComponent(String(body.id))
-      const prevRes = await rest('yehja_orders?select=status&id=eq.' + oid + '&limit=1')
+      // وضعیت پیشین و «ساختار اقلام» برای گارد لغوِ سفارش‌های قدیمی خوانده می‌شود (۲ فیلد لازم برای لغو امن).
+      const prevRes = await rest('yehja_orders?select=status,data&id=eq.' + oid + '&limit=1')
       if (!prevRes.ok) throw new Error('rest failure: ' + prevRes.status)
       const prevRows = await prevRes.json()
       const prevStatus = String(prevRows?.[0]?.status ?? '')
       if (!prevStatus) return json({ error: 'order not found' }, 404)
       const target = String(body.status)
       if (target === 'cancelled') {
+        // سفارش‌های نهایی: برای cancelled بی‌خطر (noop) و برای refunded ممنوع — بدون ورود به RPC و بدون ریسک برگشت موجودی
+        if (prevStatus === 'cancelled') return json({ ok: true, noop: true })
+        if (prevStatus === 'refunded') return json({ error: 'وضعیت این سفارش نهایی است.' }, 409)
+        // گارد سازگاری ساختار اقلام: RPC لغو (yehja_cancel_order) فقط کلید «id» اقلام را می‌خواند،
+        // اما سفارش‌های قدیمی اقلام را با «productId» ذخیره کرده‌اند. هر قلم ناخوانا/قدیمی/مخلوط ⇒
+        // هیچ عملیاتی که ممکن است موجودی را نادرست تغییر دهد اجرا نمی‌شود؛ پاسخ کنترل‌شده و قابل پیگیری.
+        // (تبدیل امن سفارش‌های قدیمی: docs/LEGACY_ORDER_ITEMS_MIGRATION_PLAN.md — تا آن زمان، دستی اقدام کنید)
+        const orderData = prevRows?.[0]?.data
+        const itemsRaw = (orderData && typeof orderData === 'object' && !Array.isArray(orderData))
+          ? (orderData as Record<string, unknown>).items
+          : undefined
+        const incompatible = (() => {
+          if (orderData === null || orderData === undefined) return true   // بدون داده: ساختار ناخوانا
+          if (!Array.isArray(itemsRaw)) return true                        // items ناخوانا/غایب
+          for (const raw of itemsRaw) {
+            const it = asObj(raw)
+            const idVal = typeof it.id === 'string' && it.id.trim() ? it.id.trim() : null
+            const qtyVal = Math.floor(Number(it.qty))
+            if (!idVal || !Number.isFinite(qtyVal) || qtyVal < 1 || qtyVal > 99) return true // قدیمی (productId) / مخلوط / خراب
+          }
+          return false
+        })()
+        if (incompatible) {
+          const t = 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+          console.error('cancel blocked: legacy/incompatible order items', t, String(body.id))
+          try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'order_cancel_blocked_legacy_items', severity: 'high', details: 'account ' + String(profile?.id ?? '') + ' cancel of order ' + String(body.id) + ' blocked: legacy/mixed/unreadable items; tracking=' + t }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+          await audit(profile, 'order_cancel_blocked_legacy_items', String(body.id), { tracking: t })
+          return json({ error: 'این سفارش با ساختار قدیمی ثبت شده و برگشت خودکار موجودی برای آن ایمن نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', code: 'ORDER_ITEMS_LEGACY_INCOMPATIBLE', tracking: t }, 409)
+        }
         // لغو کاملاً تراکنشی در دیتابیس (yehja_cancel_order): قفل ردیف + بازبینی وضعیت + برگشت موجودی + سپس cancelled
         const rpcRes = await rest('rpc/yehja_cancel_order', { method: 'POST', body: JSON.stringify({ p_order_id: String(body.id) }) })
         if (!rpcRes.ok) {

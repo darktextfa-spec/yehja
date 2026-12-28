@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import { genIdempotencyKey } from '../lib/orderApi'
+import { couponCheckRemote } from '../lib/storefrontApi'
 import { SHIPPING_METHODS, PROVINCES } from '../data/seed'
 import ProductArt from '../components/ProductArt'
 import { cx, formatToman, toFaDigits, uid } from '../lib/format'
@@ -13,7 +14,7 @@ import type { Address } from '../types'
 
 export default function Checkout() {
   const {
-    currentUser, cart, products, completeOrder, saveAddresses, validateCoupon,
+    currentUser, cart, products, completeOrder, saveAddresses,
     gateways, content, toast,
   } = useApp()
   const navigate = useNavigate()
@@ -24,6 +25,8 @@ export default function Checkout() {
   const [shippingId, setShippingId] = useState(SHIPPING_METHODS[1].id)
   const [couponCode, setCouponCode] = useState('')
   const [appliedCode, setAppliedCode] = useState('')
+  const [couponInfo, setCouponInfo] = useState<{ code: string; discount: number } | null>(null)
+  const [couponBusy, setCouponBusy] = useState(false)
   const [placing, setPlacing] = useState(false)
   const [note, setNote] = useState('')
 
@@ -51,9 +54,27 @@ export default function Checkout() {
   const freeShip = subtotal >= content.freeShippingMin
   const shipping = SHIPPING_METHODS.find((s) => s.id === shippingId)!
   const shippingCost = freeShip ? 0 : shipping.cost
-  const couponResult = useMemo(() => (appliedCode ? validateCoupon(appliedCode, subtotal) : { ok: true, discount: 0 }), [appliedCode, subtotal, validateCoupon])
-  const discount = couponResult.discount
+  // «couponInfo» همیشه از پاسخِ coupon_check سرور می‌آید؛ با تغییر سبد/جمع، دوباره استعلام می‌شود.
+  // تخفیف قطعی فقط داخل RPC ثبت سفارش محاسبه می‌شود.
+  const discount = couponInfo?.discount ?? 0
   const total = Math.max(0, subtotal + shippingCost - discount)
+
+  useEffect(() => {
+    if (!appliedCode) { setCouponInfo(null); return }
+    let stale = false
+    couponCheckRemote(appliedCode, subtotal).then((res) => {
+      if (stale) return
+      if (res.ok) {
+        setCouponInfo({ code: appliedCode, discount: res.discount })
+      } else {
+        setAppliedCode('')
+        setCouponInfo(null)
+        toast(res.error || 'این کد تخفیف دیگر معتبر نیست و حذف شد.', 'warn')
+      }
+    })
+    return () => { stale = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedCode, subtotal])
 
   useEffect(() => {
     if (currentUser && !selectedAddressId) {
@@ -106,11 +127,16 @@ export default function Checkout() {
     if (selectedAddressId === id) setSelectedAddressId('')
   }
 
-  const applyCoupon = () => {
-    const res = validateCoupon(couponCode, subtotal)
-    if (!res.ok) { toast(res.error ?? 'کد نامعتبر است.', 'warn'); return }
-    setAppliedCode(couponCode.trim().toUpperCase())
-    toast(`کد تخفیف اعمال شد: ${formatToman(res.discount)} تخفیف`)
+  const applyCoupon = async () => {
+    const code = couponCode.trim().toUpperCase()
+    if (!code || couponBusy) return
+    setCouponBusy(true)
+    const res = await couponCheckRemote(code, subtotal)
+    setCouponBusy(false)
+    if (!res.ok) { toast(res.error, 'warn'); return }
+    setAppliedCode(code)
+    setCouponInfo({ code, discount: res.discount })
+    toast(`کد تخفیف اعمال شد: ${formatToman(res.discount)} تخفیف (قطعی هنگام ثبت سفارش)`)
   }
 
   const handlePlaceOrder = async () => {
@@ -128,6 +154,7 @@ export default function Checkout() {
       if (res.ok && res.order) {
         // کلید مصرف‌شده دور انداخته شد؛ سفارش تازه کلید تازه می‌خواهد.
         setIdemKey(genIdempotencyKey())
+        setAppliedCode(''); setCouponInfo(null); setCouponCode('')
         toast(`سفارش ${res.order.code} ثبت شد؛ مبلغ نهایی ${formatToman(res.order.total)} — پرداخت درب محل هنگام تحویل.`)
         navigate('/account?tab=orders')
         return
@@ -214,13 +241,13 @@ export default function Checkout() {
             {appliedCode ? (
               <div className="mt-2 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5">
                 <span className="flex items-center gap-2 text-[11.5px] font-black text-emerald-800"><CheckCircle2 size={16} /> کد <code className="rounded bg-white px-2 py-0.5 font-mono">{appliedCode}</code> اعمال شد — {formatToman(discount)} تخفیف</span>
-                <button onClick={() => { setAppliedCode(''); setCouponCode('') }} className="text-[10px] font-bold text-red-600 hover:underline">حذف کد</button>
+                <button onClick={() => { setAppliedCode(''); setCouponCode(''); setCouponInfo(null) }} className="text-[10px] font-bold text-red-600 hover:underline">حذف کد</button>
               </div>
             ) : (
               <div className="mt-2 flex gap-2">
                 <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} placeholder="مثلاً YEHJA10" dir="ltr" aria-label="کد تخفیف"
                   className="h-11 min-w-0 flex-1 rounded-2xl border border-brand-900/15 bg-cream px-4 text-left font-mono text-[12px] font-bold uppercase outline-none focus:border-saffron-500" />
-                <button onClick={applyCoupon} className="h-11 shrink-0 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800">اعمال</button>
+                <button onClick={applyCoupon} disabled={couponBusy} className="h-11 shrink-0 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800 disabled:opacity-60">{couponBusy ? '…' : 'اعمال'}</button>
               </div>
             )}
           </section>

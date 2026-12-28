@@ -73,11 +73,51 @@ export interface RemoteProduct {
 
 export interface RemoteStats { orders: number; revenue: number; products: number; pending: number }
 
+// ردیف خام کوپن از سرور: ستون‌های جدول + سند jsonb «data». شمارندهٔ مصرف (usedCount) فقط-خواندنی است.
+export interface RemoteCoupon {
+  id: string
+  code: string
+  is_active: boolean
+  data: Record<string, unknown> | null
+}
+export interface CouponSaveInput {
+  id?: string
+  code: string
+  title?: string
+  type: 'percent' | 'fixed'
+  value: number
+  minOrderAmount: number
+  maxDiscountAmount: number
+  usageLimit: number
+  maxUsesPerPhone: number
+  audience: 'all' | 'new' | 'phone'
+  phones: string[]
+  isActive: boolean
+  expiresAt: string | null
+}
+
+// ردیف دیدگاه برای پنل مدیریت (فقط admin/owner با پرمیشن reviews)
+export interface RemoteAdminReview {
+  id: string
+  product_id: string
+  status: 'pending' | 'approved' | 'rejected' | string
+  rating: number
+  data: Record<string, unknown> | null
+  created_at: string
+}
+
 export const adminApi = {
   stats: () => call<RemoteStats>('stats'),
   orders: (status?: string) => call<{ orders: RemoteOrder[] }>('orders', { limit: '100', ...(status && status !== 'all' ? { status } : {}) }),
-  updateOrder: (id: string, status: string) => call<{ ok: boolean }>('update_order', undefined, { id, status }),
+  updateOrder: (id: string, status: string) => call<{ ok: boolean; noop?: boolean }>('update_order', undefined, { id, status }),
   updateOrderData: (id: string, patch: { trackingCode?: string; note?: string }) => call<{ ok: boolean }>('update_order_data', undefined, { id, ...patch }),
   products: (q?: string) => call<{ products: RemoteProduct[] }>('products', q ? { q } : {}),
   updateProduct: (patch: Partial<RemoteProduct> & { id: string }) => call<{ ok: boolean }>('update_product', undefined, patch),
+  coupons: () => call<{ coupons: RemoteCoupon[] }>('coupons_list'),
+  couponSave: (input: CouponSaveInput) => call<{ coupon: RemoteCoupon }>('coupon_save', undefined, input),
+  couponToggle: (id: string, is_active: boolean) => call<{ coupon: RemoteCoupon }>('coupon_toggle', undefined, { id, is_active }),
+  couponDelete: (id: string) => call<{ ok: boolean }>('coupon_delete', undefined, { id }),
+  reviews: (status?: string) => call<{ reviews: RemoteAdminReview[] }>('reviews_list', status && status !== 'all' ? { status } : {}),
+  reviewSetStatus: (id: string, status: 'pending' | 'approved' | 'rejected') => call<{ review: RemoteAdminReview }>('review_set_status', undefined, { id, status }),
+  reviewDelete: (id: string) => call<{ ok: boolean }>('review_delete', undefined, { id }),
 }

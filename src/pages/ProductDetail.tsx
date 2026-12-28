@@ -5,6 +5,7 @@ import {
   PackageCheck, AlertTriangle, Link2, CheckCircle2,
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
+import { fetchPublicReviews, submitReviewRemote, type PublicReview } from '../lib/storefrontApi'
 import ProductArt from '../components/ProductArt'
 import ProductCard from '../components/ProductCard'
 import { cx, formatToman, toFaDigits, shamsi } from '../lib/format'
@@ -13,7 +14,7 @@ type Tab = 'desc' | 'specs' | 'reviews'
 
 export default function ProductDetail() {
   const { id } = useParams<{ id: string }>()
-  const { products, addToCart, toggleFavorite, favorites, currentUser, gateways, reviews, addReview, toast } = useApp()
+  const { products, addToCart, toggleFavorite, favorites, currentUser, gateways, toast } = useApp()
   const navigate = useNavigate()
   const product = products.find((p) => p.id === id)
 
@@ -21,12 +22,29 @@ export default function ProductDetail() {
   const [qty, setQty] = useState(1)
   const [reviewForm, setReviewForm] = useState({ rating: 5, title: '', body: '' })
   const [copied, setCopied] = useState(false)
+  const [publicReviews, setPublicReviews] = useState<PublicReview[]>([])
+  const [reviewsState, setReviewsState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [reviewsError, setReviewsError] = useState('')
+  const [submittingReview, setSubmittingReview] = useState(false)
 
   useEffect(() => { setQty(1); setTab('desc') }, [id])
 
+  // دیدگاه‌های تأییدشده فقط از API عمومی خوانده می‌شوند؛ چیزی از local state نمایش داده نمی‌شود.
+  useEffect(() => {
+    if (!id) return
+    let stale = false
+    setReviewsState('loading'); setReviewsError('')
+    fetchPublicReviews(id).then((res) => {
+      if (stale) return
+      if (res.ok) { setPublicReviews(res.reviews); setReviewsState('ready') }
+      else { setPublicReviews([]); setReviewsError(res.error); setReviewsState('error') }
+    })
+    return () => { stale = true }
+  }, [id])
+
   const approvedReviews = useMemo(
-    () => reviews.filter((r) => r.productId === product?.id && r.status === 'approved').sort((a, b) => b.createdAt - a.createdAt),
-    [reviews, product?.id],
+    () => [...publicReviews].sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0)),
+    [publicReviews],
   )
 
   if (!product) {
@@ -47,16 +65,19 @@ export default function ProductDetail() {
 
   const buyNow = () => { addToCart(product.id, qty); navigate('/checkout') }
 
-  const submitReview = (e: React.FormEvent) => {
+  const submitReview = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!currentUser) { toast('برای ثبت دیدگاه وارد حساب شوید.', 'warn'); return }
-    if (!reviewForm.title.trim() || !reviewForm.body.trim()) { toast('عنوان و متن دیدگاه را بنویسید.', 'warn'); return }
-    addReview({
-      id: 'r-' + Math.random().toString(36).slice(2, 9),
-      productId: product.id, userId: currentUser.id, userName: currentUser.name,
-      rating: reviewForm.rating, title: reviewForm.title.trim(), body: reviewForm.body.trim(),
-      status: 'pending', createdAt: Date.now(),
+    if (!reviewForm.title.trim() || !reviewForm.body.trim() || submittingReview) return
+    setSubmittingReview(true)
+    const res = await submitReviewRemote({
+      productId: product.id,
+      rating: reviewForm.rating,
+      title: reviewForm.title.trim(),
+      body: reviewForm.body.trim(),
     })
+    setSubmittingReview(false)
+    if (!res.ok) { toast(res.error, 'warn'); return }
     setReviewForm({ rating: 5, title: '', body: '' })
     toast('دیدگاه شما ثبت شد و پس از تأیید مدیر نمایش داده می‌شود.')
   }
@@ -175,14 +196,19 @@ export default function ProductDetail() {
             <div className="grid gap-6 lg:grid-cols-5">
               <div className="lg:col-span-3">
                 <h3 className="text-sm font-black text-brand-950">دیدگاه خریداران</h3>
-                {approvedReviews.length === 0 && <p className="mt-3 text-[11.5px] text-brand-800/60">هنوز دیدگاهی تأیید نشده است؛ اولین نفر باشید!</p>}
+                {reviewsState === 'loading' && <p className="mt-3 text-[11.5px] text-brand-800/60">در حال بارگذاری دیدگاه‌ها…</p>}
+                {reviewsState === 'error' && <p className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[10.5px] font-bold text-amber-800">دیدگاه‌ها بارگذاری نشد: {reviewsError}</p>}
+                {reviewsState === 'ready' && approvedReviews.length === 0 && <p className="mt-3 text-[11.5px] text-brand-800/60">هنوز دیدگاهی تأیید نشده است؛ اولین نفر باشید!</p>}
                 <ul className="mt-3 space-y-3">
                   {approvedReviews.map((r) => (
                     <li key={r.id} className="rounded-2xl border border-brand-900/10 bg-cream p-4">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-800 text-[13px] font-black text-saffron-300">{r.userName.charAt(0)}</span>
-                          <div><p className="text-[11.5px] font-black text-brand-950">{r.userName}</p><p className="text-[9px] text-brand-800/55">{shamsi(r.createdAt)}</p></div>
+                          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-800 text-[13px] font-black text-saffron-300">{r.userName.charAt(0) || 'ی'}</span>
+                          <div>
+                            <p className="flex items-center gap-1.5 text-[11.5px] font-black text-brand-950">{r.userName}{r.verifiedPurchase && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[8px] font-black text-emerald-700">خرید تأییدشده</span>}</p>
+                            <p className="text-[9px] text-brand-800/55">{shamsi(Date.parse(r.created_at) || Date.now())}</p>
+                          </div>
                         </div>
                         <span className="flex items-center gap-0.5 text-[11px] font-black text-amber-600">{Array.from({ length: 5 }, (_, i) => <Star key={i} size={12} fill={i < r.rating ? 'currentColor' : 'none'} strokeWidth={1.5} />)}</span>
                       </div>
@@ -205,7 +231,7 @@ export default function ProductDetail() {
                   className="mt-2 h-10 w-full rounded-xl border border-brand-900/15 bg-cream px-3 text-[12px] outline-none focus:border-saffron-500" />
                 <textarea value={reviewForm.body} onChange={(e) => setReviewForm((f) => ({ ...f, body: e.target.value }))} rows={3} placeholder="تجربه‌تان را بنویسید…" aria-label="متن دیدگاه"
                   className="mt-2 w-full rounded-xl border border-brand-900/15 bg-cream p-3 text-[12px] leading-6 outline-none focus:border-saffron-500" />
-                <button type="submit" className="mt-2 w-full rounded-2xl bg-brand-900 py-2.5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800">ثبت دیدگاه</button>
+                <button type="submit" disabled={submittingReview || !reviewForm.title.trim() || !reviewForm.body.trim()} className="mt-2 w-full rounded-2xl bg-brand-900 py-2.5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50">{submittingReview ? 'در حال ثبت…' : 'ثبت دیدگاه'}</button>
               </form>
             </div>
           )}

@@ -1,0 +1,80 @@
+# طرح‌های اصلاح Production (فقط طراحی — هیچ SQL/Schema/RLS/Trigger/Policy در این برنچ اعمال نمی‌شود)
+
+> **وضعیت:** طرح برای تصمیم مالک. اجرای هر بخش نیازمند تأیید صریح + PR جدا + بکاپ + پنجرهٔ نگهداری است.
+> **تاریخ:** ۲۰۲۶-۱۲-۰۸ — **مرتبط:** PR #3 «رفع تنقیدی»، `docs/SELLER_SCOPE_SCHEMA_PROPOSAL.md`، `docs/LEGACY_ORDER_ITEMS_MIGRATION_PLAN.md`، `docs/SUPABASE_DEPLOY_RUNBOOK.md`.
+
+---
+
+## ۱. سازگاری RPC لغو با اقلام قدیمی
+
+- **عارضه:** `yehja_cancel_order` اقلام را با کلید `id` می‌خواند؛ سفارش‌های قدیمی `productId` دارند ⇒ برگشت موجودی اشتباه/ناقص/دوبل.
+- **تا این برنچ (پیاده‌شده):** گارد fail-closed در مسیر `update_order` قبل از RPC (§۱ `LEGACY_ORDER_ITEMS_MIGRATION_PLAN.md`): هر قلم ناخوانا/قدیمی/مخلوط ⇒ `409 ORDER_ITEMS_LEGACY_INCOMPATIBLE` + `tracking` + آدیت، **بدون صدا زدن RPC**؛ سفارشِ قبلاً `cancelled` ⇒ `noop` امن؛ `refunded` ⇒ `409`.
+- **اصلاح نهایی (آینده، نیازمند تأیید):** (الف) مهاجرت اقلام طبق `LEGACY_ORDER_ITEMS_MIGRATION_PLAN.md`؛ یا (ب) تغییر تابع `yehja_cancel_order` به‌طوری که `coalesce(item->>'id', item->>'productId')` بخواند + اعتبارسنجی عمیق‌تر داخل تابع (qty معتبر، محصول موجود)؛ هر دو گزینه Schema/Function change‌اند و اینجا **اجرا نمی‌شوند**.
+- **ریسک عدم اصلاح:** لغو سفارش‌های قدیمی با برگشت ناقص موجودی (oversell) یا بلاک ماندنِ لغو بدون مسیر جبران خودکار — هر دو امروز با گارد + پیام پیگیری انسانی مدیریت می‌شوند.
+
+## ۲. اصلاح نهایی Trigger قدیمی موجودی (`yehja_orders_decrement_stock` → `yehja_decrement_stock()`)
+
+- **وضعیت واقعی (راستی‌آزمایی‌شده در migration):** Trigger `AFTER INSERT` روی `yehja_orders` فقط اقلام `productId` را کسر می‌کند ⇒ روی سفارش‌های جدید (کلید `id`) **no-op** است؛ روی سفارش‌های قدیمی با `INSERT` دستی، کسر تکراری با منطق اپ ممکن است.
+- **راهکار نهایی:** (الف) پس از مهاجرت کلید اقلام و بعد از یک بازهٔ مشاهده (چند هفته) بدون خطا، Trigger را **DROP** کنید: `DROP TRIGGER IF EXISTS yehja_orders_decrement_stock ON public.yehja_orders;` — و سپس تابع `public.yehja_decrement_stock()` را در release بعدی حذف کنید؛ **یا** (ب) اگر Trigger باید بماند: بازنویس تابع با `coalesce(item->>'id', item->>'productId')` و `SET search_path = ''` (امضا و RETURNS trigger حفظ شود).
+- **چرا فعلاً نه:** DROP/CREATE Trigger و تغییر Function همگی **Schema change** هستند؛ ممنوع تا تأیید صریح. میانه‌ی کار، migration جایگرین (`20261227081555…`) تابع را فقط از نظر امنیتی (search_path) سخت‌گیر کرده و رفتار را دست‌نخورده نگه داشته است.
+- **راستی‌آزمایی پس از اجرا:** شمارش `yehja_products.stock` قبل/بعد سفارش آزمایشی روی بستر دورریختنی (`race_place_order_local.mjs`) — انتظار: فقط RPC کسر می‌کند؛ Trigger no-op یا حذف‌شده.
+- **ریسک عدم اصلاح:** هیچ دوبار-کسریِ فعالی روی مسیر سفارش جدید وجود ندارد، ولی یک مسیر قدیمی (INSERT مستقیم با productId) می‌تواند موجودی را بدون هماهنگی کمرنگ/دوبار کند و تشخیصش سخت است.
+
+## ۳. fail-closed مخاطب `phone` در اعتبارسنجی SQL کوپن (`yehja_quote_coupon`)
+
+- **عارضه (در migration `20261227081555…`):** شاخهٔ `audience = 'phone'` فقط وقتی اعمال می‌شود که `phones` **غیرخالی** باشد:
+  `IF jsonb_array_length(v_phones) > 0 AND NOT (v_phones @> to_jsonb(p_phone))` ⇒ با `phones = []` یا نبود/خراب‌بودن `phones`، **هر کسی** کوپن «شمارهٔ خاص» را مصرف می‌کند (fail-open).
+- **راهکار (پس از تأیید):** شاخهٔ phone باید fail-closed شود:
+  ```sql
+  ELSIF v_audience = 'phone' THEN
+    v_phones := CASE WHEN jsonb_typeof(v_cd->'phones') = 'array' THEN v_cd->'phones' ELSE NULL END;
+    IF v_phones IS NULL OR jsonb_array_length(v_phones) = 0 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف برای این شماره صادر نشده است.');
+    END IF;
+    IF NOT (v_phones @> to_jsonb(p_phone)) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.');
+    END IF;
+  END IF;
+  ```
+  (هم‌راستا با گارد Edge که برای audience=phone حداقل یک شمارهٔ معتبر می‌خواهد.)
+- **چرا فعلاً نه:** تغییر Function = Schema change. تست‌های کوپن موجود (couponQuote با phones خراب) تا سطح Edge پوشش می‌دهند؛ تهی‌سازی واقعی SQL فقط با migration جدید ممکن است.
+- **ریسک عدم اصلاح:** سوءاستفاده از کوپن‌های تک‌شماره‌ای توسط افراد خارج از لیست (خسارت مالی محدود به سقف کوپن).
+
+## ۴. append اتمیک پاسخ‌های تیکت و جلوگیری از Lost Update
+
+- **عارضه:** `ticket_reply` / `ticket_admin_reply` به‌صورت «خواندن `data.replies` → push در کلاینت → `PATCH data` با CAS روی `status` پایان‌باز» عمل می‌کنند. دو پاسخ هم‌زمان (کاربر/پشتیبان) می‌توانند یکی را گم کنند (read-modify-write بدون قفل روی `data`).
+- **راهکار (نیازمند تأیید — Function/Schema):**
+  - یا RPC `yehja_ticket_append_reply(p_ticket_id, p_from, p_body text, p_at bigint)` که با `SELECT … FOR UPDATE` روی ردیف تیکت، آرایه را داخل دیتابیس append می‌کند و `status` را با قواعد ثابت (`open`/`answered`) تنظیم می‌کند؛
+  - یا جدول `yehja_ticket_replies` (id، ticket_id FK، from_role، body، created_at) + نمای تجمیعی — مهاجرت از `data.replies` با اسکریپت یک‌باره؛
+  - در هر دو حالت: شمارندهٔ پاسخ برای تشخیص gap و `updated_at` سمت سرور (نه کلاینت).
+- **چرا فعلاً نه:** نیازمند Function/Table جدید = Schema change؛ تا آن زمان، پاسخ‌ها با همان CAS فعلی کار می‌کنند و صرفاً «احتمال از دست رفتن پاسخ هم‌زمان» باقی می‌ماند (پیام خطای 409 به‌جای سکوت).
+- **ریسک عدم اصلاح:** از دست رفتن یک پاسخ در رقابت کاربر/پشتیبان؛ دادهٔ تیکت ناسازگار (غیرقابل‌اتکا برای SLA).
+
+## ۵. سیاست RLS و مجوزهای نهایی فروشنده (خلاصه — مرجع کامل: `docs/SELLER_SCOPE_SCHEMA_PROPOSAL.md`)
+
+- **وضعیت:** وصلهٔ fail-closed در `admin-api` همهٔ مسیرهای سراسریِ seller را می‌بندد (پیاده‌شده). RLS نهایی **هنوز وجود ندارد** و عمداً لایهٔ دوم است.
+- **طرح نهایی (پس از تأیید):** `seller_id` روی `yehja_products` + Snapshot روی اقلام سفارش؛ endpointهای `seller_orders_*` با شرط مالکیت سرور-ساید (صفر ردیف ⇒ 404 یکسان)؛ RLS روی جداول seller با `USING (seller_id = (SELECT id FROM yehja_users WHERE auth_user_id = auth.uid()))` برای role‌های محدود + **بازچک Edge Function** (چون service role از RLS رد می‌شود)؛ هیچ policy مستقیمی روی `yehja_orders` برای seller؛ IDOR با تست‌های اختصاصی؛ آدیت همهٔ دسترسی‌ها.
+- **چرا فعلاً نه:** Schema/Policy/Function change همگی خارج از مجوز این مرحله‌اند.
+
+## ۶. Migration انتقال امن داده‌های فعلی (سیاست کلی)
+
+برای هر تغییر داده‌ایِ آینده (همین موارد بالا + SELLER doc):
+
+1. **بکاپ راستی‌آزمایی‌شده الزامی است** (dump یا PITR) — نسخهٔ قابل‌برگرداندن و آزمون‌شده؛ هرگز «بکاپ افتاده» بدون تست restore.
+2. **شمارنده‌های pre/post** در همان جلسه ثبت می‌شوند (legacy items، phone-audience invalids، stock consistency sample).
+3. **اجرا در تراکنش یا دسته‌های کوچک**؛ هر تناقض ⇒ `ROLLBACK` خودکار؛ هیچ `DELETE`/`UPDATE` کور.
+4. **پنجرهٔ کم‌ترافیک + مانیتoring** (Sentry/لاگ) برای ۴۸h پس از cutover.
+5. **Rollback = restore از بکاپ**؛ به همین دلیل هر migration «یک‌طرفه» باید قبل از Production روی نمونهٔ دورریختنی اجرا شود (`supabase/tests/race_place_order_local.mjs` الگوی اجرای محلی است).
+6. **PR نهایی همیشه:** diff محدود، بدون touch کردن Production در CI، merge فقط با تأیید مالک.
+
+## ۷. جمع‌بندی مجوزها
+
+| مورد | نوع تغییر | وضعیت این برنچ |
+|---|---|---|
+| گارد legacy اقلام در لغو | app/Edge (مجاز) | ✅ پیاده شد + تست |
+| جداسازی status عملیاتی/مالی + UI | app/Edge (مجاز) | ✅ پیاده شد + تست |
+| Trigger legacy موجودی | Schema/Trigger | ❌ فقط طرح (§۲) |
+| fail-closed کوپن phone در SQL | Function change | ❌ فقط طرح (§۳) |
+| append اتمیک پاسخ تیکت | Function/Table change | ❌ فقط طرح (§۴) |
+| RLS/مجوزهای نهایی seller | Policy/Schema + Edge | ❌ فقط طرح (§۵) |
+| Migration دادهٔ قدیمی | Data change | ❌ فقط طرح (§۶ و LEGACY_ORDER_ITEMS_MIGRATION_PLAN.md) |

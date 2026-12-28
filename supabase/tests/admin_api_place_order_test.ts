@@ -20,6 +20,12 @@ const stubState = {
   flipBeforePatch: null as null | (() => void),
   // دیدگاه‌های درج‌شده از طریق review_submit (برای بررسیٔ مسیرِ «دیدگاه جدید»)
   insertedReviews: [] as Record<string, unknown>[],
+  // ساختار اقلامِ سفارشِ موردنظر؛ پیش‌فرض = سفارش جدید (اقلام با کلید id)
+  orderData: null as unknown,
+  // سفارش‌هایی که برای راستی‌آزمایی خرید قطعی برگردانده می‌شوند (review_submit)
+  reviewOrders: null as null | { data: unknown; status?: string }[],
+  // آخرین بدنهٔ PATCH روی yehja_orders (برای اثبات اینکه payment_status هرگز از این مسیر نوشته نمی‌شود)
+  lastOrderPatch: null as unknown,
   // کوپن‌ها برای تست‌های coupon_check / couponQuote / coupon_save / coupon_toggle
   coupons: [] as { id: string; code: string; is_active: boolean; data: Record<string, unknown> }[],
   couponRpcCalls: 0,
@@ -234,10 +240,32 @@ function installFetchStub() {
         stubState.insertedReviews.push(row)
         return Promise.resolve(jsonRes(null, 201))
       }
+      const idFilter = qs.get('id') ?? ''
+      const idMatch = idFilter.match(/^eq\.(.+)$/)
+      if (method === 'PATCH') {
+        // review_set_status: { status, data } — ادغام status داخل data و بازگرداندن نمای PATCH شده
+        const mid = idMatch ? idMatch[1] : null
+        const idx = mid ? stubState.reviews.findIndex((x) => x.id === mid) : -1
+        if (idx < 0) return Promise.resolve(jsonRes([]))
+        let patch: Record<string, unknown> = {}
+        try { patch = JSON.parse(bodyText) as Record<string, unknown> } catch { /* خام */ }
+        const cur = stubState.reviews[idx]
+        const mergedData = { ...(cur.data ?? {}), ...((patch.data && typeof patch.data === 'object' ? patch.data : {}) as Record<string, unknown>), ...(patch.status !== undefined ? { status: patch.status } : {}) }
+        stubState.reviews[idx] = { ...cur, data: mergedData }
+        return Promise.resolve(jsonRes([{ id: cur.id, status: patch.status ?? null, data: mergedData }]))
+      }
+      if (method === 'DELETE') {
+        const mid = idMatch ? idMatch[1] : null
+        const idx = mid ? stubState.reviews.findIndex((x) => x.id === mid) : -1
+        if (idx < 0) return Promise.resolve(jsonRes([]))
+        const [removed] = stubState.reviews.splice(idx, 1)
+        return Promise.resolve(jsonRes([{ id: removed.id }]))
+      }
       const select = qs.get('select') ?? ''
       const productFilter = qs.get('product_id') ?? ''
       const statusFilter = qs.get('status') ?? ''
       let rows = stubState.reviews
+      if (idMatch) rows = rows.filter((r) => r.id === idMatch[1])
       const pm = productFilter.match(/^eq\.(.+)$/)
       if (pm) rows = rows.filter((r) => r.product_id === pm[1])
       void select
@@ -246,6 +274,7 @@ function installFetchStub() {
     }
     if (path === '/rest/v1/yehja_orders') {
       if (method === 'PATCH') {
+        try { stubState.lastOrderPatch = JSON.parse(bodyText) } catch { stubState.lastOrderPatch = null }
         if (stubState.flipBeforePatch) { const f = stubState.flipBeforePatch; stubState.flipBeforePatch = null; f() }
         // مقایسه-و-تنظیم: status=eq.<prev> باید با سطر فعلی جور باشد؛ وگرنه ۰ ردیف (رقابت باخت)
         const m = (qs.get('status') ?? '').match(/^eq\.(.+)$/)
@@ -258,7 +287,15 @@ function installFetchStub() {
         return Promise.resolve(jsonRes([]))
       }
       const select = qs.get('select') ?? ''
-      if (select.includes('status') && qs.get('id')) return Promise.resolve(jsonRes([{ status: stubState.orderRowStatus }]))
+      // کوئری «راستی‌آزمایی خرید قطعی» از review_submit: select شامل data + فیلتر customer_phone (+ status)
+      if (qs.get('customer_phone') && select.includes('data')) {
+        const statusFilter = qs.get('status') ?? ''
+        const eqMatch = statusFilter.match(/^eq\.(.+)$/)
+        const rows = (stubState.reviewOrders ?? []).filter((r) => (eqMatch ? String(r.status ?? '') === eqMatch[1] : true))
+        return Promise.resolve(jsonRes(rows))
+      }
+      // خواندن وضعیت + ساختار اقلام برای لغو/تغییر وضعیت (لغو و verified-purchase والد همند؛ والد همواره تابع data می‌خواند)
+      if (select.includes('status') && qs.get('id')) return Promise.resolve(jsonRes([{ status: stubState.orderRowStatus, data: stubState.orderData }]))
       // فقط برای بررسیِ سفارش اول (کد خوشامدگویی)
       return Promise.resolve(jsonRes([]))
     }
@@ -286,6 +323,9 @@ const RESET = () => {
   stubState.reviews = []
   stubState.flipBeforePatch = null
   stubState.insertedReviews = []
+  stubState.orderData = { items: [{ id: 'prod-1', title: 'محصول تست', qty: 2, unitPrice: 100000 }] }
+  stubState.reviewOrders = null
+  stubState.lastOrderPatch = null
   stubState.coupons = []
   stubState.couponRpcCalls = 0
   stubState.lastCouponRpc = null
@@ -945,4 +985,220 @@ Deno.test('۲۹) seller با دسترسی دستی روی مسیر امنِ غی
   stubState.permDocs.set('prof-21', { orders: true, products: true, products_manage: true, reports: true })
   const res = await postAdmin('tok-seller2', 'team_create', { name: 'x', phone: '09120000000' })
   assertEquals(res.status, 403)
+})
+
+// ---------- بخش «سازگاری سفارش‌های قدیمی و جدید» — لغو امن + جداسازی وضعیت عملیاتی از مالی ----------
+
+const postReview = (tok: string, body: unknown) =>
+  handler(new Request('https://stub.invalid/functions/v1/admin-api?action=review_submit', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }))
+const reviewBody = { productId: 'p-1', rating: 5, title: 'عالی بود', body: 'از خرید راضی‌ام.' }
+
+Deno.test('۳۰) لغو سفارش قدیمی (اقلام با «productId») ⇒ ۴۰۹ کنترل‌شده + کد پیگیری؛ RPC لغو اصلاً صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderData = { items: [{ productId: 'prod-1', title: 'کالای قدیمی', qty: 2, unitPrice: 100000 }] }
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-legacy', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(data.code, 'ORDER_ITEMS_LEGACY_INCOMPATIBLE')
+  assertEquals(typeof data.tracking, 'string')
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۳۱) لغو سفارش با ساختار مخلوط (یک قلم «id» و یک قلم «productId») ⇒ ۴۰۹؛ هیچ موجودی‌ای برنمی‌گردد', async () => {
+  RESET()
+  stubState.orderData = { items: [{ id: 'prod-1', qty: 1 }, { productId: 'prod-2', qty: 1 }] }
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-mixed', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۳۲) لغو سفارش با قلم خراب (id خالی و qty=صفر) ⇒ ۴۰۹؛ RPC صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderData = { items: [{ id: '', qty: 0 }] }
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-broken', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۳۳) لغو سفارش بدون «items» در data ⇒ ۴۰۹ کنترل‌شده؛ RPC صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderData = { shippingCost: 0 }
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-noitems', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۳۴) لغو سفارش جدید با «items: []» (خالی) ⇒ لغو مجاز است (هیچ موجودی‌ای برای برگشت نیست)', async () => {
+  RESET()
+  stubState.orderData = { items: [] }
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-empty', status: 'cancelled' })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.cancelCalls, 1)
+})
+
+Deno.test('۳۵) لغو سفارشِ قبلاً cancelled ⇒ noop بدون صدا زدن RPC (بدون برگشت دوبارهٔ موجودی)', async () => {
+  RESET()
+  stubState.orderRowStatus = 'cancelled'
+  stubState.orderData = { items: [{ productId: 'prod-1', qty: 1 }] } // حتی با اقلام قدیمی هم بی‌خطر است چون RPC اجرا نمی‌شود
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.noop, true)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۳۶) لغو سفارش refunded ⇒ ۴۰۹ نهایی؛ RPC صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderRowStatus = 'refunded'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۳۷) وضعیت «paid» به‌عنوان هدف از update_order پذیرفته نمی‌شود ⇒ ۴۰۰ (فقط مسیر تأیید سروری پرداخت می‌تواند ثبتش کند)', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'paid' })
+  assertEquals(res.status, 400)
+  assertEquals(stubState.lastOrderPatch, null)
+})
+
+Deno.test('۳۸) وضعیت «refunded» به‌عنوان هدف از update_order پذیرفته نمی‌شود ⇒ ۴۰۰ (فقط پس از تأیید واقعیِ استرداد)', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'refunded' })
+  assertEquals(res.status, 400)
+  assertEquals(stubState.lastOrderPatch, null)
+})
+
+Deno.test('۳۹) بازگشت به «pending» از update_order پذیرفته نمی‌شود ⇒ ۴۰۰', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'pending' })
+  assertEquals(res.status, 400)
+  assertEquals(stubState.lastOrderPatch, null)
+})
+
+Deno.test('۴۰) سفارش paid (وضعیت مالی) به processing می‌رود ⇒ ۲۰۰ (وضعیت عملیاتی مستقل است)', async () => {
+  RESET()
+  stubState.orderRowStatus = 'paid'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'processing' })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.orderRowStatus, 'processing')
+})
+
+Deno.test('۴۱) تلاش برای لغو سفارش paid ⇒ RPC خطای P0009 ⇒ ۴۰۹ با پیام استرداد؛ موجودی برنمی‌گردد', async () => {
+  RESET()
+  stubState.orderRowStatus = 'paid'
+  stubState.cancelMode = 'p0009'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(String(data.error).includes('استرداد'), true)
+})
+
+Deno.test('۴۲) بدنهٔ PATCH ثبت وضعیت هرگز payment_status و مقدار paid/refunded را حمل نمی‌کند', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'processing' })
+  assertEquals(res.status, 200)
+  const patch = stubState.lastOrderPatch as Record<string, unknown> | null
+  if (!patch) throw new Error('هیچ PATCHی ثبت نشد')
+  assertEquals('payment_status' in patch, false)
+  assertEquals('payment_provider' in patch, false)
+  const raw = JSON.stringify(patch)
+  assertEquals(raw.includes('payment_status'), false)
+  assertEquals(raw.includes('"paid"'), false)
+  assertEquals(raw.includes('"refunded"'), false)
+})
+
+Deno.test('۴۳) سفارش refunded (وضعیت نهایی) به processing نمی‌رود ⇒ ۴۰۹', async () => {
+  RESET()
+  stubState.orderRowStatus = 'refunded'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'processing' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.orderRowStatus, 'refunded')
+})
+
+Deno.test('۴۴) review_submit با سفارش «delivered» که شامل محصول است ⇒ verifiedPurchase=true ثبت می‌شود', async () => {
+  RESET()
+  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'delivered' }]
+  const res = await postReview('tok-user1', reviewBody)
+  assertEquals(res.status, 200)
+  assertEquals(stubState.insertedReviews.length, 1)
+  assertEquals((stubState.insertedReviews[0].data as Record<string, unknown>).verifiedPurchase, true)
+})
+
+Deno.test('۴۵) review_submit با فقط سفارش «pending» ⇒ verifiedPurchase=false (pending خرید قطعی نیست)', async () => {
+  RESET()
+  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'pending' }]
+  const res = await postReview('tok-user1', reviewBody)
+  assertEquals(res.status, 200)
+  assertEquals((stubState.insertedReviews[0].data as Record<string, unknown>).verifiedPurchase, false)
+})
+
+Deno.test('۴۶) review_submit با فقط سفارش «shipped» ⇒ verifiedPurchase=false (تحویل قطعی هنوز رخ نداده)', async () => {
+  RESET()
+  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'shipped' }]
+  const res = await postReview('tok-user1', reviewBody)
+  assertEquals(res.status, 200)
+  assertEquals((stubState.insertedReviews[0].data as Record<string, unknown>).verifiedPurchase, false)
+})
+
+// ---------- بخش دیدگاه‌ها: ثبت / moderation / خروجی عمومی ----------
+
+const reviewModerate = (tok: string, body: unknown) =>
+  handler(new Request('https://stub.invalid/functions/v1/admin-api?action=review_set_status', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }))
+const reviewDelete = (tok: string, body: unknown) =>
+  handler(new Request('https://stub.invalid/functions/v1/admin-api?action=review_delete', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }))
+const seedReview = () => {
+  stubState.reviews = [{ id: 'r1', rating: 5, product_id: 'p-1', created_at: '2026-12-01T00:00:00Z', data: { title: 't', body: 'b', userName: 'علی رضایی محمدی', userId: 'prof-1', verifiedPurchase: false } }]
+}
+
+Deno.test('۴۷) moderation — تأیید دیدگاه: ۲۰۰ + وضعیت داخل data ادغام می‌شود؛ id ناموجود ⇒ ۴۰۴؛ وضعیت نامعتبر ⇒ ۴۰۰', async () => {
+  RESET()
+  seedReview()
+  const okRes = await reviewModerate('tok-admin1', { id: 'r1', status: 'approved' })
+  assertEquals(okRes.status, 200)
+  const okData = await okRes.json()
+  assertEquals((okData.review.data as Record<string, unknown>).status, 'approved')
+  const missing = await reviewModerate('tok-admin1', { id: 'r-nope', status: 'approved' })
+  assertEquals(missing.status, 404)
+  const bad = await reviewModerate('tok-admin1', { id: 'r1', status: 'maybe' })
+  assertEquals(bad.status, 400)
+})
+
+Deno.test('۴۸) moderation — حذف دیدگاه: ۲۰۰ و حذف از فهرست؛ شناسهٔ خالی ⇒ ۴۰۰', async () => {
+  RESET()
+  seedReview()
+  const res = await reviewDelete('tok-admin1', { id: 'r1' })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.reviews.length, 0)
+  const bad = await reviewDelete('tok-admin1', { id: '' })
+  assertEquals(bad.status, 400)
+})
+
+Deno.test('۴۹) خروجی عمومی reviews_list_public هیچ کلید هویتی خام ندارد (userId/profile) و verifiedPurchase بولی می‌ماند', async () => {
+  RESET()
+  stubState.reviews = [
+    { id: 'r1', rating: 4, product_id: 'p-1', created_at: '2026-12-02T00:00:00Z', data: { title: 't1', body: 'b1', userName: 'علی رضایی محمدی', userId: 'prof-1', phone: '09121234567', verifiedPurchase: true } },
+  ]
+  const res = await reviewsGet('p-1')
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(Array.isArray(data.reviews), true)
+  const r = data.reviews[0] as Record<string, unknown>
+  assertEquals('userId' in r, false)
+  assertEquals('phone' in r, false)
+  assertEquals('user_id' in r, false)
+  assertEquals(r.verifiedPurchase, true)
+  assertEquals(typeof r.userName, 'string')
 })
