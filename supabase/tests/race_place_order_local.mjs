@@ -25,6 +25,7 @@ const MIGRATION_PLACE = join(here, '..', 'migrations', '20261227081555_place_ord
 const MIGRATION_CANCEL = join(here, '..', 'migrations', '20261227091500_cancel_order_transactional.sql')
 const MIGRATION_TICKETS = join(here, '..', 'migrations', '20261227093000_support_tickets.sql')
 const MIGRATION_TIGHTEN = join(here, '..', 'migrations', '20261227094500_rls_tightening.sql')
+const MIGRATION_ADMIN_COUPON = join(here, '..', 'migrations', '20261227120000_coupon_admin_update_transactional.sql')
 const DB_DIR = '/tmp/yehja-race-pg-data'
 const PORT = 55444
 
@@ -92,6 +93,7 @@ async function main() {
   await admin.query(readFileSync(MIGRATION_CANCEL, 'utf8'))
   await admin.query(readFileSync(MIGRATION_TICKETS, 'utf8'))
   await admin.query(readFileSync(MIGRATION_TIGHTEN, 'utf8'))
+  await admin.query(readFileSync(MIGRATION_ADMIN_COUPON, 'utf8'))
   const idx = (await admin.query(`SELECT count(*)::int AS c FROM pg_indexes WHERE indexname='yehja_orders_user_idempotency_key'`)).rows[0].c
   const legacyGone = (await admin.query(`SELECT count(*)::int AS c FROM pg_indexes WHERE indexname='yehja_orders_idempotency_key_idx'`)).rows[0].c
   check('unique index ترکیبی ساخته شد', idx === 1)
@@ -122,6 +124,7 @@ async function main() {
     await admin.query(readFileSync(MIGRATION_CANCEL, 'utf8'))
     await admin.query(readFileSync(MIGRATION_TICKETS, 'utf8'))
     await admin.query(readFileSync(MIGRATION_TIGHTEN, 'utf8'))
+    await admin.query(readFileSync(MIGRATION_ADMIN_COUPON, 'utf8'))
   } catch (e) { reRunOk = false; log('  خطا:', String(e.message)) }
   check('اعمال دوبارهٔ هر سه Migration خطا نداد', reRunOk)
 
@@ -376,6 +379,93 @@ async function main() {
     await placeOrder(clients[2], { user: 'user-upg-3b', phone: '09121234567', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-upg3b-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'UPGD3' })
   } catch (e) { ug3b = String(e.message) }
   check('کوپن ارتقایافته در سقف ⇒ استفادهٔ بعدی رد می‌شود (P0002)', !!ug3b && /P0002|قبلاً برای این شماره/.test(ug3b))
+
+  log('== سناریوی ۶.۹: شمارنده‌های خراب کوپن ⇒ quote و consume هر دو fail-closed (رد، هرگز صفر تلقی نمی‌شوند) ==')
+  const corruptCases = [
+    ['NEGCNT', '09121234567'],   // usedByPhoneCounts[key] = -1
+    ['FLOATCNT', '09121234567'], // 2.5
+    ['STRCNT', '09121234567'],   // "abc"
+    ['OVRCNT', '09121234567'],   // 1000001 (خارج از محدوده)
+    ['OTHERBAD', '09121234567'], // کلیدِ نامربوطِ خراب (شمارهٔ دیگر) — کل map اعتبارسنجی می‌شود
+    ['MAPBAD', '09121234567'],   // usedByPhoneCounts خودش array است نه object
+    ['USEDNEG', '09129999991'],  // usedCount = -1
+    ['USEDFLOAT', '09129999992'],// usedCount = 1.5
+    ['USEDSTR', '09129999993'],  // usedCount = "abc"
+    ['USEDOVER', '09129999994'], // usedCount = 2147483649 (overflow)
+  ]
+  for (const [code, phone] of corruptCases) {
+    const q = await admin.query(`SELECT public.yehja_quote_coupon($1, 100000, $2) AS r`, [code, phone])
+    const qr = q.rows[0].r
+    check(`quote(${code}) رد می‌کند (ok:false)`, qr && qr.ok === false)
+    let placeErr = null
+    try {
+      await placeOrder(clients[0], { user: 'user-corrupt-' + code, phone, items: [{ id: 'prod-big', qty: 1 }], key: 'idem-corrupt-' + code.toLowerCase() + '-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: code })
+    } catch (e) { placeErr = String(e.message) }
+    check(`سفارش با ${code} با خطای P0002 رد شد`, !!placeErr && /P0002|قابل استفاده نیست/.test(placeErr))
+    const left = (await admin.query(`SELECT (data->>'usedCount')::text AS u, (data ? 'usedByPhoneCounts') AS has_counts FROM public.yehja_coupons WHERE code=$1`, [code])).rows[0]
+    // usedCount خراب باید دقیقاً همان مقدار خراب بماند (نه صفر)؛ شمارنده‌ها هم
+    if (code.startsWith('USE')) {
+      check(`usedCount خراب در ${code} پس از رد، دست‌نخورده ماند (نه صفر شد)`, left.u === (code === 'USEDNEG' ? '-1' : code === 'USEDFLOAT' ? '1.5' : code === 'USEDSTR' ? 'abc' : '2147483649'))
+    }
+  }
+  // سفارش موفق با کوپن سالم GOODC (۱ مصرف قبلی + شمارندهٔ ۱)
+  const goodc = await placeOrder(clients[5], { user: 'user-goodc', phone: '09121234567', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-goodc-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'GOODC' })
+  check('کوپن سالم GOODC مصرف شد (deduplicated=false)', goodc.deduplicated === false)
+  const goodcRow = (await admin.query(`SELECT (data->>'usedCount')::int AS u, (data->'usedByPhoneCounts'->>'09121234567')::int AS pc FROM public.yehja_coupons WHERE code='GOODC'`)).rows[0]
+  check('GOODC: usedCount از ۱ به ۲ و شمارنده به ۲ رسید', goodcRow.u === 2 && goodcRow.pc === 2)
+
+  log('== سناریوی ۶.۱۰: مسیر مدیریت اتمیک (yehja_admin_update_coupon) در برابر ثبت سفارش هم‌زمان ==')
+  // toggle/save با قفل ردیف + ادغام روی نسخهٔ تازه ⇒ هیچ مصرفی از دست نمی‌رود
+  const titleSet = (t) => admin.query(`SELECT public.yehja_admin_update_coupon('cpn-conc', NULL, jsonb_build_object('title', $1::text)) AS r`, [t]).then(r => r.rows[0].r)
+  const concPhone = (i) => '0912800' + String(i).padStart(4, '0')
+  const concClients = []
+  for (let i = 0; i < 6; i++) { const c = mkClient(); await c.connect(); concClients.push(c) }
+  const orderBurst = []
+  const adminBurst = []
+  for (let i = 0; i < 6; i++) {
+    orderBurst.push(placeOrder(concClients[i], { user: 'user-conc-' + i, phone: concPhone(i), items: [{ id: 'prod-big', qty: 1 }], key: 'idem-conc-' + String(i).padStart(4, '0') + '-aaaa-bbbb-cccc-dddddddddddd', coupon: 'CONCC' }).catch(e => ({ error: String(e.message) })))
+  }
+  for (let i = 0; i < 4; i++) adminBurst.push(titleSet('عنوان-هم‌زمان-' + i))
+  const concResults = await Promise.all([...orderBurst, ...adminBurst])
+  for (const c of concClients) await c.end()
+  const concErrors = concResults.filter(r => r && r.error)
+  const adminResults = concResults.slice(6)
+  const adminOk = adminResults.every(r => r && r.ok === true)
+  const concRow = (await admin.query(`SELECT (data->>'usedCount')::int AS u FROM public.yehja_coupons WHERE code='CONCC'`)).rows[0]
+  const concPhones = (await admin.query(`SELECT count(*)::int AS c FROM public.yehja_coupons c, jsonb_object_keys(coalesce(c.data->'usedByPhoneCounts', '{}'::jsonb)) WHERE c.code='CONCC'`)).rows[0].c
+  check('هیچ به‌روزرسانی مدیریتی شکست نخورد (۴/۴ ok)', adminOk)
+  check('usedCount نهایی دقیقاً ۶ است (هیچ مصرفی گم نشد)', concRow.u === 6)
+  check('همهٔ ۶ شمارنده ثبت شدند', concPhones === 6)
+  check('هیچ خطای سفارشی رخ نداد', concErrors.length === 0)
+  // شمارنده‌های مصرف همچنان صحیح‌اند و admin هیچ‌کدام را بازنویسی نکرد
+  const concCounts = (await admin.query(`SELECT jsonb_typeof(data->'usedByPhoneCounts') AS t, (SELECT coalesce(sum(value::text::int),0) FROM jsonb_each(data->'usedByPhoneCounts')) AS total FROM public.yehja_coupons WHERE code='CONCC'`)).rows[0]
+  check('مجموع شمارنده‌ها = ۶ و ساختار object است', concCounts.t === 'object' && Number(concCounts.total) === 6)
+  // گارد expected_used_count: تطبیق دقیق موفق؛ عدم تطبیق ⇒ P0011
+  const okGuard = await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-conc', $1, jsonb_build_object('maxDiscountAmount', 10000)) AS r`, [concRow.u])
+  check('expected_used_count درست ⇒ ok', okGuard.rows[0].r?.ok === true)
+  let guardErr = null
+  try {
+    await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-conc', $1, jsonb_build_object('maxDiscountAmount', 20000)) AS r`, [concRow.u + 999])
+  } catch (e) { guardErr = String(e.message) }
+  check('expected_used_count اشتباه ⇒ خطای P0011', !!guardErr && /P0011|changed concurrently/.test(guardErr))
+  // کلید مصرفی ممنوع ⇒ P0013
+  let forbiddenErr = null
+  try {
+    await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-conc', NULL, '{"usedCount": 0}'::jsonb) AS r`)
+  } catch (e) { forbiddenErr = String(e.message) }
+  check('ارسال usedCount از طرف فراخواننده ⇒ خطای P0013', !!forbiddenErr && /P0013|must not contain usage-tracking/.test(forbiddenErr))
+  // دادهٔ مصرفی خراب موجود ⇒ P0012 (toggle روی کوپن خراب)
+  let corruptErr = null
+  try {
+    await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-negcnt', NULL, '{"isActive": false}'::jsonb) AS r`)
+  } catch (e) { corruptErr = String(e.message) }
+  check('toggle روی کوپن خراب ⇒ خطای P0012 (نه صفر کردن داده)', !!corruptErr && /out of range|corrupt|P0012/.test(corruptErr))
+  // toggle روی کوپن سالم: شمارنده‌ها حفظ می‌شوند
+  const togGood = await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-goodc', NULL, '{"isActive": false}'::jsonb) AS r`)
+  check('toggle سالم ok شد', togGood.rows[0].r?.ok === true)
+  const togRow = (await admin.query(`SELECT is_active, (data->>'usedCount')::int AS u, (data->'usedByPhoneCounts'->>'09121234567')::int AS pc FROM public.yehja_coupons WHERE code='GOODC'`)).rows[0]
+  check('toggle: is_active=false و usedCount=۲ و شمارنده=۲ (حفظ شد)', togRow.is_active === false && togRow.u === 2 && togRow.pc === 2)
+  await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-goodc', NULL, '{"isActive": true}'::jsonb)`)
 
   log('== سناریوی ۷: ارسال اکسپرس نامشخص → P0003؛ بدون سفارش/بدون کسر ==')
   const stockBefore7 = (await admin.query(`SELECT stock::int AS s FROM public.yehja_products WHERE id='prod-race'`)).rows[0].s

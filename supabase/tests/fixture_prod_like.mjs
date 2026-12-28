@@ -124,5 +124,19 @@ INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES
   ('cpn-max3', 'MAX3', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb),
   ('cpn-evict', 'EVICT', true, '${EVICT_DATA}'::jsonb),
   ('cpn-upg2', 'UPGD2', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":2,"usedByPhones":["09121234567","09121234567"]}'::jsonb),
-  ('cpn-upg3', 'UPGD3', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567","09121234567"]}'::jsonb);
+  ('cpn-upg3', 'UPGD3', true, '{"type":"percent","value":10,"usedCount":2,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567","09121234567"]}'::jsonb),
+  -- کوپن‌های خراب برای سخت‌گیری fail-closed (هیچ‌کس نباید مصرف کند)
+  ('cpn-negcnt', 'NEGCNT', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567"],"usedByPhoneCounts":{"09121234567":-1}}'::jsonb),
+  ('cpn-floatcnt', 'FLOATCNT', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567"],"usedByPhoneCounts":{"09121234567":2.5}}'::jsonb),
+  ('cpn-strcnt', 'STRCNT', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567"],"usedByPhoneCounts":{"09121234567":"abc"}}'::jsonb),
+  ('cpn-ovrcnt', 'OVRCNT', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567"],"usedByPhoneCounts":{"09121234567":1000001}}'::jsonb),
+  ('cpn-otherbad', 'OTHERBAD', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09120000001","09121234567"],"usedByPhoneCounts":{"09120000001":1,"09121234567":1.5}}'::jsonb),
+  ('cpn-mapbad', 'MAPBAD', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567"],"usedByPhoneCounts":["09121234567"]}'::jsonb),
+  ('cpn-usedneg', 'USEDNEG', true, '{"type":"percent","value":10,"usedCount":-1,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb),
+  ('cpn-usedfloat', 'USEDFLOAT', true, '{"type":"percent","value":10,"usedCount":1.5,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb),
+  ('cpn-usedstr', 'USEDSTR', true, '{"type":"percent","value":10,"usedCount":"abc","minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb),
+  ('cpn-usedover', 'USEDOVER', true, '{"type":"percent","value":10,"usedCount":2147483649,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":[]}'::jsonb),
+  ('cpn-goodc', 'GOODC', true, '{"type":"percent","value":10,"usedCount":1,"minOrderAmount":0,"maxUsesPerPhone":3,"usedByPhones":["09121234567"],"usedByPhoneCounts":{"09121234567":1}}'::jsonb),
+  -- کوپن هم‌زمانی: شمارندهٔ صفر با maxUsesPerPhone بالا؛ برای اثبات عدم lost update بین سفارش و به‌روزرسانی مدیریت
+  ('cpn-conc', 'CONCC', true, '{"type":"percent","value":10,"usedCount":0,"minOrderAmount":0,"maxUsesPerPhone":50,"usedByPhones":[],"usedByPhoneCounts":{}}'::jsonb);
 `

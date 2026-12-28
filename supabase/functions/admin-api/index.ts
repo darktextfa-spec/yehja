@@ -550,6 +550,15 @@ async function findProfile(userId: string) {
   return rows1[0] ?? null
 }
 
+// سخت‌گیری fail-closed برای شمارنده‌ها/حدها: هر مقدار موجود باید typeof 'number'، صحیح، غیرمنفی و ≤ max باشد؛
+// فقط نبودنِ کلید (undefined/null/'') به پیش‌فرض می‌رسد. مقدار خراب هرگز به صفر تبدیل نمی‌شود.
+function strictCountedNumber(v: unknown, max: number, integerOnly = true): { ok: true; value: number } | { ok: false } {
+  // فقط «نبودنِ کلید» (undefined) به پیش‌فرض می‌رسد؛ کلیدِ موجود با مقدار null/''/غیرعدد خراب است (fail-closed)
+  if (v === undefined) return { ok: true, value: 0 }
+  if (typeof v !== 'number' || !Number.isFinite(v) || (integerOnly && !Number.isInteger(v)) || v < 0 || v > max) return { ok: false }
+  return { ok: true, value: v }
+}
+
 // اعتبارسنجی کوپن بدون اثر جانبی — مشترک بین place_order و coupon_check
 async function couponQuote(codeRaw: string, subtotal: number, phone: string): Promise<{ ok: true; discount: number; code: string } | { ok: false; error: string }> {
   const code = String(codeRaw || '').trim().toUpperCase()
@@ -559,10 +568,16 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
   const coupon = cRows?.[0]
   if (!coupon || coupon.is_active === false) return { ok: false, error: 'کد تخفیف نامعتبر است.' }
   const cd = asObj(coupon.data)
-  const used = Number(cd?.usedCount ?? 0) || 0
-  const limit = Number(cd?.usageLimit ?? 0) || 0
+  const usedR = strictCountedNumber(cd?.usedCount, 2147483647)
+  if (!usedR.ok) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+  const used = usedR.value
+  const limitR = strictCountedNumber(cd?.usageLimit, 2147483647)
+  if (!limitR.ok) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+  const limit = limitR.value
   if (limit > 0 && used >= limit) return { ok: false, error: 'ظرفیت این کد تخفیف تکمیل شده است.' }
-  const minOrder = Number(cd?.minOrderAmount ?? 0) || 0
+  const minOrderR = strictCountedNumber(cd?.minOrderAmount, 1000000000000, false)
+  if (!minOrderR.ok) return { ok: false, error: 'کد تخفیف نامعتبر است.' }
+  const minOrder = Math.floor(minOrderR.value)
   if (subtotal < minOrder) return { ok: false, error: 'حداقل خرید برای این کد ' + minOrder.toLocaleString('en-US') + ' تومان است.' }
   const exp = cd?.expiresAt ? Date.parse(String(cd.expiresAt)) : NaN
   if (Number.isFinite(exp) && exp < Date.now()) return { ok: false, error: 'این کد تخفیف منقضی شده است.' }
@@ -575,17 +590,33 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
     const phones = Array.isArray(cd?.phones) ? (cd.phones as unknown[]).map(String) : []
     if (phones.length > 0 && !phones.includes(phone)) return { ok: false, error: 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.' }
   }
-  const maxPerPhone = Number(cd?.maxUsesPerPhone ?? 0) || 0
+  const maxPerPhoneR = strictCountedNumber(cd?.maxUsesPerPhone, 100)
+  if (!maxPerPhoneR.ok) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+  const maxPerPhone = maxPerPhoneR.value
   if (maxPerPhone > 0) {
-    // منبع حقیقت: شمارندهٔ پایدار usedByPhoneCounts؛ اگر برای این شماره entry نباشد،
-    // از occurrenceهای آرایهٔ قدیمی usedByPhones استفاده می‌شود (همان منطق yehja_quote_coupon در migration).
-    const counts = cd?.usedByPhoneCounts && typeof cd.usedByPhoneCounts === 'object' && !Array.isArray(cd.usedByPhoneCounts)
-      ? cd.usedByPhoneCounts as Record<string, unknown>
-      : null
-    let usedByPhoneCount: number
-    if (counts && Object.prototype.hasOwnProperty.call(counts, phone)) {
-      usedByPhoneCount = Number(counts[phone] ?? 0) || 0
-    } else {
+    // منبع حقیقت: شمارندهٔ پایدار usedByPhoneCounts؛ فقط نبودنِ کلید به fallback آرایهٔ قدیمی می‌رود؛
+    // کلید/map خراب ⇒ رد به‌صورت fail-closed، هرگز صفر تلقی نمی‌شود (همان منطق yehja_quote_coupon)
+    const countsRaw = cd?.usedByPhoneCounts
+    // کلیدِ موجود با مقدار null خراب است؛ فقط undefined (نبودن کلید) مجاز به fallback است
+    const countsIsObject = !!countsRaw && typeof countsRaw === 'object' && !Array.isArray(countsRaw)
+    if (countsRaw !== undefined && !countsIsObject) {
+      return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+    }
+    let usedByPhoneCount: number | null = null
+    if (countsIsObject) {
+      const counts = countsRaw as Record<string, unknown>
+      // اعتبارسنجی کل map (fail-closed): هر مقدار باید عددِ صحیحِ غیرمنفیِ ≤ ۱٬۰۰۰٬۰۰۰ باشد
+      for (const k of Object.keys(counts)) {
+        const v = counts[k]
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1000000) {
+          return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(counts, phone)) {
+        usedByPhoneCount = counts[phone] as number
+      }
+    }
+    if (usedByPhoneCount === null) {
       const usedBy = Array.isArray(cd?.usedByPhones) ? (cd.usedByPhones as unknown[]).map(String) : []
       usedByPhoneCount = usedBy.filter((x) => x === phone).length
     }
@@ -1826,19 +1857,42 @@ const handler = async (req: Request): Promise<Response> => {
       const maxUsesPerPhone = Math.max(0, Math.min(100, Math.round(Number(body?.maxUsesPerPhone) || 0)))
       const readRes = await rest(`yehja_coupons?select=data&id=eq.${encodeURIComponent(id)}&limit=1`)
       const exRows = readRes.ok ? await readRes.json() : []
-      const usedCount = Number(exRows?.[0]?.data?.usedCount ?? 0) || 0
-      const usedByPhones = Array.isArray(exRows?.[0]?.data?.usedByPhones) ? exRows[0].data.usedByPhones : []
-      const usedByPhoneCounts = exRows?.[0]?.data?.usedByPhoneCounts && typeof exRows[0].data.usedByPhoneCounts === 'object' && !Array.isArray(exRows[0].data.usedByPhoneCounts)
-        ? exRows[0].data.usedByPhoneCounts as Record<string, number>
-        : undefined
-      const data = { id, code, type, title, value, isActive, expiresAt, usedCount, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc, audience, phones, maxUsesPerPhone, usedByPhones, ...(usedByPhoneCounts ? { usedByPhoneCounts } : {}) }
-      const res = await rest('yehja_coupons?on_conflict=id', {
+      const exists = exRows.length === 1
+      if (exists) {
+        // به‌روزرسانی اتمیک در دیتابیس (yehja_admin_update_coupon): قفل ردیف + ادغام فقط فیلدهای مدیریتی؛
+        // شمارنده‌های مصرف (usedCount/usedByPhones/usedByPhoneCounts) از ردیف تازه خوانده می‌شوند — هرگز lost update نمی‌شوند.
+        const expectedUsedCount = (() => { const n = Number(exRows[0]?.data?.usedCount ?? 0); return Number.isFinite(n) && n >= 0 && n <= 1000000000 ? Math.floor(n) : null })()
+        const fields: Record<string, unknown> = { code, title, type, value, isActive, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc, audience, phones, maxUsesPerPhone, expiresAt }
+        const rpcRes = await rest('rpc/yehja_admin_update_coupon', {
+          method: 'POST',
+          body: JSON.stringify({ p_id: id, p_expected_used_count: expectedUsedCount, p_fields: fields }),
+        })
+        if (!rpcRes.ok) {
+          const raw = await rpcRes.text().catch(() => '')
+          let codeErr = ''
+          try { codeErr = String((JSON.parse(raw) as Record<string, unknown>)?.code ?? '') } catch { /* خام */ }
+          if (codeErr === 'P0010') return json({ error: 'کوپن پیدا نشد.' }, 404)
+          if (codeErr === 'P0011') return json({ error: 'کوپن هم‌زمان توسط مسیر دیگری تغییر کرده است؛ دوباره تازه‌سازی کنید.' }, 409)
+          if (codeErr === 'P0012') return json({ error: 'دادهٔ مصرفی کوپن نامعتبر است؛ لطفاً با پشتیبانی تماس بگیرید.' }, 409)
+          if (codeErr === 'P0013') return json({ error: 'فیلد کوپن مجاز نیست یا نوع آن نادرست است.' }, 400)
+          if (codeErr === 'P0015') return json({ error: 'کد کوپن تکراری است.' }, 409)
+          throw new Error('coupon update rpc failed: ' + rpcRes.status + ' ' + raw.slice(0, 200))
+        }
+        const parsed = (await rpcRes.json().catch(() => null)) as { ok?: boolean; coupon?: Record<string, unknown> } | null
+        if (!parsed?.ok || !parsed.coupon) throw new Error('coupon update rpc returned unexpected payload')
+        await audit(profile, 'coupon_save', id, { code, type, value })
+        return json({ coupon: parsed.coupon })
+      }
+      // کوپن جدید: شمارنده‌ها صفر صریح می‌شوند؛ INSERT عادی
+      const data = { id, code, type, title, value, isActive, expiresAt, usedCount: 0, usageLimit, minOrderAmount: minOrder, maxDiscountAmount: maxDisc, audience, phones, maxUsesPerPhone, usedByPhones: [] as unknown[] }
+      const res = await rest('yehja_coupons', {
         method: 'POST',
         body: JSON.stringify({ id, code, is_active: isActive, data }),
-        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+        headers: { Prefer: 'return=representation' },
       })
       const rows = res.ok ? await res.json() : []
-      if (!res.ok || rows.length !== 1) throw new Error('coupon save failed: ' + res.status)
+      if (res.status === 409) return json({ error: 'کوپن با این شناسه از قبل وجود دارد.' }, 409)
+      if (!res.ok || rows.length !== 1) throw new Error('coupon create failed: ' + res.status)
       await audit(profile, 'coupon_save', id, { code, type, value })
       return json({ coupon: rows[0] })
     }
@@ -1846,17 +1900,25 @@ const handler = async (req: Request): Promise<Response> => {
       const body = await req.json().catch(() => ({}))
       const id = s(body?.id, 80)
       if (!id || typeof body?.is_active !== 'boolean') return json({ error: 'id and is_active required' }, 400)
-      const readRes = await rest(`yehja_coupons?select=data&id=eq.${encodeURIComponent(id)}&limit=1`)
-      const exRows = readRes.ok ? await readRes.json() : []
-      if (exRows.length !== 1) return json({ error: 'coupon not found' }, 404)
-      const data = { ...(exRows[0].data ?? {}), isActive: body.is_active }
-      const res = await rest('yehja_coupons?id=eq.' + encodeURIComponent(id), {
-        method: 'PATCH', body: JSON.stringify({ is_active: body.is_active, data }), headers: { Prefer: 'return=representation' },
+      // به‌روزرسانی اتمیک در دیتابیس (yehja_admin_update_coupon): قفل ردیف + ادغام isActive روی نسخهٔ تازه؛
+      // هیچ فیلد مصرفی از اینجا پذیرفته یا بازنویسی نمی‌شود
+      const rpcRes = await rest('rpc/yehja_admin_update_coupon', {
+        method: 'POST',
+        body: JSON.stringify({ p_id: id, p_fields: { isActive: body.is_active } }),
       })
-      const rows = res.ok ? await res.json() : []
-      if (!res.ok || rows.length !== 1) throw new Error('coupon toggle failed: ' + res.status)
+      if (!rpcRes.ok) {
+        const raw = await rpcRes.text().catch(() => '')
+        let codeErr = ''
+        try { codeErr = String((JSON.parse(raw) as Record<string, unknown>)?.code ?? '') } catch { /* خام */ }
+        if (codeErr === 'P0010') return json({ error: 'کوپن پیدا نشد.' }, 404)
+        if (codeErr === 'P0012') return json({ error: 'دادهٔ مصرفی کوپن نامعتبر است؛ لطفاً با پشتیبانی تماس بگیرید.' }, 409)
+        if (codeErr === 'P0013') return json({ error: 'فیلد کوپن مجاز نیست یا نوع آن نادرست است.' }, 400)
+        throw new Error('coupon toggle rpc failed: ' + rpcRes.status + ' ' + raw.slice(0, 200))
+      }
+      const parsed = (await rpcRes.json().catch(() => null)) as { ok?: boolean; coupon?: Record<string, unknown> } | null
+      if (!parsed?.ok || !parsed.coupon) throw new Error('coupon toggle rpc returned unexpected payload')
       await audit(profile, 'coupon_toggle', id, { is_active: body.is_active })
-      return json({ coupon: rows[0] })
+      return json({ coupon: parsed.coupon })
     }
     if (action === 'coupon_delete' && req.method === 'POST') {
       const body = await req.json().catch(() => ({}))

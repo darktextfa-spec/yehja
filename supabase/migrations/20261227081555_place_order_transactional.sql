@@ -161,6 +161,9 @@ DECLARE
   v_max_per_phone integer;
   v_used_by jsonb;
   v_count integer;
+  v_raw jsonb;
+  v_num numeric;
+  v_ok boolean;
   v_type text;
   v_val numeric;
   v_discount bigint := 0;
@@ -183,13 +186,48 @@ BEGIN
   END IF;
 
   v_cd := coalesce(v_coupon.data, '{}'::jsonb);
-  v_used := coalesce(nullif(v_cd->>'usedCount', '')::integer, 0);
-  v_limit := coalesce(nullif(v_cd->>'usageLimit', '')::integer, 0);
+  -- اعتبارسنجی سخت «usedCount»: هر مقدار موجود باید عددِ صحیحِ غیرمنفیِ ≤ ۲٬۱۴۷٬۴۸۳٬۶۴۷ باشد؛ خراب ⇒ رد
+  IF v_cd ? 'usedCount' THEN
+    IF jsonb_typeof(v_cd->'usedCount') <> 'number' THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+    END IF;
+    v_num := (v_cd->'usedCount')::text::numeric;
+    IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 2147483647 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+    END IF;
+    v_used := v_num::integer;
+  ELSE
+    v_used := 0;
+  END IF;
+  -- اعتبارسنجی «usageLimit»: فقط نبودنِ کلید یا عددِ صحیحِ غیرمنفی مجاز است؛ ۰ = بدون سقف؛ خراب ⇒ رد
+  IF v_cd ? 'usageLimit' THEN
+    IF jsonb_typeof(v_cd->'usageLimit') <> 'number' THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+    END IF;
+    v_num := (v_cd->'usageLimit')::text::numeric;
+    IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 2147483647 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+    END IF;
+    v_limit := v_num::integer;
+  ELSE
+    v_limit := 0;
+  END IF;
   IF v_limit > 0 AND v_used >= v_limit THEN
     RETURN jsonb_build_object('ok', false, 'error', 'ظرفیت این کد تخفیف تکمیل شده است.');
   END IF;
 
-  v_min := coalesce(nullif(v_cd->>'minOrderAmount', '')::bigint, 0);
+  IF v_cd ? 'minOrderAmount' THEN
+    IF jsonb_typeof(v_cd->'minOrderAmount') <> 'number' THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف نامعتبر است.');
+    END IF;
+    v_num := (v_cd->'minOrderAmount')::text::numeric;
+    IF v_num < 0 OR v_num > 1000000000000 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف نامعتبر است.');
+    END IF;
+    v_min := floor(v_num)::bigint;
+  ELSE
+    v_min := 0;
+  END IF;
   IF p_subtotal < v_min THEN
     RETURN jsonb_build_object('ok', false, 'error', 'حداقل خرید برای این کد ' || v_min::text || ' تومان است.');
   END IF;
@@ -222,12 +260,53 @@ BEGIN
     END IF;
   END IF;
 
-  v_max_per_phone := coalesce(nullif(v_cd->>'maxUsesPerPhone', '')::integer, 0);
+  IF v_cd ? 'maxUsesPerPhone' THEN
+    IF jsonb_typeof(v_cd->'maxUsesPerPhone') <> 'number' THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+    END IF;
+    v_num := (v_cd->'maxUsesPerPhone')::text::numeric;
+    IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 100 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+    END IF;
+    v_max_per_phone := v_num::integer;
+  ELSE
+    v_max_per_phone := 0;
+  END IF;
   IF v_max_per_phone > 0 THEN
-    -- منبع حقیقت: شمارندهٔ پایدار «usedByPhoneCounts»؛ اگر برای این شماره هنوز entry ندارد،
-    -- تعداد occurrenceهای آرایهٔ قدیمی «usedByPhones» مبنا قرار می‌گیرد (ارتقای کوپن‌های legacy).
+    -- منبع حقیقت: شمارندهٔ پایدار «usedByPhoneCounts»؛ فقط نبودنِ کلید به fallback آرایهٔ قدیمی می‌رود.
+    -- وجود کلید با مقدار خراب (غیرعدد/کسری/منفی/خارج از محدوده) ⇒ رد به‌صورت fail-closed، هرگز صفر تلقی نمی‌شود.
+    IF v_cd ? 'usedByPhoneCounts' AND jsonb_typeof(v_cd->'usedByPhoneCounts') <> 'object' THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+    END IF;
+    -- اعتبارسنجی کل شمارنده‌ها (fail-closed) پیش از هر تصمیمی
+    IF jsonb_typeof(v_cd->'usedByPhoneCounts') = 'object' THEN
+      FOR v_raw IN SELECT value FROM jsonb_each(v_cd->'usedByPhoneCounts') LOOP
+        IF jsonb_typeof(v_raw) <> 'number' THEN
+          RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+        END IF;
+        v_num := (v_raw::text)::numeric;
+        IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 1000000 THEN
+          RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+        END IF;
+      END LOOP;
+    END IF;
     IF jsonb_typeof(v_cd->'usedByPhoneCounts') = 'object' AND v_cd->'usedByPhoneCounts' ? p_phone THEN
-      v_count := coalesce(nullif(v_cd->'usedByPhoneCounts'->>p_phone, '')::integer, 0);
+      v_raw := v_cd->'usedByPhoneCounts'->p_phone;
+      v_ok := false;
+      IF jsonb_typeof(v_raw) = 'number' THEN
+        BEGIN
+          v_num := (v_raw::text)::numeric;
+          IF v_num = trunc(v_num) AND v_num >= 0 AND v_num <= 1000000 THEN
+            v_count := v_num::integer;
+            v_ok := true;
+          END IF;
+        EXCEPTION WHEN others THEN
+          v_ok := false;
+        END;
+      END IF;
+      IF NOT v_ok THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+      END IF;
     ELSE
       v_used_by := case when jsonb_typeof(v_cd->'usedByPhones') = 'array' then v_cd->'usedByPhones' else '[]'::jsonb END;
       SELECT count(*) INTO v_count FROM jsonb_array_elements_text(v_used_by) AS t(p) WHERE t.p = p_phone;
@@ -313,6 +392,9 @@ DECLARE
   v_coupon_data jsonb;
   v_counts jsonb;
   v_phone_count integer;
+  v_raw jsonb;
+  v_num numeric;
+  v_used_consume integer;
 BEGIN
   -- (۱) کلید: الزامی و معتبر (هم‌ردیف با اعتبارسنجی Edge)
   IF length(v_key) < 8 OR length(v_key) > 80 OR v_key !~ '^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$' THEN
@@ -484,13 +566,48 @@ BEGIN
     -- هیچ اثر کاهشی روی شمارنده ندارد.
     SELECT coalesce(data, '{}'::jsonb) INTO v_coupon_data
     FROM public.yehja_coupons WHERE code = v_coupon_code;
+    -- اعتبارسنجی سخت «usedCount» قبل از مصرف (دفاع در عمق؛ اعتبارسنجی یکسان در quote انجام شده است)
+    IF v_coupon_data ? 'usedCount' THEN
+      IF jsonb_typeof(v_coupon_data->'usedCount') <> 'number' THEN
+        RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
+      END IF;
+      v_num := (v_coupon_data->'usedCount')::text::numeric;
+      IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 2147483647 THEN
+        RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
+      END IF;
+      v_used_consume := v_num::integer;
+    ELSE
+      v_used_consume := 0;
+    END IF;
     IF jsonb_typeof(v_coupon_data->'usedByPhoneCounts') = 'object' THEN
       v_counts := v_coupon_data->'usedByPhoneCounts';
+      -- اعتبارسنجی کل شمارنده‌ها (fail-closed): هر کلید باید عددِ صحیحِ غیرمنفیِ ≤ ۱٬۰۰۰٬۰۰۰ باشد
+      FOR v_raw IN SELECT value FROM jsonb_each(v_counts) LOOP
+        IF jsonb_typeof(v_raw) <> 'number' THEN
+          RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
+        END IF;
+        v_num := (v_raw::text)::numeric;
+        IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 1000000 THEN
+          RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
+        END IF;
+      END LOOP;
+    ELSIF v_coupon_data ? 'usedByPhoneCounts' THEN
+      -- کلید موجود ولی نه object ⇒ دادهٔ خراب ⇒ fail-closed
+      RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
     ELSE
       v_counts := '{}'::jsonb;
     END IF;
     IF v_counts ? p_customer_phone THEN
-      v_phone_count := coalesce(nullif(v_counts->>p_customer_phone, '')::integer, 0);
+      -- سخت‌گیری fail-closed: فقط نبودنِ کلید به fallback آرایهٔ قدیمی می‌رود؛ کلید خراب = خطای P0002 و rollback کامل
+      v_raw := v_counts->p_customer_phone;
+      IF jsonb_typeof(v_raw) <> 'number' THEN
+        RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
+      END IF;
+      v_num := (v_raw::text)::numeric;
+      IF v_num <> trunc(v_num) OR v_num < 0 OR v_num > 1000000 THEN
+        RAISE EXCEPTION 'کد تخفیف در حال حاضر قابل استفاده نیست.' USING errcode = 'P0002';
+      END IF;
+      v_phone_count := v_num::integer;
     ELSE
       -- ارتقای کوپن legacy (بدون شمارنده): از occurrenceهای آرایهٔ قدیمی مقداردهی می‌شود
       SELECT count(*) INTO v_phone_count
@@ -516,7 +633,7 @@ BEGIN
     SET data = jsonb_set(
           jsonb_set(
             jsonb_set(coalesce(data, '{}'::jsonb), '{usedCount}',
-                      to_jsonb(coalesce(nullif(data->>'usedCount', '')::integer, 0) + 1), true),
+                      to_jsonb(v_used_consume + 1), true),
             '{usedByPhones}',
             to_jsonb(v_used_by),
             true
