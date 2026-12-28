@@ -205,6 +205,36 @@ async function removeSlotVerified(storage: IdemStore, slot: string): Promise<boo
   return after === null
 }
 
+/** نتیجهٔ بازرسیٔ read-only دو اسلات — هرگز چیزی نمی‌نویسد/حذف نمی‌کند */
+type InspectOutcome =
+  | { kind: 'empty' }
+  | { kind: 'compatible'; entry: Persisted }
+  | { kind: 'conflict'; reason: string }
+
+/**
+ * تطبیق read-only بین v2 و v3 — همان قوانین reconcile ولی بدون هیچ نوشتنی:
+ *  - هر CORRUPT ⇒ conflict
+ *  - فقط یکی معتبر ⇒ compatible با آن همان (همان view مؤثر)
+ *  - هر دو VALID: کلید یکسان + fp یکسان + state بدون عقب‌روی + draft سازگار ⇒ compatible (v3 مرجع، با draft ادغام‌شده)؛ وگرنه conflict
+ */
+async function inspectV2V3(storage: IdemStore, slot: string, legacySlot: string): Promise<InspectOutcome> {
+  const [legacyRead, v3Read] = await Promise.all([readV2(storage, legacySlot), readV3(storage, slot)])
+  if (legacyRead.status === 'CORRUPT' || v3Read.status === 'CORRUPT') return { kind: 'conflict', reason: 'corrupt slot' }
+  if (legacyRead.status === 'EMPTY') return v3Read.status === 'VALID' ? { kind: 'compatible', entry: v3Read.entry } : { kind: 'empty' }
+  if (v3Read.status === 'EMPTY') return { kind: 'compatible', entry: legacyRead.entry }
+  const le = legacyRead.entry, cu = v3Read.entry
+  if (le.key !== cu.key) return { kind: 'conflict', reason: 'key mismatch' }
+  if (le.fp !== cu.fp) return { kind: 'conflict', reason: 'fingerprint mismatch' }
+  if (STATE_RANK[cu.state] < STATE_RANK[le.state]) return { kind: 'conflict', reason: 'attempted downgraded' }
+  let draft: OrderDraft | null
+  try {
+    draft = mergeV2V3Draft(le.draft, cu.draft)
+  } catch {
+    return { kind: 'conflict', reason: 'draft mismatch' }
+  }
+  return { kind: 'compatible', entry: { ...cu, draft } }
+}
+
 const SAME_DRAFT = (a: OrderDraft | null | undefined, b: OrderDraft | null | undefined): boolean =>
   !!a && !!b && a.a === b.a && a.s === b.s && a.d === b.d && a.n === b.n
 
@@ -393,9 +423,14 @@ export async function clearOrderKeyVerified(
   userId: string | null | undefined = '',
 ): Promise<boolean> {
   if (!storage) return false
+  const slot = await slotKey(userId)
+  const legacySlot = await legacySlotKey(userId)
+  // قبل از هر حذف: هر دو اسلات خوانده و تطبیق داده می‌شوند؛ در تعارض هیچ‌کدام حذف نمی‌شوند
+  const outcome = await inspectV2V3(storage, slot, legacySlot)
+  if (outcome.kind === 'conflict') return false
   const [v2ok, v3ok] = await Promise.all([
-    removeSlotVerified(storage, await legacySlotKey(userId)),
-    removeSlotVerified(storage, await slotKey(userId)),
+    removeSlotVerified(storage, legacySlot),
+    removeSlotVerified(storage, slot),
   ])
   return v2ok && v3ok
 }
@@ -424,11 +459,23 @@ export async function peekOrderAttempt(
   userId: string | null | undefined = '',
 ): Promise<OrderKeyInfo | null> {
   if (!storage) return null
-  const [legacyRead, v3Read] = await Promise.all([readV2(storage, await legacySlotKey(userId)), readV3(storage, await slotKey(userId))])
-  if (legacyRead.status === 'CORRUPT') throw new CorruptStorageError()
-  if (v3Read.status === 'CORRUPT') throw new CorruptStorageError()
-  const effective = v3Read.status === 'VALID' ? v3Read.entry : legacyRead.status === 'VALID' ? legacyRead.entry : null
-  return effective ? toInfo(effective, true) : null
+  const slot = await slotKey(userId)
+  const legacySlot = await legacySlotKey(userId)
+  const outcome = await inspectV2V3(storage, slot, legacySlot)
+  if (outcome.kind === 'conflict') {
+    // هرگز v3 را کورکورانه انتخاب نمی‌کند — هر تعارضی fail-closed است
+    throw new CorruptStorageError('تعارض بین نسخه‌های v2/v3 اسلات تلاش سفارش؛ بررسی دستی لازم است.')
+  }
+  return outcome.kind === 'compatible' ? toInfo(outcome.entry, true) : null
+}
+
+/**
+ * فقط پاسخ‌هایی که سرور با قطعیت «سفارش ثبت نشد» را تضمین می‌کند Attempt را خاتمه می‌دهند:
+ * 400 (ورودی/اعتبارسنجی قبل از RPC)، 401/403 (احراز هویت قبل از RPC)، 409 (رد قطعی داخل تراکنش — بدون درج سفارش).
+ * 408/429/5xx و هر 4xx ناشناخته = ambiguous (Attempt حفظ می‌شود).
+ */
+export function isDefinitivePlaceOrderStatus(status: number): boolean {
+  return status === 400 || status === 401 || status === 403 || status === 409
 }
 
 /** آیا payload فعلی با fingerprintِ کلید attempted یکی است؟ */

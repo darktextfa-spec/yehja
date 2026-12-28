@@ -211,3 +211,10 @@ RPC/پاسخ:
 1. **High — خطای قطعی فقط v3 را پاک می‌کرد**: `resolveDefinitiveFailure` حالا `clearOrderKeyVerified` (هم v3 هم legacy v2) را صدا می‌زند؛ Attempt قدیمیِ مصرف‌نشده در v2 بعد از خطای قطعی زنده نمی‌ماند (S37).
 2. **High — Marker حتی با شکست پاک‌سازی Attempt پاک می‌شد**: `clearAllAttemptStateVerified` دیگر marker را پاک نمی‌کند مگر آن‌که پاک‌سازی attempt تأییدشده باشد (S38). همچنین Checkout گام ۱ بازساختاربندی شد: خواندن attempt و خواندن marker دو مسیر مستقل‌اند؛ شکست/Corruptِ attempt مانع اجرای بررسی marker نمی‌شود (marker corrupt ⇒ fail-closed کامل) (R15).
 3. **High — اعتبارسنجی عددی نوع‌ناآگاه**: همهٔ مسیرها حالا فقط `typeof x === 'number'` (+ isFinite/isInteger/دامنه) را می‌پذیرند: سبد ارسالی کاربر (P10)، اقلام/مبالغ سفارش ذخیره‌شده و canonical (P11/P12)، `mergeQtyMap`، `placedOrderFromRow` (شامل `nonNegFinite`)، پاسخ کلاینت در orderApi (`rawNum`) و معیار مشترک `serverOrderProblem`. رشتهٔ "2"/`true`/`null` هرگز به مقدار معتبر تبدیل نمی‌شوند (D8).
+
+### ۱۶-ج. اصلاحات تکمیلی ممیزی مستقل سوم (commit بعد از 8027ac9)
+
+1. **Critical — peekOrderAttempt تعارض v2/v3 را نادیده می‌گرفت**: حالا بازرسیٔ read-only مشترک `inspectV2V3` (کلید+fingerprint+state+draft) هم `peekOrderAttempt` و هم `clearOrderKeyVerified` را تغذیه می‌کند؛ هر تعارض ⇒ `CorruptStorageError`/false — هرگز v3 کورکورانه انتخاب یا حذف نمی‌شود (S39).
+2. **High — پاک‌سازی بدون بررسی تعارض**: `clearOrderKeyVerified` ابتدا هر دو اسلات را می‌خواند و تطبیق می‌دهد؛ تعارض ⇒ **هیچ‌کدام حذف نمی‌شوند**؛ سازگار ⇒ هر دو تأییدشده حذف می‌شوند (S40؛ draft ادغام‌شده در view peek بدون نوشتن — S41).
+3. **High — همهٔ خطاهای زیر ۵۰۰ قطعی فرض می‌شدند**: حالا فقط allowlist صریح **۴۰۰/۴۰۱/۴۰۳/۴۰۹** قطعی‌اند (ورودی/احراز هویت قبل از RPC یا رد قطعی داخل تراکنش بدون درج)؛ **408/429/5xx و هر 4xx ناشناخته = ambiguous** (Attempt حفظ)؛ کد `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` همچنان مستقل از هر وضعیت‌کد، «mismatch» است (`isDefinitivePlaceOrderStatus`؛ S42؛ گارد ساختاری R17).
+4. **Medium — سقف مجموع اقلام ادغام‌شده کنترل نمی‌شد**: هم در سبد ارسالی کاربر (بعد از ادغام ⇒ ۴۰۰) و هم در `mergeQtyMap` (مجموع >۹۹ ⇒ null ⇒ fail-closed) کنترل می‌شود؛ قرارداد DB (۱ تا ۹۹) در همهٔ مسیرها برقرار است (P13/P14).

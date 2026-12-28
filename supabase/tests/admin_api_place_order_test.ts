@@ -1695,3 +1695,29 @@ Deno.test('P12 سفارش قبلی با مبلغ null ذخیره‌شده ⇒ پ
   assertEquals(r2.status, 500)
   assertEquals(stubState.orders.length, 1)
 })
+
+Deno.test('P13 سبد ارسالی با اقلام تکراریِ ادغام‌شده بیش از سقف ۹۹ ⇒ ۴۰۰؛ هیچ RPCای اجرا نمی‌شود', async () => {
+  RESET()
+  const key = 'idem-test-pc13-aaaa-bbbb-cccc-dddddddddddd'
+  const body = orderBody(key)
+  body.items = [{ id: 'prod-1', qty: 60 }, { id: 'prod-1', qty: 50 }] // مجموع ۱۱۰ > ۹۹
+  const r = await post('tok-user1', body)
+  assertEquals(r.status, 400)
+  assertEquals(stubState.rpcCalls, 0)
+  assertEquals(stubState.orders.length, 0)
+})
+
+Deno.test('P14 سفارش ذخیره‌شده با اقلام ادغام‌شدهٔ بیش از ۹۹ ⇒ پیش‌بررسی ۵۰۰؛ هیچ سفارشی ساخته نمی‌شود', async () => {
+  RESET()
+  const key = 'idem-test-pc14-aaaa-bbbb-cccc-dddddddddddd'
+  await post('tok-user1', orderBody(key))
+  const prior = stubState.orders[0] as Record<string, unknown>
+  const data = prior.data as Record<string, unknown>
+  // دو خط برای همان قلم با مجموع > ۹۹ (دادهٔ خراب/دستی) — canonical باید fail-closed شود
+  ;(data.items as Record<string, unknown>[]).push({ id: 'prod-1', title: 'محصول تست', qty: 98, unitPrice: 100000 }) // مجموع ۲+۹۸=۱۰۰ > ۹۹
+  const rpcBefore = stubState.rpcCalls
+  const r2 = await post('tok-user1', orderBody(key))
+  assertEquals(r2.status, 500)
+  assertEquals(stubState.rpcCalls, rpcBefore)
+  assertEquals(stubState.orders.length, 1)
+})

@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { serverOrderProblem } from './dedupOrder'
+import { isDefinitivePlaceOrderStatus } from './idempotency'
 
 // ثبت سفارش فقط از طریق Edge Function (action=place_order) — تنها مسیر مجاز ثبت سفارش.
 // قیمت، موجودی، تخفیف و هزینهٔ ارسال فقط در سمت سرور (تراکنش yehja_place_order_transactional)
@@ -66,7 +67,8 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
   try { body = (await res.json()) as Record<string, unknown> } catch { /* پاسخ غیر JSON */ }
 
   if (!res.ok) {
-    const ambiguous = res.status >= 500
+    // فقط خطاهای allowlisted Attempt را خاتمه می‌دهند؛ 408/429/5xx/4xx ناشناخته = ambiguous (Attempt حفظ)
+    const ambiguous = !isDefinitivePlaceOrderStatus(res.status)
     const msg = typeof body?.error === 'string' && body.error.trim() ? body.error : `خطای سرور (${res.status})`
     const code = typeof body?.code === 'string' ? String(body.code) : undefined
     // IDEMPOTENCY_KEY_PAYLOAD_MISMATCH: تلاش حل‌نشده است — نه قطعی، نه ۵xx؛ کلید هرگز پاک یا عوض نمی‌شود.

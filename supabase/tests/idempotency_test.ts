@@ -7,6 +7,7 @@ import {
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
   clearOrderKeyVerified, CorruptStorageError, resolveDefinitiveFailure,
   markOrderClearPending, peekOrderClearPending, clearOrderClearPendingVerified, clearAllAttemptStateVerified,
+  isDefinitivePlaceOrderStatus,
   WebCryptoUnavailableError, OrderKeyPersistError,
 } from '../../src/lib/idempotency.ts'
 
@@ -514,12 +515,13 @@ Deno.test('S33 مهاجرت موفق اما پاک‌سازی v2 شکست می�
   assertEquals(store.getItem(legacySlot), null, 'v2 تکراری تأییدشده پاک شد')
 })
 
-Deno.test('S34 clearOrderKeyVerified هم v3 هم v2 را تأییدشده پاک می‌کند؛ شکست هرکدام ⇒ false', async () => {
+Deno.test('S34 clearOrderKeyVerified هم v3 هم v2 را تأییدشده پاک می‌کند؛ شکست حذف هرکدام ⇒ false', async () => {
   const store = memStore()
   const fp = await fingerprintOrder(baseEffective, 'prof-1')
-  await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  const info = await ensureOrderKey(store, fp, 'prof-1', baseDraft)
   const legacySlot = await legacySlotFor('prof-1')
-  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key: 'old-v2-key-123456', state: 'not_attempted', at: 1, draft: null }))
+  // v2 سازگار با v3: همان کلید و همان fp (مثل میراث مهاجرت ناموفق)
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key: info.key, state: 'not_attempted', at: 1, draft: null }))
   const v2Stuck = {
     getItem: store.getItem,
     setItem: store.setItem,
@@ -589,4 +591,84 @@ Deno.test('S38 clearAllAttemptStateVerified: اگر پاک‌سازی Attempt ش
   assertEquals(await clearAllAttemptStateVerified(broken, 'prof-1'), false)
   const marker = await peekOrderClearPending(store, 'prof-1')
   assertEquals(marker?.code, 'YHJ-KEEP', 'marker حفظ شد تا attempt واقعاً پاک نشده')
+})
+
+// ===================== افزودهٔ ممیزی مستقل #3 (Peek و Clear fail-closed + allowlist قطعی) =====================
+
+Deno.test('S39 peekOrderAttempt در هر تعارض v2/v3 (کلید/اثرانگشت/state/draft) خطا می‌دهد — هرگز کورکورانه v3 را انتخاب نمی‌کند', async () => {
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const fpOther = await fingerprintOrder({ ...baseEffective, appliedCode: 'OTHER' }, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = 'yehja-order-idem-v3:' + (await sha256Hex('slot:prof-1')).slice(0, 16)
+  const mk = (v: 2 | 3, over: Record<string, unknown>) => JSON.stringify({ v, fp, key: 'shared-key-peek-1', state: 'attempted', at: 1, draft: null, ...over })
+  const cases: Array<[string, string, string]> = [
+    ['کلید متفاوت', mk(2, { key: 'other-key-1234567890' }), mk(3, {})],
+    ['اثرانگشت متفاوت', mk(2, { fp: fpOther }), mk(3, {})],
+    ['عقب‌روی attempted→not_attempted', mk(2, { state: 'attempted' }), mk(3, { state: 'not_attempted' })],
+    ['draft متفاوت', mk(2, { draft: { a: 'SAVE10', s: 's1', d: 'd1', n: 'الف' } }), mk(3, { draft: { a: 'SAVE10', s: 's1', d: 'd1', n: 'ب' } })],
+  ]
+  for (const [label, rawV2, rawV3] of cases) {
+    void label
+    const store = memStore()
+    store.setItem(legacySlot, rawV2)
+    store.setItem(v3Slot, rawV3)
+    try {
+      await peekOrderAttempt(store, 'prof-1')
+      throw new Error('باید fail-closed باشد: ' + label)
+    } catch (e) {
+      assertEquals(e instanceof CorruptStorageError, true, label)
+    }
+  }
+})
+
+Deno.test('S40 clearOrderKeyVerified در تعارض هیچ‌کدام را حذف نمی‌کند؛ در سازگاری هر دو را تأییدشده پاک می‌کند', async () => {
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = 'yehja-order-idem-v3:' + (await sha256Hex('slot:prof-1')).slice(0, 16)
+  const key = 'shared-key-clear-12'
+  // تعارض: کلیدمتفاوت
+  let store = memStore()
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key: 'other-key-99887766', state: 'attempted', at: 1, draft: null }))
+  store.setItem(v3Slot, JSON.stringify({ v: 3, fp, key, state: 'attempted', at: 2, draft: null }))
+  assertEquals(await clearOrderKeyVerified(store, 'prof-1'), false)
+  assertNotEquals(store.getItem(legacySlot), null, 'v2 حذف نشد')
+  assertNotEquals(store.getItem(v3Slot), null, 'v3 حذف نشد')
+  // سازگار: کلید و fp یکسان، v3 attempted ⇒ هر دو پاک می‌شوند
+  store = memStore()
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key, state: 'not_attempted', at: 1, draft: null }))
+  store.setItem(v3Slot, JSON.stringify({ v: 3, fp, key, state: 'attempted', at: 2, draft: null }))
+  assertEquals(await clearOrderKeyVerified(store, 'prof-1'), true)
+  assertEquals(store._map.size, 0)
+})
+
+Deno.test('S41 peekOrderAttempt در حالت سازگار (v3 خالی-draft، v2 draft دارد): draft ادغام‌شده بازیابی می‌شود (بدون هیچ نوشتنی)', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = 'yehja-order-idem-v3:' + (await sha256Hex('slot:prof-1')).slice(0, 16)
+  const key = 'shared-key-merge-drft'
+  const legacyDraft = { a: 'SAVE10', s: 'ship-express', d: 'addr-1', n: 'یادداشت تلاش' }
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key, state: 'attempted', at: 1, draft: legacyDraft }))
+  store.setItem(v3Slot, JSON.stringify({ v: 3, fp, key, state: 'attempted', at: 2, draft: null }))
+  const peeked = await peekOrderAttempt(store, 'prof-1')
+  assertEquals(peeked?.key, key)
+  assertEquals(peeked?.state, 'attempted')
+  assertEquals(peeked?.draft, legacyDraft, 'draft v2 در view ادغام می‌شود')
+  // هرگز چیزی نمی‌نویسد:
+  assertEquals(JSON.parse(store.getItem(v3Slot)!).draft, null, 'peek ننوشت')
+})
+
+Deno.test('S42 فقط 400/401/403/409 قطعی‌اند: 408/429/5xx/4xx ناشناخته ambiguous هستند (با کد mismatch همچنان mismatch)', () => {
+  assertEquals(isDefinitivePlaceOrderStatus(400), true)
+  assertEquals(isDefinitivePlaceOrderStatus(401), true)
+  assertEquals(isDefinitivePlaceOrderStatus(403), true)
+  assertEquals(isDefinitivePlaceOrderStatus(409), true)
+  for (const s of [408, 429, 500, 502, 503, 504, 413, 404, 422, 418, 0, -1]) {
+    assertEquals(isDefinitivePlaceOrderStatus(s), false, `حفظ Attempt برای ${s}`)
+  }
+  // کد سرور mismatch همچنان Attempt را خاتمه نمی‌دهد
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH', ambiguous: false }).kind, 'mismatch')
+  // موافق allowlist: پایان Attempt فقط برای قطعی‌ها
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'x' }).kind, 'definitive_failure')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: true, error: 'x' }).kind, 'ambiguous')
 })

@@ -215,7 +215,9 @@ const mergeQtyMap = (itemsIn: unknown): Map<string, number> | null => {
     const id = typeof it.id === 'string' ? it.id.trim().slice(0, 120) : ''
     const qty = typeof it.qty === 'number' ? it.qty : NaN
     if (!id || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1) return null
-    m.set(id, (m.get(id) ?? 0) + qty)
+    const merged = (m.get(id) ?? 0) + qty
+    if (merged > 99) return null // مجموع اقلام ادغام‌شده از سقف قرارداد DB (۱ تا ۹۹) بیشتر است ⇒ fail-closed
+    m.set(id, merged)
   }
   return m
 }
@@ -1335,7 +1337,9 @@ const handler = async (req: Request): Promise<Response> => {
         const id = cleanStr(it.id, 120)
         const qty = typeof it.qty === 'number' ? it.qty : NaN
         if (!id || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1 || qty > 99) return json({ error: 'آیتم نامعتبر در سبد خرید.' }, 400)
-        qtyById.set(id, (qtyById.get(id) ?? 0) + qty)
+        const merged = (qtyById.get(id) ?? 0) + qty
+        if (merged > 99) return json({ error: 'تعداد کل یک قلم بیش از حد مجاز است.' }, 400) // سقف مجموع بعد از ادغام — قرارداد ۱ تا ۹۹
+        qtyById.set(id, merged)
       }
       const newTracking = () => 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
       // canonicalِ همین payload — کمی قبل از هر RPC ساخته و تا پایان همین درخواست ثابت می‌ماند

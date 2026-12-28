@@ -285,3 +285,10 @@ Deno.test('R15 گام ۱ مستقل است: marker بعد از بلوک attempt 
   assertEquals(segment.includes('peekFailed'), true, 'حلقهٔ بازیابی بر اساس peekFailed تصمیم می‌گیرد، نه بر اساس استثنای throw‌شده')
   assertEquals(src.includes('if (!fin.cleared)'), true)
 })
+
+Deno.test('R17 orderApi فقط allowlist قطعی را قطعی می‌داند؛ هیچ Math.floor/تحویل قهری روی پاسخ سرور باقی نمانده', () => {
+  const src = Deno.readTextFileSync(new URL('../../src/lib/orderApi.ts', import.meta.url))
+  assertEquals(src.includes('>= 500'), false, 'هیچ نگاشت قهری خطاهای زیر ۵۰۰ نباید وجود داشته باشد')
+  assertEquals(src.includes('isDefinitivePlaceOrderStatus'), true)
+  assertEquals(src.includes("'./idempotency'"), true)
+})
