@@ -97,7 +97,7 @@ export function CategoriesPanel() {
 }
 
 /* ---------------- کوپن‌ها ---------------- */
-const blankCoupon = { code: '', title: '', type: 'percent' as 'percent' | 'fixed', value: 10, minOrderAmount: 0, maxDiscountAmount: 0, usageLimit: 100, expiresAt: '', isActive: true, audience: 'all' as 'all' | 'new' | 'phone', phonesText: '', maxUsesPerPhone: 0 }
+const blankCoupon = { code: '', title: '', type: 'percent' as 'percent' | 'fixed', value: 10, minOrderAmount: 0, maxDiscountAmount: 0, usageLimit: 100 as number | '', expiresAt: '', isActive: true, audience: 'all' as 'all' | 'new' | 'phone', phonesText: '', maxUsesPerPhone: 0 }
 const parseCouponPhones = (text: string): string[] => {
   const out = new Set<string>()
   for (const raw of String(text || '').split(/[\n,،;؛]+/)) {
@@ -120,7 +120,11 @@ export function CouponsPanel() {
     try {
       const phones = form.audience === 'phone' ? parseCouponPhones(form.phonesText) : []
       if (form.audience === 'phone' && phones.length === 0) { toast('برای کوپن شمارهٔ خاص، حداقل یک شمارهٔ معتبر وارد کنید.', 'warn'); setBusy(false); return }
-      const { coupon } = await catalogApi.saveCoupon({ code: form.code, title: form.title, type: form.type, value: form.value, minOrderAmount: form.minOrderAmount, maxDiscountAmount: form.maxDiscountAmount, usageLimit: form.usageLimit, isActive: form.isActive, expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null, audience: form.audience, phones, maxUsesPerPhone: form.maxUsesPerPhone })
+      // خالی بودن ورودی با صفر تفاوت دارد؛ قبل از ذخیره باید عدد صحیح ۰..int4 باشد (۰ = بدون سقف)
+      const ul = form.usageLimit
+      const okLimit = typeof ul === 'number' && Number.isInteger(ul) && ul >= 0 && ul <= 2147483647
+      if (!okLimit) { toast('ظرفیت استفاده باید عدد صحیح بین ۰ تا ۲٬۱۴۷٬۴۸۳٬۶۴۷ باشد (۰ = بدون سقف؛ خالی را صفر نکنید).', 'warn'); setBusy(false); return }
+      const { coupon } = await catalogApi.saveCoupon({ code: form.code, title: form.title, type: form.type, value: form.value, minOrderAmount: form.minOrderAmount, maxDiscountAmount: form.maxDiscountAmount, usageLimit: ul, isActive: form.isActive, expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null, audience: form.audience, phones, maxUsesPerPhone: form.maxUsesPerPhone })
       setData((d) => d && { coupons: d.coupons.some((c) => c.id === coupon.id) ? d.coupons.map((c) => (c.id === coupon.id ? coupon : c)) : [coupon, ...d.coupons] })
       setForm(blankCoupon)
       toast('کوپن ذخیره شد.')
@@ -148,7 +152,7 @@ export function CouponsPanel() {
           <label className="text-[9px] font-black text-brand-900/70">سقف تخفیف (٪.ثابت)<input type="number" min={0} step={10000} value={form.maxDiscountAmount} onChange={(e) => setForm({ ...form, maxDiscountAmount: Number(e.target.value) })} className={fieldCls + ' mt-1'} /></label>
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
-          <label className="text-[9px] font-black text-brand-900/70">ظرفیت استفاده (۰ = بدون سقف)<input type="number" min={0} value={form.usageLimit} onChange={(e) => setForm({ ...form, usageLimit: Number(e.target.value) })} className={fieldCls + ' mt-1'} /></label>
+          <label className="text-[9px] font-black text-brand-900/70">ظرفیت استفاده (۰ = بدون سقف)<input type="number" min={0} step={1} value={form.usageLimit} onChange={(e) => setForm({ ...form, usageLimit: e.target.value === '' ? '' : Number(e.target.value) })} className={fieldCls + ' mt-1'} /></label>
           <label className="text-[9px] font-black text-brand-900/70">انقضا (اختیاری)<input type="date" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} className={fieldCls + ' mt-1'} dir="ltr" /></label>
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">

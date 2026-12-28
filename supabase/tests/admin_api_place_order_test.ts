@@ -838,3 +838,47 @@ Deno.test('۴۱) coupon_save — usageLimit=۰ به‌معنی «بدون سقف
   assertEquals(res2.status, 200)
   assertEquals((stubState.lastCouponRpc?.p_fields as Record<string, unknown>)?.usageLimit, 0)
 })
+
+Deno.test('۴۲) coupon_save — usageLimit نامعتبر هرگز به صفر تبدیل نمی‌شود: undefined/null/""/"abc"/کسری/منفی/overflow ⇒ ۴۰۰ و هیچ RPC/INSERTی صدا زده نمی‌شود', async () => {
+  const badInputs: Array<{ label: string; payload: Record<string, unknown> }> = [
+    { label: 'undefined', payload: {} },
+    { label: 'null', payload: { usageLimit: null } },
+    { label: 'empty string', payload: { usageLimit: '' } },
+    { label: 'abc', payload: { usageLimit: 'abc' } },
+    { label: 'numeric string', payload: { usageLimit: '100' } },
+    { label: 'fractional', payload: { usageLimit: 1.5 } },
+    { label: 'negative', payload: { usageLimit: -1 } },
+    { label: 'int4 overflow', payload: { usageLimit: 2147483648 } },
+    { label: 'huge', payload: { usageLimit: 1e15 } },
+    { label: 'Infinity', payload: { usageLimit: Infinity } },
+    { label: 'NaN', payload: { usageLimit: NaN } },
+  ]
+  for (const [i, { label, payload }] of badInputs.entries()) {
+    RESET()
+    const base = { id: 'inv-' + i, code: 'INV' + i, type: 'percent', value: 10, title: 't', minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null }
+    const res = await postAdmin('tok-admin1', 'coupon_save', { ...base, ...payload })
+    assertEquals(res.status, 400, label + ' must yield 400')
+    assertEquals(stubState.couponRpcCalls, 0, label + ' must not call RPC')
+    assertEquals(stubState.insertedCoupons.length, 0, label + ' must not insert')
+  }
+  // صریح ۰ پذیرفته می‌شود (کوپن تازه) و صریح ۵ پذیرفته می‌شود
+  RESET()
+  const okZero = await postAdmin('tok-admin1', 'coupon_save', { id: 'ok-z', code: 'OKZERO', type: 'percent', value: 10, title: 't', usageLimit: 0, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(okZero.status, 200)
+  assertEquals((stubState.insertedCoupons[0].data as Record<string, unknown>).usageLimit, 0)
+  RESET()
+  const okFive = await postAdmin('tok-admin1', 'coupon_save', { id: 'ok-5', code: 'OKFIVE', type: 'percent', value: 10, title: 't', usageLimit: 5, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(okFive.status, 200)
+})
+
+Deno.test('۴۳) coupon_save (کوپن موجود) — usageLimit نامعتبر ⇒ ۴۰۰ و RPC صدا زده نمی‌شود', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'ex-1', code: 'EXONE', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, usageLimit: 50, usedByPhones: [] } }]
+  for (const bad of [undefined, null, '', 'abc', 1.5, -1, 2147483648, NaN] as unknown[]) {
+    RESET()
+    stubState.coupons = [{ id: 'ex-1', code: 'EXONE', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, usageLimit: 50, usedByPhones: [] } }]
+    const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'ex-1', code: 'EXONE', type: 'percent', value: 10, title: 'x', usageLimit: bad, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+    assertEquals(res.status, 400)
+    assertEquals(stubState.couponRpcCalls, 0)
+  }
+})

@@ -1857,8 +1857,13 @@ const handler = async (req: Request): Promise<Response> => {
       }
       const minOrder = Math.max(0, Math.round(Number(body?.minOrderAmount) || 0))
       const maxDisc = Math.max(0, Math.round(Number(body?.maxDiscountAmount) || 0))
-      // قرارداد SQL: usageLimit=0 یعنی «بدون سقف استفاده»؛ مقدار بزرگ‌تر تا int4 مجاز است (همان‌چیزی که RPC و quote هم می‌پذیرند)
-      const usageLimit = Math.max(0, Math.min(2147483647, Math.round(Number(body?.usageLimit) || 0)))
+      // قرارداد SQL: usageLimit=0 یعنی «بدون سقف استفاده»؛ ولی صفر فقط وقتی صریح است که واقعاً عدد صحیح ۰ باشد.
+      // مقدار ارسال‌نشده/null/رشتهٔ خالی/غیرعددی/اعشاری/منفی/بزرگ‌تر از int4 ⇒ ۴۰۰ (fail-closed) — هرگز صفر فرض نمی‌شود
+      const usageLimitRaw: unknown = body?.usageLimit
+      if (typeof usageLimitRaw !== 'number' || !Number.isFinite(usageLimitRaw) || !Number.isInteger(usageLimitRaw) || usageLimitRaw < 0 || usageLimitRaw > 2147483647) {
+        return json({ error: 'ظرفیت استفاده باید عدد صحیح بین ۰ تا ۲٬۱۴۷٬۴۸۳٬۶۴۷ باشد (۰ یعنی بدون سقف).' }, 400)
+      }
+      const usageLimit = usageLimitRaw
       const title = s(body?.title, 120) ?? code
       let expiresAt: string | null = null
       if (typeof body?.expiresAt === 'string' && body.expiresAt.trim()) {
