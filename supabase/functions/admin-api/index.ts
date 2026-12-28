@@ -571,6 +571,8 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
   const usedR = strictCountedNumber(cd?.usedCount, 2147483647)
   if (!usedR.ok) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
   const used = usedR.value
+  // سقف فنی شمارندهٔ کل (همان گیت مصرف): روی int4 max، سفارش بعداً رد می‌شود — quote هم باید رد کند
+  if (used >= 2147483647) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
   const limitR = strictCountedNumber(cd?.usageLimit, 2147483647)
   if (!limitR.ok) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
   const limit = limitR.value
@@ -621,17 +623,19 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
   const maxPerPhoneR = strictCountedNumber(cd?.maxUsesPerPhone, 100)
   if (!maxPerPhoneR.ok) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
   const maxPerPhone = maxPerPhoneR.value
-  if (maxPerPhone > 0) {
-    // منبع حقیقت: شمارندهٔ پایدار usedByPhoneCounts؛ فقط نبودنِ کلید به fallback آرایهٔ قدیمی می‌رود؛
-    // کلید/map خراب ⇒ رد به‌صورت fail-closed، هرگز صفر تلقی نمی‌شود (همان منطق yehja_quote_coupon)
-    let usedByPhoneCount: number
-    if (validatedCounts && Object.prototype.hasOwnProperty.call(validatedCounts, phone)) {
-      usedByPhoneCount = validatedCounts[phone] as number
-    } else {
-      const usedBy = (usedByRaw as string[] | undefined) ?? []
-      usedByPhoneCount = usedBy.filter((x) => x === phone).length
-    }
-    if (usedByPhoneCount >= maxPerPhone) return { ok: false, error: 'این کد تخفیف قبلاً برای این شماره استفاده شده است.' }
+  // شمارندهٔ شمارهٔ جاری را مستقل از سقف هر شماره می‌خوانیم (همان منطق yehja_quote_coupon):
+  // منبع حقیقت شمارندهٔ پایدار است؛ فقط نبودنِ کلید به fallback آرایهٔ قدیمی می‌رود.
+  let usedByPhoneCount: number
+  if (validatedCounts && Object.prototype.hasOwnProperty.call(validatedCounts, phone)) {
+    usedByPhoneCount = validatedCounts[phone] as number
+  } else {
+    const usedBy = (usedByRaw as string[] | undefined) ?? []
+    usedByPhoneCount = usedBy.filter((x) => x === phone).length
+  }
+  // سقف فنی شمارندهٔ هر شماره (همان گیت مصرف): اگر روی ۱٬۰۰۰٬۰۰۰ باشد، سفارش بعداً رد می‌شود
+  if (usedByPhoneCount >= 1000000) return { ok: false, error: 'کد تخفیف در حال حاضر قابل استفاده نیست.' }
+  if (maxPerPhone > 0 && usedByPhoneCount >= maxPerPhone) {
+    return { ok: false, error: 'این کد تخفیف قبلاً برای این شماره استفاده شده است.' }
   }
   const ctype = cd?.type === 'fixed' ? 'fixed' : 'percent'
   const cval = Number(cd?.value ?? 0)
@@ -1853,7 +1857,8 @@ const handler = async (req: Request): Promise<Response> => {
       }
       const minOrder = Math.max(0, Math.round(Number(body?.minOrderAmount) || 0))
       const maxDisc = Math.max(0, Math.round(Number(body?.maxDiscountAmount) || 0))
-      const usageLimit = Math.max(1, Math.round(Number(body?.usageLimit) || 1))
+      // قرارداد SQL: usageLimit=0 یعنی «بدون سقف استفاده»؛ مقدار بزرگ‌تر تا int4 مجاز است (همان‌چیزی که RPC و quote هم می‌پذیرند)
+      const usageLimit = Math.max(0, Math.min(2147483647, Math.round(Number(body?.usageLimit) || 0)))
       const title = s(body?.title, 120) ?? code
       let expiresAt: string | null = null
       if (typeof body?.expiresAt === 'string' && body.expiresAt.trim()) {

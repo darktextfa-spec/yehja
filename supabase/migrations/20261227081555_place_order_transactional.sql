@@ -198,6 +198,10 @@ BEGIN
   ELSE
     v_used := 0;
   END IF;
+  -- سقف فنی شمارندهٔ کل (همان گیت مصرف): روی int4 max، سفارش بعداً با P0002 رد می‌شود — quote هم باید رد کند
+  IF v_used >= 2147483647 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+  END IF;
   -- اعتبارسنجی «usageLimit»: فقط نبودنِ کلید یا عددِ صحیحِ غیرمنفی مجاز است؛ ۰ = بدون سقف؛ خراب ⇒ رد
   IF v_cd ? 'usageLimit' THEN
     IF jsonb_typeof(v_cd->'usageLimit') <> 'number' THEN
@@ -297,15 +301,20 @@ BEGIN
       END IF;
     END LOOP;
   END IF;
+  -- شمارندهٔ شمارهٔ جاری را مستقل از سقف هر شماره می‌خوانیم (همان گیت مصرف)؛
+  -- اگر روی ۱٬۰۰۰٬۰۰۰ باشد، سفارش با P0002 رد می‌شود — quote هم باید رد کند
+  IF jsonb_typeof(v_cd->'usedByPhoneCounts') = 'object' AND v_cd->'usedByPhoneCounts' ? p_phone THEN
+    -- کلید هدف قبلاً در حلقهٔ بالا اعتبارسنجی شده است
+    v_count := (v_cd->'usedByPhoneCounts'->p_phone)::text::numeric::integer;
+  ELSE
+    v_used_by := case when v_cd ? 'usedByPhones' then v_cd->'usedByPhones' else '[]'::jsonb end;
+    SELECT count(*) INTO v_count FROM jsonb_array_elements_text(v_used_by) AS t(p) WHERE t.p = p_phone;
+  END IF;
+  IF v_count >= 1000000 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف در حال حاضر قابل استفاده نیست.');
+  END IF;
   IF v_max_per_phone > 0 THEN
     -- منبع حقیقت: شمارندهٔ پایدار «usedByPhoneCounts»؛ فقط نبودنِ کلید به fallback آرایهٔ قدیمی می‌رود.
-    IF jsonb_typeof(v_cd->'usedByPhoneCounts') = 'object' AND v_cd->'usedByPhoneCounts' ? p_phone THEN
-      -- کلید هدف قبلاً در حلقهٔ بالا اعتبارسنجی شده است
-      v_count := (v_cd->'usedByPhoneCounts'->p_phone)::text::numeric::integer;
-    ELSE
-      v_used_by := case when v_cd ? 'usedByPhones' then v_cd->'usedByPhones' else '[]'::jsonb end;
-      SELECT count(*) INTO v_count FROM jsonb_array_elements_text(v_used_by) AS t(p) WHERE t.p = p_phone;
-    END IF;
     IF v_count >= v_max_per_phone THEN
       RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف قبلاً برای این شماره استفاده شده است.');
     END IF;

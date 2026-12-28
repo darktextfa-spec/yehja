@@ -17,7 +17,7 @@
 --    isActive   : boolean → روی ستون is_active و data.isActive (سازگاری قبلی) اعمال می‌شود.
 --    code       : رشتهٔ ۳ تا ۴۰ کاراکتر [A-Z0-9_-] → روی ستون code و data.code؛ تکراری ⇒ P0015.
 --    title      : رشته ≤ ۱۲۰ | type: 'percent'|'fixed' | value: عدد (۰،۱e12] | audience: 'all'|'new'|'phone'
---    usageLimit : عدد صحیح ۰..۱٬۰۰۰٬۰۰۰ | minOrderAmount/maxDiscountAmount: عدد ۰..۱e12 (rounded-down برای ذخیره)
+--    usageLimit : عدد صحیح ۰..۲٬۱۴۷٬۴۸۳٬۶۴۷ (۰ = بدون سقف) | minOrderAmount/maxDiscountAmount: عدد ۰..۱e12 (rounded-down برای ذخیره)
 --    maxUsesPerPhone: عدد صحیح ۰..۱۰۰ | phones: آرایهٔ رشته‌ها (≤ ۱۰۰۰ عضو، هرکدام ≤ ۲۰ کاراکتر)
 --    expiresAt  : null یا رشتهٔ قابل‌تبدیل به timestamptz (یا رشتهٔ خالی = حذف انقضا)
 --  - شمارنده‌های مصرف وقتی p_expected_used_count تهی باشد: بدون گارد ولی با قفل ردیف — مقدارهای مصرفی از ردیف تازه گرفته می‌شوند؛

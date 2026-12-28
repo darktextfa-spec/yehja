@@ -810,3 +810,31 @@ Deno.test('۳۹) coupon_save — شمارندهٔ بالای ۱ میلیارد (
   assertEquals(res2.status, 409)
   assertEquals(stubState.lastCouponRpc?.p_expected_used_count ?? null, null)
 })
+
+Deno.test('۴۰) couponQuote — سقف‌های فنی مثل consume: usedCount=int4max و شمارندهٔ شماره=۱٬۰۰۰٬۰۰۰ ⇒ 400', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'buf', code: 'BUFUL', is_active: true, data: { type: 'percent', value: 10, usedCount: 2147483647, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [] } }]
+  assertEquals((await couponCheck(100000, 'BUFUL')).status, 400)
+  RESET()
+  stubState.coupons = [{ id: 'bpc', code: 'BPCNT', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [], usedByPhoneCounts: { '09121234567': 1000000 } } }]
+  assertEquals((await couponCheck(100000, 'BPCNT')).status, 400)
+  // سالمِ مرزی: ۱٬۰۰۰٬۰۰۰ − ۱ برای شماره و int4max − ۱ برای usedCount ⇒ ۲۰۰
+  RESET()
+  stubState.coupons = [{ id: 'bpc2', code: 'BPOK', is_active: true, data: { type: 'percent', value: 10, usedCount: 2147483646, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [], usedByPhoneCounts: { '09121234567': 999999 } } }]
+  assertEquals((await couponCheck(100000, 'BPOK')).status, 200)
+})
+
+Deno.test('۴۱) coupon_save — usageLimit=۰ به‌معنی «بدون سقف» بدون تغییر پاس داده می‌شود (کوپن تازه و موجود)', async () => {
+  RESET()
+  // کوپن تازه: usageLimit=۰ باید دقیقاً ۰ ثبت شود (نه ۱)
+  const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'no-lim', code: 'NOLIM', type: 'percent', value: 10, title: 'بدون سقف', usageLimit: 0, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res.status, 200)
+  const d = stubState.insertedCoupons[0].data as Record<string, unknown>
+  assertEquals(d.usageLimit, 0)
+  // کوپن موجود: usageLimit=۰ از طریق RPC به‌عنوان ۰ ارسال می‌شود (نه ۱)
+  RESET()
+  stubState.coupons = [{ id: 'no-lim2', code: 'NOLIM2', is_active: true, data: { type: 'percent', value: 10, usedCount: 3, usageLimit: 50, usedByPhones: [] } }]
+  const res2 = await postAdmin('tok-admin1', 'coupon_save', { id: 'no-lim2', code: 'NOLIM2', type: 'percent', value: 10, title: 'بدون سقف', usageLimit: 0, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res2.status, 200)
+  assertEquals((stubState.lastCouponRpc?.p_fields as Record<string, unknown>)?.usageLimit, 0)
+})

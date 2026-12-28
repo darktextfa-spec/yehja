@@ -148,7 +148,7 @@ export function CouponsPanel() {
           <label className="text-[9px] font-black text-brand-900/70">سقف تخفیف (٪.ثابت)<input type="number" min={0} step={10000} value={form.maxDiscountAmount} onChange={(e) => setForm({ ...form, maxDiscountAmount: Number(e.target.value) })} className={fieldCls + ' mt-1'} /></label>
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
-          <label className="text-[9px] font-black text-brand-900/70">ظرفیت استفاده<input type="number" min={1} value={form.usageLimit} onChange={(e) => setForm({ ...form, usageLimit: Number(e.target.value) })} className={fieldCls + ' mt-1'} /></label>
+          <label className="text-[9px] font-black text-brand-900/70">ظرفیت استفاده (۰ = بدون سقف)<input type="number" min={0} value={form.usageLimit} onChange={(e) => setForm({ ...form, usageLimit: Number(e.target.value) })} className={fieldCls + ' mt-1'} /></label>
           <label className="text-[9px] font-black text-brand-900/70">انقضا (اختیاری)<input type="date" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} className={fieldCls + ' mt-1'} dir="ltr" /></label>
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">

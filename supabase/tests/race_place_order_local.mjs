@@ -428,28 +428,32 @@ async function main() {
     } catch (e) { placeErr = String(e.message) }
     check(`سفارش با ${code} با خطای P0002 رد شد (رفتار یکسان quote/consume)`, !!placeErr && /P0002|قابل استفاده نیست/.test(placeErr))
   }
-  // سناریوی ۶.۹-ج: مرز کران‌ها — شمارنده دقیقاً روی سقف ⇒ مصرف قبل از عبور رد می‌شود و داده دست‌نخورده می‌ماند
+  // سناریوی ۶.۹-ج: مرز کران‌ها — quote و consume هم‌راستا رد می‌کنند؛ داده پس از رد byte-identical می‌ماند
+  const bndBefore = (await admin.query(`SELECT data FROM public.yehja_coupons WHERE code='BNDCNT'`)).rows[0].data
   const bndQuoteA = await admin.query(`SELECT public.yehja_quote_coupon('BNDCNT', 100000, '09121234567') AS r`)
-  check('quote مرزی BNDCNT موفق است (۱٬۰۰۰٬۰۰۰ در کران مجاز)', bndQuoteA.rows[0].r?.ok === true)
+  check('quote مرزی BNDCNT رد می‌کند (۱٬۰۰۰٬۰۰۰ = سقف فنی؛ رفتار consume)', bndQuoteA.rows[0].r?.ok === false)
   let bndErrA = null
   try {
     await placeOrder(clients[2], { user: 'user-bndcnt', phone: '09121234567', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-bndcnt-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'BNDCNT' })
   } catch (e) { bndErrA = String(e.message) }
   check('سفارش با BNDCNT با خطای P0002 رد شد (عبور از ۱٬۰۰۰٬۰۰۰ مجاز نیست)', !!bndErrA && /P0002|قابل استفاده نیست/.test(bndErrA))
-  const bndCntRow = (await admin.query(`SELECT (data->'usedByPhoneCounts'->>'09121234567')::int AS pc, (data->>'usedCount')::int AS u FROM public.yehja_coupons WHERE code='BNDCNT'`)).rows[0]
-  check('پس از رد مرزی: شمارنده ۱٬۰۰۰٬۰۰۰ و usedCount ۹۹۹۹۹۹ دست‌نخورده ماند', bndCntRow.pc === 1000000 && bndCntRow.u === 999999)
-  // کلیدِ دیگر با مقدار کم همچنان قابل مصرف است (رد شدن فقط شمارندهٔ سقف‌دار را نشانه می‌رود)
-  const bndQuoteB = await admin.query(`SELECT public.yehja_quote_coupon('BNDCNT', 100000, '09121111111') AS r`)
-  check('برای شماره‌ای دیگر BNDCNT همچنان معتبر است', bndQuoteB.rows[0].r?.ok === true)
+  const bndAfter = (await admin.query(`SELECT data FROM public.yehja_coupons WHERE code='BNDCNT'`)).rows[0].data
+  check('پس از رد مرزی BNDCNT: کل data دقیقاً مثل قبل است (snapshot برابری)', JSON.stringify(bndAfter) === JSON.stringify(bndBefore))
+  // شمارهٔ دیگر با شمارندهٔ کم واقعاً سفارش می‌دهد و شمارندهٔ خودش ساخته می‌شود؛ کلید سقف‌دار دست‌نخورده می‌ماند
+  const bndBOrder = await placeOrder(clients[3], { user: 'user-bndcnt-b', phone: '09121111111', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-bndcnt-b-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'BNDCNT' })
+  check('شمارهٔ دیگر با BNDCNT واقعاً سفارش ثبت کرد', bndBOrder.deduplicated === false)
+  const bndRowC = (await admin.query(`SELECT (data->'usedByPhoneCounts'->>'09121111111')::int AS pb, (data->'usedByPhoneCounts'->>'09121234567')::int AS pc, (data->>'usedCount')::int AS u FROM public.yehja_coupons WHERE code='BNDCNT'`)).rows[0]
+  check('شمارندهٔ شمارهٔ جدید ۱ و کلید سقف‌دار ۱٬۰۰۰٬۰۰۰ و usedCount ۱٬۰۰۰٬۰۰۰ شد', bndRowC.pb === 1 && bndRowC.pc === 1000000 && bndRowC.u === 1000000)
+  const bndFullBefore = (await admin.query(`SELECT data FROM public.yehja_coupons WHERE code='BNDFULL'`)).rows[0].data
   const bndQuoteFull = await admin.query(`SELECT public.yehja_quote_coupon('BNDFULL', 100000, '09121234567') AS r`)
-  check('quote مرزی BNDFULL موفق است (int4 max در کران مجاز)', bndQuoteFull.rows[0].r?.ok === true)
+  check('quote مرزی BNDFULL رد می‌کند (int4 max = سقف فنی؛ رفتار consume)', bndQuoteFull.rows[0].r?.ok === false)
   let bndErrB = null
   try {
     await placeOrder(clients[2], { user: 'user-bndfull', phone: '09127770009', items: [{ id: 'prod-big', qty: 1 }], key: 'idem-bndfull-0001-aaaa-bbbb-cccc-dddddddddddd', coupon: 'BNDFULL' })
   } catch (e) { bndErrB = String(e.message) }
   check('سفارش با BNDFULL با خطای P0002 رد شد (overflow مجاز نیست)', !!bndErrB && /P0002|قابل استفاده نیست/.test(bndErrB))
-  const bndFullRow = (await admin.query(`SELECT (data->>'usedCount')::bigint AS u FROM public.yehja_coupons WHERE code='BNDFULL'`)).rows[0]
-  check('پس از رد مرزی BNDFULL: usedCount روی ۲۱۴۷۴۸۳۶۴۷ دست‌نخورده ماند', Number(bndFullRow.u) === 2147483647)
+  const bndFullAfter = (await admin.query(`SELECT data FROM public.yehja_coupons WHERE code='BNDFULL'`)).rows[0].data
+  check('پس از رد مرزی BNDFULL: کل data دقیقاً مثل قبل است (snapshot برابری)', JSON.stringify(bndFullAfter) === JSON.stringify(bndFullBefore))
   // RPC مدیریتی: usageLimit=۲٬۰۰۰٬۰۰۰ (بالای یک‌میلیون ولی زیر int4) اکنون پذیرفته می‌شود؛ بالای int4 رد می‌شود
   const adminLimitOk = await admin.query(`SELECT public.yehja_admin_update_coupon('cpn-1', NULL, jsonb_build_object('usageLimit', 2000000)) AS r`)
   check('RPC: usageLimit=۲٬۰۰۰٬۰۰۰ پذیرفته شد (int4)', adminLimitOk.rows[0].r?.ok === true)
