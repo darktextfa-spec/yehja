@@ -1,0 +1,886 @@
+// آزمون یکپارچهٔ handler مسیر place_order در admin-api با stub کاملاً داخل حافظه‌ای.
+// بدون دیتابیس، بدون شبکهٔ واقعی، بدون secret. اجرا:
+//   deno test --allow-env --allow-net supabase/tests/admin_api_place_order_test.ts
+// نکتهٔ صریح: اثبات اتمی‌بودنِ ثبت سفارش تحت هم‌زمانی واقعی فقط با PostgreSQL واقعی ممکن است
+// (supabase/tests/race_place_order_local.mjs) — این فایل هرگز جایگزین آن نیست.
+
+const stubState = {
+  rpcMode: 'ok' as 'ok' | 'http_500' | 'network_throw',
+  cancelMode: 'ok' as 'ok' | 'p0006' | 'p0007' | 'p0004' | 'p0009' | 'http_500' | 'dedup' | 'auto',
+  cancelCalls: 0,
+  // وضعیت سطر سفارش برای تست‌های CAS (مقایسه-و-تنظیم) قابل تغییر است
+  orderRowStatus: 'pending',
+  stock: new Map<string, number>([['prod-1', 10]]),
+  orders: [] as Record<string, unknown>[],
+  rpcCalls: 0,
+  abandonedCartCalls: 0,
+  // سطرهای دیدگاه برای تست‌های reviews_list_public (product_id ستون واقعی جدول است)
+  reviews: [] as { id: string; rating: number; data: Record<string, unknown>; created_at: string; product_id: string }[],
+  // اگر ست شود، درست قبل از ارزیابیِ CAS در PATCH صدا زده می‌شود (شبیه‌سازی تغییر ردیف در میانهٔ پرواز)
+  flipBeforePatch: null as null | (() => void),
+  // دیدگاه‌های درج‌شده از طریق review_submit (برای بررسیٔ مسیرِ «دیدگاه جدید»)
+  insertedReviews: [] as Record<string, unknown>[],
+  // کوپن‌ها برای تست‌های coupon_check / couponQuote / coupon_save / coupon_toggle
+  coupons: [] as { id: string; code: string; is_active: boolean; data: Record<string, unknown> }[],
+  couponRpcCalls: 0,
+  lastCouponRpc: null as null | Record<string, unknown>,
+  forceCouponRpcCode: null as null | string,
+  insertedCoupons: [] as Record<string, unknown>[],
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
+const jsonRes = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+// شبیه‌سازیِ in-memory همان قراردادی که migration تراکنشی ارائه می‌دهد:
+// dedup روی (user_id, data->>'idempotencyKey') + کسر موجودی + درج سفارش — اتمیک در سطح stub
+function stubTransactionalRpc(bodyText: string): Response {
+  let p: Record<string, unknown>
+  try { p = JSON.parse(bodyText) } catch { return jsonRes({ code: '22023', message: 'invalid idempotency key' }, 400) }
+  const key = String(p.p_idempotency_key ?? '')
+  if (key.length < 8 || key.length > 80 || !/^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/.test(key)) {
+    return jsonRes({ code: '22023', message: 'invalid idempotency key' }, 400)
+  }
+  const userId = String(p.p_user_id ?? '')
+  const phone = String(p.p_customer_phone ?? '')
+  const prior = stubState.orders.find((o) => {
+    const d = o.data as Record<string, unknown> | null
+    return String(o.user_id) === userId && d && String(d.idempotencyKey ?? '') === key
+  })
+  if (prior) return jsonRes({ deduplicated: true, order: clone(prior) })
+  const items = Array.isArray(p.p_items) ? p.p_items as { id: string; qty: number }[] : []
+  if (items.length === 0) return jsonRes({ code: '22023', message: 'invalid items' }, 400)
+  const lines: Record<string, unknown>[] = []
+  let subtotal = 0
+  for (const it of items) {
+    const qty = Math.floor(Number(it.qty))
+    const cur = stubState.stock.get(String(it.id)) ?? 0
+    if (cur < qty) return jsonRes({ code: 'P0001', message: 'insufficient stock for: محصول تست' }, 400)
+    lines.push({ id: String(it.id), title: 'محصول تست', qty, unitPrice: 100000 })
+    subtotal += 100000 * qty
+  }
+  for (const it of items) stubState.stock.set(String(it.id), (stubState.stock.get(String(it.id)) ?? 0) - Math.floor(Number(it.qty)))
+  const order = {
+    id: 'o-' + crypto.randomUUID().slice(0, 12),
+    order_number: 'YHJ-STUB01',
+    user_id: userId,
+    customer_name: String(p.p_customer_name ?? ''),
+    customer_phone: phone,
+    total_amount: subtotal,
+    payment_provider: 'cod',
+    payment_status: 'pending',
+    status: 'pending',
+    data: {
+      items: lines, subtotal, shippingCost: 0, shippingMethod: 'ارسال استاندارد فروشگاه یه جا',
+      shippingMethodId: p.p_shipping_method_id || null, discount: 0, couponCode: null,
+      addressLine: String(p.p_address_line ?? ''), note: String(p.p_note ?? ''),
+      idempotencyKey: key, createdAt: Date.now(),
+    },
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  }
+  stubState.orders.push(clone(order))
+  return jsonRes({ deduplicated: false, order: clone(order) })
+}
+
+interface TestProfile { authId: string; profile: { id: string; auth_user_id: string; phone: string; name: string; role: string; wallet_balance: number; data: Record<string, unknown> } }
+const PROFILES: Record<string, TestProfile> = {
+  'tok-user1': { authId: 'auth-1', profile: { id: 'prof-1', auth_user_id: 'auth-1', phone: '09121234567', name: 'کاربر یک', role: 'customer', wallet_balance: 0, data: {} } },
+  'tok-user2': { authId: 'auth-2', profile: { id: 'prof-2', auth_user_id: 'auth-2', phone: '09129876543', name: 'کاربر دو', role: 'customer', wallet_balance: 0, data: {} } },
+  'tok-admin1': { authId: 'auth-9', profile: { id: 'prof-9', auth_user_id: 'auth-9', phone: '09127777777', name: 'مدیر تست', role: 'admin', wallet_balance: 0, data: {} } },
+}
+
+function installFetchStub() {
+  globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input)
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const path = new URL(url).pathname
+    const qs = new URL(url).searchParams
+    const bodyText = init?.body ? String(init.body) : ''
+
+    if (path === '/auth/v1/user') {
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization ?? ''
+      const tok = auth.replace(/^Bearer\s+/i, '')
+      const p = PROFILES[tok]
+      if (!p) return Promise.resolve(jsonRes({ message: 'invalid token' }, 401))
+      return Promise.resolve(jsonRes({ id: p.authId, phone: '+98' + String(p.profile.phone).slice(1) }))
+    }
+    if (path === '/rest/v1/yehja_users') {
+      const a = qs.get('auth_user_id')
+      const found = Object.values(PROFILES).map((x) => x.profile).filter((pr) => `eq.${String(pr.auth_user_id)}` === a)
+      return Promise.resolve(jsonRes(found))
+    }
+    if (path === '/rest/v1/rpc/yehja_place_order_transactional') {
+      stubState.rpcCalls++
+      if (stubState.rpcMode === 'network_throw') return Promise.reject(new TypeError('fetch failed'))
+      if (stubState.rpcMode === 'http_500') return Promise.resolve(jsonRes({ message: 'connection terminated unexpectedly' }, 500))
+      return Promise.resolve(stubTransactionalRpc(bodyText))
+    }
+    if (path === '/rest/v1/rpc/yehja_cancel_order') {
+      stubState.cancelCalls++
+      if (stubState.cancelMode === 'http_500') return Promise.resolve(jsonRes({ message: 'connection terminated unexpectedly' }, 500))
+      if (stubState.cancelMode === 'p0006') return Promise.resolve(jsonRes({ code: 'P0006', message: 'order not found: o-x' }, 400))
+      if (stubState.cancelMode === 'p0007') return Promise.resolve(jsonRes({ code: 'P0007', message: 'order not cancellable in status shipped' }, 400))
+      if (stubState.cancelMode === 'p0009') return Promise.resolve(jsonRes({ code: 'P0009', message: 'order is paid; refund path required: o-1' }, 400))
+      if (stubState.cancelMode === 'p0004') return Promise.resolve(jsonRes({ code: 'P0004', message: 'product not found for restock: prod-1' }, 400))
+      if (stubState.cancelMode === 'dedup') return Promise.resolve(jsonRes({ deduplicated: true, restocked: 0, order: { id: 'o-x', status: 'cancelled' } }))
+      if (stubState.cancelMode === 'auto') {
+        // شبیه‌سازی دقیقِ معناشناسیِ yehja_cancel_order: قفل ردیف + بازبینی وضعیت (cancelled/refunded نهایی ⇒ dedup؛ shipped/delivered ⇒ P0007)
+        if (['cancelled', 'refunded'].includes(stubState.orderRowStatus)) {
+          return Promise.resolve(jsonRes({ deduplicated: true, restocked: 0, order: { id: 'o-1', status: stubState.orderRowStatus } }))
+        }
+        if (['shipped', 'delivered'].includes(stubState.orderRowStatus)) {
+          return Promise.resolve(jsonRes({ code: 'P0007', message: 'order not cancellable in status ' + stubState.orderRowStatus }, 400))
+        }
+        stubState.orderRowStatus = 'cancelled'
+        return Promise.resolve(jsonRes({ deduplicated: false, restocked: 1, order: { id: 'o-1', status: 'cancelled' } }))
+      }
+      return Promise.resolve(jsonRes({ deduplicated: false, restocked: 2, order: { id: 'o-x', status: 'cancelled' } }))
+    }
+    if (path === '/rest/v1/yehja_settings') {
+      return Promise.resolve(jsonRes([{ data: { orderEmailNotifications: false, welcomeEmailNotifications: false } }]))
+    }
+    if (path === '/rest/v1/yehja_abandoned_carts') {
+      stubState.abandonedCartCalls++
+      return Promise.resolve(jsonRes(null, 204))
+    }
+    if (path === '/rest/v1/yehja_audit_logs') return Promise.resolve(jsonRes(null, 201))
+    if (path === '/rest/v1/yehja_coupons') {
+      if (method === 'POST') {
+        let row: Record<string, unknown> = {}
+        try { row = JSON.parse(bodyText) } catch { /* خام */ }
+        if (stubState.coupons.some((c) => c.id === row.id)) return Promise.resolve(jsonRes({ message: 'duplicate' }, 409))
+        stubState.insertedCoupons.push(row)
+        return Promise.resolve(jsonRes([row], 201))
+      }
+      const idFilter = qs.get('id') ?? ''
+      const codeFilter = qs.get('code') ?? ''
+      let rows = stubState.coupons
+      const mid = idFilter.match(/^eq\.(.+)$/)
+      const mcode = codeFilter.match(/^eq\.(.+)$/)
+      if (mid) rows = rows.filter((c) => c.id === mid[1])
+      else if (mcode) rows = rows.filter((c) => c.code === mcode[1])
+      return Promise.resolve(jsonRes(rows.map((c) => ({ id: c.id, code: c.code, is_active: c.is_active, data: c.data }))))
+    }
+    if (path === '/rest/v1/rpc/yehja_admin_update_coupon') {
+      // شبیه‌سازیِ دقیقِ semantics migration 20261227120000
+      const p = JSON.parse(bodyText) as Record<string, unknown>
+      stubState.couponRpcCalls++
+      stubState.lastCouponRpc = p
+      if (stubState.forceCouponRpcCode) return Promise.resolve(jsonRes({ code: stubState.forceCouponRpcCode, message: 'forced for test' }, 400))
+      const c = stubState.coupons.find((x) => x.id === String(p.p_id))
+      if (!c) return Promise.resolve(jsonRes({ code: 'P0010', message: 'coupon not found' }, 400))
+      const data = (c.data && typeof c.data === 'object' && !Array.isArray(c.data) ? c.data : {}) as Record<string, unknown>
+      const rawUsed = data.usedCount
+      let used = 0
+      if (rawUsed !== undefined && rawUsed !== null) {
+        if (typeof rawUsed !== 'number' || !Number.isInteger(rawUsed) || rawUsed < 0 || rawUsed > 2147483647) return Promise.resolve(jsonRes({ code: 'P0012', message: 'usedCount corrupt' }, 400))
+        used = rawUsed
+      }
+      const usedByArr = data.usedByPhones
+      if (usedByArr !== undefined && usedByArr !== null) {
+        if (!Array.isArray(usedByArr) || !usedByArr.every((x) => typeof x === 'string')) return Promise.resolve(jsonRes({ code: 'P0012', message: 'usedByPhones corrupt' }, 400))
+      } else if (usedByArr === null) {
+        return Promise.resolve(jsonRes({ code: 'P0012', message: 'usedByPhones corrupt' }, 400))
+      }
+      const counts = data.usedByPhoneCounts
+      if (counts !== undefined && counts !== null) {
+        if (typeof counts !== 'object' || Array.isArray(counts)) return Promise.resolve(jsonRes({ code: 'P0012', message: 'counts not object' }, 400))
+        for (const v of Object.values(counts as Record<string, unknown>)) {
+          if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1000000) return Promise.resolve(jsonRes({ code: 'P0012', message: 'counts corrupt' }, 400))
+        }
+      }
+      if (p.p_expected_used_count !== undefined && p.p_expected_used_count !== null && used !== Number(p.p_expected_used_count)) {
+        return Promise.resolve(jsonRes({ code: 'P0011', message: 'coupon changed concurrently' }, 400))
+      }
+      const allowed = ['code', 'title', 'type', 'value', 'usageLimit', 'minOrderAmount', 'maxDiscountAmount', 'maxUsesPerPhone', 'audience', 'phones', 'expiresAt', 'isActive']
+      const f = (p.p_fields ?? {}) as Record<string, unknown>
+      for (const k of Object.keys(f)) {
+        if (!allowed.includes(k)) return Promise.resolve(jsonRes({ code: 'P0013', message: 'forbidden: ' + k }, 400))
+      }
+      const newData: Record<string, unknown> = { ...data }
+      for (const k of Object.keys(f)) {
+        if (k === 'isActive') c.is_active = !!f[k]
+        else if (k === 'code') c.code = String(f[k]).toUpperCase()
+        newData[k] = f[k]
+      }
+      newData.id = c.id
+      c.data = newData
+      return Promise.resolve(jsonRes({ ok: true, coupon: { id: c.id, code: c.code, is_active: c.is_active, data: c.data }, usedCount: used }))
+    }
+    if (path === '/rest/v1/yehja_products') {
+      // فقط بررسیِ وجود محصول برای review_submit
+      const id = qs.get('id') ?? ''
+      const m = id.match(/^eq\.(.+)$/)
+      if (m && m[1] === 'p-1') return Promise.resolve(jsonRes([{ id: 'p-1' }]))
+      return Promise.resolve(jsonRes([]))
+    }
+    if (path === '/rest/v1/yehja_reviews') {
+      if (method === 'POST') {
+        let row: Record<string, unknown> = {}
+        try { row = JSON.parse(bodyText) } catch { /* خام */ }
+        stubState.insertedReviews.push(row)
+        return Promise.resolve(jsonRes(null, 201))
+      }
+      const select = qs.get('select') ?? ''
+      const productFilter = qs.get('product_id') ?? ''
+      const statusFilter = qs.get('status') ?? ''
+      let rows = stubState.reviews
+      const pm = productFilter.match(/^eq\.(.+)$/)
+      if (pm) rows = rows.filter((r) => r.product_id === pm[1])
+      void select
+      void statusFilter
+      return Promise.resolve(jsonRes(rows.map((r) => ({ id: r.id, rating: r.rating, data: r.data, created_at: r.created_at }))))
+    }
+    if (path === '/rest/v1/yehja_orders') {
+      if (method === 'PATCH') {
+        if (stubState.flipBeforePatch) { const f = stubState.flipBeforePatch; stubState.flipBeforePatch = null; f() }
+        // مقایسه-و-تنظیم: status=eq.<prev> باید با سطر فعلی جور باشد؛ وگرنه ۰ ردیف (رقابت باخت)
+        const m = (qs.get('status') ?? '').match(/^eq\.(.+)$/)
+        const expectStatus = m ? m[1] : null
+        if (expectStatus !== null && stubState.orderRowStatus === expectStatus && !['cancelled', 'refunded'].includes(stubState.orderRowStatus)) {
+          const next = (() => { try { return String((JSON.parse(bodyText) as Record<string, unknown>).status ?? '') } catch { return '' } })()
+          stubState.orderRowStatus = next || stubState.orderRowStatus
+          return Promise.resolve(jsonRes([{ id: 'o-1' }]))
+        }
+        return Promise.resolve(jsonRes([]))
+      }
+      const select = qs.get('select') ?? ''
+      if (select.includes('status') && qs.get('id')) return Promise.resolve(jsonRes([{ status: stubState.orderRowStatus }]))
+      // فقط برای بررسیِ سفارش اول (کد خوشامدگویی)
+      return Promise.resolve(jsonRes([]))
+    }
+    return Promise.resolve(jsonRes({ message: 'stub: unhandled ' + method + ' ' + path }, 404))
+  }
+}
+
+Deno.env.set('SUPABASE_URL', 'https://stub.invalid')
+Deno.env.set('SUPABASE_ANON_KEY', 'stub-anon')
+Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'stub-service')
+Deno.env.delete('OWNER_PHONE')
+installFetchStub()
+
+const { handler } = await import('../functions/admin-api/index.ts')
+
+const RESET = () => {
+  stubState.rpcMode = 'ok'
+  stubState.cancelMode = 'ok'
+  stubState.cancelCalls = 0
+  stubState.orderRowStatus = 'pending'
+  stubState.stock = new Map([['prod-1', 10]])
+  stubState.orders = []
+  stubState.rpcCalls = 0
+  stubState.abandonedCartCalls = 0
+  stubState.reviews = []
+  stubState.flipBeforePatch = null
+  stubState.insertedReviews = []
+  stubState.coupons = []
+  stubState.couponRpcCalls = 0
+  stubState.lastCouponRpc = null
+  stubState.forceCouponRpcCode = null
+  stubState.insertedCoupons = []
+}
+const post = (tok: string, body: unknown) =>
+  handler(new Request('https://stub.invalid/functions/v1/admin-api?action=place_order', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }))
+const orderBody = (key: unknown) => ({ items: [{ id: 'prod-1', qty: 2 }], addressLine: 'تهران، خیابان ولیعصر، کوچه بهار، پلاک ۱۲', idempotencyKey: key })
+
+Deno.test('۱) درخواست اول با کلید معتبر → RPC تراکنشی صدا می‌خورد؛ سفارش ثبت می‌شود', async () => {
+  RESET()
+  const res = await post('tok-user1', orderBody('idem-test-0001-aaaa-bbbb-cccc-dddddddddddd'))
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.ok, true)
+  assertEquals(stubState.rpcCalls, 1)
+  assertEquals(stubState.orders.length, 1)
+  assertEquals(stubState.stock.get('prod-1'), 8)
+})
+
+Deno.test('۲) تلاش مجدد با همان کلید → dedup؛ بدون RPC دوبارهٔ موفق؛ هیچ اثر جانبی تکرار نمی‌شود', async () => {
+  RESET()
+  const body = orderBody('idem-test-0002-aaaa-bbbb-cccc-dddddddddddd')
+  const r1 = await post('tok-user1', body)
+  assertEquals(r1.status, 200)
+  const cartCallsAfterFirst = stubState.abandonedCartCalls
+  const r2 = await post('tok-user1', body)
+  const d2 = await r2.json()
+  assertEquals(r2.status, 200)
+  assertEquals(d2.deduplicated, true)
+  assertEquals(stubState.orders.length, 1)
+  assertEquals(stubState.stock.get('prod-1'), 8) // موجودی دوباره کم نشد
+  assertEquals(stubState.abandonedCartCalls, cartCallsAfterFirst) // اثر جانبی دوم نداشت
+})
+
+Deno.test('۳) همان کلید برای کاربر دیگر → سفارش مجزا (بدون دسترسی متقاطع و بدون نشت داده)', async () => {
+  RESET()
+  const key = 'idem-test-0003-aaaa-bbbb-cccc-dddddddddddd'
+  const r1 = await post('tok-user1', orderBody(key))
+  const first = (await r1.json()).order
+  const r2 = await post('tok-user2', orderBody(key))
+  const d2 = await r2.json()
+  assertEquals(r2.status, 200)
+  assertEquals(d2.deduplicated !== true, true)
+  assertEquals(d2.order.id !== first.id, true)
+  assertEquals(stubState.orders.length, 2)
+})
+
+Deno.test('۴) بدون کلید → ۴۰۰؛ RPC حتی صدا نمی‌خورد', async () => {
+  RESET()
+  const res = await post('tok-user1', { items: [{ id: 'prod-1', qty: 1 }], addressLine: 'تهران، خیابان ولیعصر، پلاک ۱۲' })
+  assertEquals(res.status, 400)
+  assertEquals(stubState.rpcCalls, 0)
+  assertEquals(stubState.orders.length, 0)
+})
+
+Deno.test('۵) کلید خالی/غیرمعتبر → ۴۰۰', async () => {
+  RESET()
+  for (const bad of ['', '   ', 'bad key!!', 'abc']) {
+    const res = await post('tok-user1', orderBody(bad))
+    assertEquals(res.status, 400)
+  }
+  assertEquals(stubState.orders.length, 0)
+})
+
+Deno.test('۶) کلید بیش از ۸۰ کاراکتر → ۴۰۰', async () => {
+  RESET()
+  const res = await post('tok-user1', orderBody('a'.repeat(81)))
+  assertEquals(res.status, 400)
+  assertEquals(stubState.orders.length, 0)
+})
+
+Deno.test('۷) خطای شبکه هنگام فراخوانی RPC (پاسخ نامشخص) → ۵۰۰ با tracking؛ «ثبت نشد» ادعا نمی‌شود؛ کلید حفظ می‌شود', async () => {
+  RESET()
+  stubState.rpcMode = 'network_throw'
+  const res = await post('tok-user1', orderBody('idem-test-0007-aaaa-bbbb-cccc-dddddddddddd'))
+  const data = await res.json()
+  assertEquals(res.status, 500)
+  assertEquals(typeof data.tracking, 'string')
+  assertEquals(stubState.orders.length, 0)
+  assertEquals(stubState.stock.get('prod-1'), 10)
+})
+
+Deno.test('۸) خطای HTTP ۵۰۰ از RPC → ۵۰۰ با tracking id؛ سفارشی ثبت نمی‌شود', async () => {
+  RESET()
+  stubState.rpcMode = 'http_500'
+  const res = await post('tok-user1', orderBody('idem-test-0008-aaaa-bbbb-cccc-dddddddddddd'))
+  const data = await res.json()
+  assertEquals(res.status, 500)
+  assertEquals(typeof data.tracking, 'string')
+  assertEquals(stubState.orders.length, 0)
+  assertEquals(stubState.stock.get('prod-1'), 10)
+})
+
+Deno.test('۹) موجودی کافی نیست (P0001 از تراکنش) → ۴۰۹؛ هیچ چیزی ثبت/کم نمی‌شود', async () => {
+  RESET()
+  stubState.stock.set('prod-1', 1)
+  const res = await post('tok-user1', orderBody('idem-test-0009-aaaa-bbbb-cccc-dddddddddddd'))
+  assertEquals(res.status, 409)
+  assertEquals(stubState.orders.length, 0)
+  assertEquals(stubState.stock.get('prod-1'), 1)
+})
+
+Deno.test('۱۰) دو کلید متفاوت → دو سفارش مستقل', async () => {
+  RESET()
+  const r1 = await post('tok-user1', orderBody('idem-test-0010-aaaa-bbbb-cccc-ddddddddddda'))
+  const r2 = await post('tok-user1', orderBody('idem-test-0010-aaaa-bbbb-cccc-dddddddddddb'))
+  assertEquals(r1.status, 200)
+  assertEquals(r2.status, 200)
+  assertEquals(stubState.orders.length, 2)
+})
+
+Deno.test('۱۱) توکن نامعتبر → ۴۰۱؛ RPC صدا نمی‌خورد', async () => {
+  RESET()
+  const res = await post('tok-forged', orderBody('idem-test-0011-aaaa-bbbb-cccc-dddddddddddd'))
+  assertEquals(res.status, 401)
+  assertEquals(stubState.rpcCalls, 0)
+})
+
+// هم‌زمانیِ دو درخواست با کلید جدید یکسان (RACE): با PostgreSQL واقعی در
+// supabase/tests/race_place_order_local.mjs اثبات می‌شود — نه اینجا.
+Deno.test({
+  name: '۱۲) RACE اتمیک — به supabase/tests/race_place_order_local.mjs (PostgreSQL واقعی) منتقل شد؛ اینجا تکرار نمی‌شود',
+  ignore: true,
+  fn: () => Promise.resolve(),
+})
+
+function assertEquals<T>(actual: T, expected: T, msg?: string) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error((msg ? msg + ' — ' : '') + `actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`)
+  }
+}
+
+const postAdmin = (tok: string, action: string, body: unknown) =>
+  handler(new Request('https://stub.invalid/functions/v1/admin-api?action=' + action, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }))
+
+Deno.test('۱۳) لغو ادمین — RPC تراکنشی صدا می‌خورد؛ ۲۰۰ با restocked', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.ok, true)
+  assertEquals(data.restocked, 2)
+  assertEquals(stubState.cancelCalls, 1)
+})
+
+Deno.test('۱۴) لغو سفارشِ ناموجود (P0006) → ۴۰۴ «order not found»', async () => {
+  RESET()
+  stubState.cancelMode = 'p0006'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-x', status: 'cancelled' })
+  assertEquals(res.status, 404)
+})
+
+Deno.test('۱۵) لغو سفارش ارسال‌شده (P0007) → ۴۰۹ «این سفارش دیگر قابل لغو نیست.»', async () => {
+  RESET()
+  stubState.cancelMode = 'p0007'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(data.error, 'این سفارش دیگر قابل لغو نیست.')
+})
+
+Deno.test('۱۶) شکست برگشت موجودی (P0004) → ۴۰۹ با پیام ایمن؛ هیچ ادعای موفقیت نمی‌شود', async () => {
+  RESET()
+  stubState.cancelMode = 'p0004'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(typeof data.error, 'string')
+  assertEquals(String(data.error).includes('برگشت موجودی'), true)
+})
+
+Deno.test('۱۷) خطای ۵۰۰ RPC لغو → ۵۰۰ عمومی (بدون نشت جزئیات داخلی)', async () => {
+  RESET()
+  stubState.cancelMode = 'http_500'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 500)
+})
+
+Deno.test('۱۸) لغو تکراری (deduplicated=true از RPC) → {ok:true, noop:true} بدون خطا', async () => {
+  RESET()
+  stubState.cancelMode = 'dedup'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.noop, true)
+})
+
+Deno.test('۱۹) تغییر وضعیت غیرلغو همچنان کار می‌کند (PATCH مقایسه-و-تنظیم → {ok:true})', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'processing' })
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.ok, true)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۲۰) مشتری (غیر staff) اصلاً به update_order راه ندارد → ۴۰۳', async () => {
+  RESET()
+  const res = await postAdmin('tok-user1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 403)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۲۱) دو تغییر هم‌زمان pending→shipped و pending→delivered ⇒ فقط یکی برنده؛ دیگری ۴۰۹', async () => {
+  RESET()
+  const [r1, r2] = await Promise.all([
+    postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'shipped' }),
+    postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'delivered' }),
+  ])
+  const s1 = r1.status, s2 = r2.status
+  assertEquals([200, 409].sort().join(','), [s1, s2].sort().join(','))
+  assertEquals(s1 !== s2, true)
+})
+
+Deno.test('۲۲) رقابت «تغییر وضعیت به shipped» با «لغو RPC» ⇒ ناوردایی: دقیقاً یکی می‌برد', async () => {
+  for (let i = 0; i < 10; i++) {
+    RESET()
+    stubState.cancelMode = 'auto'
+    const [rCancel, rShip] = await Promise.all([
+      postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' }),
+      postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'shipped' }),
+    ])
+    const cancelWon = rCancel.status === 200 && stubState.orderRowStatus === 'cancelled'
+    const shipWon = rShip.status === 200 && stubState.orderRowStatus === 'shipped'
+    // دقیقاً یکی برنده؛ وضعیت نهایی با برنده می‌خواند؛ هیچ‌وقت هر دو موفق نمی‌شوند
+    assertEquals(cancelWon !== shipWon, true)
+    const loser = cancelWon ? rShip : rCancel
+    assertEquals(loser.status, 409)
+  }
+})
+
+Deno.test('۲۳) وضعیت نهایی (cancelled/refunded) حتی با CAS خام هم قابل بازنویسی نیست', async () => {
+  RESET()
+  stubState.orderRowStatus = 'cancelled'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'processing' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.orderRowStatus, 'cancelled')
+})
+
+Deno.test('۲۴) CAS: اگر ردیف بین خواندن و نوشتن توسط رقیب تغییر کند ⇒ این درخواست ۴۰۹ می‌گیرد و چیزی نمی‌نویسد', async () => {
+  RESET()
+  // در میانهٔ پرواز، رقیب سفارش را لغو می‌کند؛ CAS دیگر با «pending» جور نیست ⇒ ۰ ردیف ⇒ ۴۰۹
+  stubState.flipBeforePatch = () => { stubState.orderRowStatus = 'cancelled' }
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'shipped' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.orderRowStatus, 'cancelled')
+})
+
+Deno.test('۲۴-ب) گذارهای متوالیِ مجاز همچنان کار می‌کنند (pending→shipped سپس shipped→delivered)', async () => {
+  RESET()
+  const r1 = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'shipped' })
+  assertEquals(r1.status, 200)
+  const r2 = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'delivered' })
+  assertEquals(r2.status, 200)
+  assertEquals(stubState.orderRowStatus, 'delivered')
+})
+
+const reviewsGet = (productId: string) =>
+  handler(new Request('https://stub.invalid/functions/v1/admin-api?action=reviews_list_public&productId=' + encodeURIComponent(productId), {
+    method: 'GET',
+  }))
+
+Deno.test('۲۵) reviews_list_public — نام‌های قدیمی خامِ stored داخل پاسخ نمی‌آیند (یک‌بخشی/دوبخشی/چندبخشی/خالی)', async () => {
+  RESET()
+  stubState.reviews = [
+    { id: 'r1', rating: 5, product_id: 'p-1', created_at: '2026-12-01T00:00:00Z', data: { title: 't1', body: 'b1', userName: 'Ali' } },
+    { id: 'r2', rating: 4, product_id: 'p-1', created_at: '2026-12-02T00:00:00Z', data: { title: 't2', body: 'b2', userName: 'Ali Rezaei' } },
+    { id: 'r3', rating: 5, product_id: 'p-1', created_at: '2026-12-03T00:00:00Z', data: { title: 't3', body: 'b3', userName: 'Ali Reza Mohammadi' } },
+    { id: 'r4', rating: 3, product_id: 'p-1', created_at: '2026-12-04T00:00:00Z', data: { title: 't4', body: 'b4', userName: '' } },
+    { id: 'r5', rating: 5, product_id: 'p-1', created_at: '2026-12-05T00:00:00Z', data: { title: 't5', body: 'b5', userName: 'علی   رضایی   محمدی' } },
+  ]
+  const res = await reviewsGet('p-1')
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  const byId = Object.fromEntries((data.reviews as { id: string; userName: string }[]).map((r) => [r.id, r.userName]))
+  assertEquals(byId['r1'], 'Ali')
+  assertEquals(byId['r2'], 'Ali R.')
+  assertEquals(byId['r3'], 'Ali M.')
+  assertEquals(byId['r4'], 'کاربر یه جا')
+  assertEquals(byId['r5'], 'علی م.')
+  for (const r of data.reviews as Record<string, unknown>[]) {
+    // هیچ فیلد خام هویتی (phone, userId, email) نباید در پاسخ عمومی باشد
+    assertEquals('phone' in r, false)
+    assertEquals('userId' in r, false)
+    assertEquals('email' in r, false)
+  }
+})
+
+Deno.test('۲۶) review_submit — «دیدگاه جدید»: نام پروفایل هرگز خام ذخیره نمی‌شود؛ خروجی review_list_public هم ماسک‌شده است', async () => {
+  RESET()
+  const res = await postAdmin('tok-user1', 'review_submit', { productId: 'p-1', rating: 5, title: 'عنوان تست', body: 'متن دیدگاه تست' })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.insertedReviews.length, 1)
+  const stored = stubState.insertedReviews[0]
+  const storedUserName = String((stored.data as Record<string, unknown>)?.userName ?? '')
+  // نام خام پروفایل («کاربر یک») نباید در ذخیره بماند
+  assertEquals(storedUserName.includes('یک') && !storedUserName.endsWith('ی.'), false)
+  assertEquals(storedUserName, 'کاربر ی.')
+  // و در پاسخ عمومی هم ماسک است (ذخیره‌شده ماسک ⇒ خواندن هم ماسک)
+  stubState.reviews = [{
+    id: String(stored.id), rating: 5, product_id: 'p-1', created_at: String(stored.created_at),
+    data: stored.data as Record<string, unknown>,
+  }]
+  const listRes = await reviewsGet('p-1')
+  const listData = await listRes.json()
+  const names = (listData.reviews as { userName: string }[]).map((r) => r.userName)
+  assertEquals(names, ['کاربر ی.'])
+})
+
+Deno.test('۲۷) لغو سفارشِ پرداخت‌شده (P0009 از RPC) ⇒ ۴۰۹ با راهنمای مسیر استرداد؛ هیچ تغییری اعمال نمی‌شود', async () => {
+  RESET()
+  stubState.cancelMode = 'p0009'
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-1', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(String(data.error).includes('استرداد'), true)
+  assertEquals(stubState.orderRowStatus, 'pending')
+})
+
+const couponCheck = (subtotal: number, code: string) =>
+  postAdmin('tok-user1', 'coupon_check', { code, subtotal, phone: '09121234567' })
+
+Deno.test('۲۸) couponQuote — شمارندهٔ پایدار usedByPhoneCounts مبناست؛ fallback به آرایهٔ قدیمی', async () => {
+  RESET()
+  // (الف) شمارندهٔ پایدار در سقف است ⇒ رد، حتی اگر آرایهٔ قدیمی خالی باشد (وضعیت پس از eviction)
+  stubState.coupons = [{ id: 'c1', code: 'EVICTED', is_active: true, data: { type: 'percent', value: 10, usedCount: 1000, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: [], usedByPhoneCounts: { '09121234567': 2 } } }]
+  const a = await couponCheck(100000, 'EVICTED')
+  assertEquals(a.status, 400)
+  const aBody = await a.json()
+  assertEquals(String(aBody.error).includes('قبلاً برای این شماره'), true)
+  // (ب) شمارندهٔ پایدار زیر سقف ⇒ مجاز
+  stubState.coupons = [{ id: 'c2', code: 'ALMOST', is_active: true, data: { type: 'percent', value: 10, usedCount: 5, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: [], usedByPhoneCounts: { '09121234567': 1 } } }]
+  const b = await couponCheck(100000, 'ALMOST')
+  assertEquals(b.status, 200)
+  // (ج) کوپن legacy (بدون شمارنده): occurrenceهای آرایهٔ قدیمی شمار می‌شوند
+  stubState.coupons = [{ id: 'c3', code: 'LEGACY2', is_active: true, data: { type: 'percent', value: 10, usedCount: 2, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: ['09121234567', '09121234567'] } }]
+  const c = await couponCheck(100000, 'LEGACY2')
+  assertEquals(c.status, 400)
+  // (د) کوپن legacy زیر سقف ⇒ مجاز
+  stubState.coupons = [{ id: 'c4', code: 'LEGACY1', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: ['09121234567'] } }]
+  const d = await couponCheck(100000, 'LEGACY1')
+  assertEquals(d.status, 200)
+})
+
+Deno.test('۲۹) coupon_toggle — فقط RPC (ادغام isActive، قفل ردیف)؛ هیچ بازنویسی stale روی «data» رخ نمی‌دهد', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'c-toggle', code: 'TOG10', is_active: true, data: { type: 'percent', value: 10, usedCount: 7, usedByPhones: ['09121234567'], usedByPhoneCounts: { '09121234567': 7 } } }]
+  const res = await postAdmin('tok-admin1', 'coupon_toggle', { id: 'c-toggle', is_active: false })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.couponRpcCalls, 1)
+  assertEquals(stubState.lastCouponRpc?.p_expected_used_count ?? null, null) // merge-only؛ بدون گارد
+  const after = stubState.coupons[0]
+  assertEquals(after.is_active, false)
+  assertEquals((after.data as Record<string, unknown>).usedCount, 7) // شمارنده‌ها دست‌نخورده
+  assertEquals(JSON.stringify((after.data as Record<string, unknown>).usedByPhoneCounts), JSON.stringify({ '09121234567': 7 }))
+  const body = await res.json()
+  assertEquals(body.coupon.is_active, false)
+})
+
+Deno.test('۳۰) coupon_save (کوپن موجود) — RPC با expected_used_count؛ شمارنده‌ها از دست نمی‌روند', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'c-save', code: 'SAVE10', is_active: true, data: { type: 'percent', value: 10, title: 'قدیمی', usedCount: 3, usedByPhones: ['09121234567'], usedByPhoneCounts: { '09121234567': 3 } } }]
+  const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'c-save', code: 'SAVE10', type: 'percent', value: 20, title: 'عنوان تازه', usageLimit: 50, minOrderAmount: 10000, maxDiscountAmount: 0, maxUsesPerPhone: 2, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.couponRpcCalls, 1)
+  assertEquals(stubState.lastCouponRpc?.p_expected_used_count, 3)
+  assertEquals((stubState.lastCouponRpc?.p_fields as Record<string, unknown>)?.title, 'عنوان تازه')
+  const after = stubState.coupons[0].data as Record<string, unknown>
+  assertEquals(after.title, 'عنوان تازه')
+  assertEquals(after.usedCount, 3)
+  assertEquals(JSON.stringify(after.usedByPhoneCounts), JSON.stringify({ '09121234567': 3 }))
+  // اگر کوپن هم‌زمان تغییر کند (P0011) ⇒ ۴۰۹
+  stubState.forceCouponRpcCode = 'P0011'
+  const res2 = await postAdmin('tok-admin1', 'coupon_save', { id: 'c-save', code: 'SAVE10', type: 'percent', value: 20, title: 'x', usageLimit: 50, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 2, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res2.status, 409)
+})
+
+Deno.test('۳۱) couponQuote — کلید خراب fail-closed؛ فقط نبودِ کلید مجاز به fallback است', async () => {
+  // یادداشت: JSON.stringify، NaN و Infinity را به null تبدیل می‌کند — در این مسیرها NaN عملاً نقش «کلید موجود با مقدار null» را بازی می‌کند (خودش هم مسیر معتبری از fail-closed است)
+  const bad = [-1, 1.5, 2.0000001, 1000001, NaN]
+  for (const v of bad) {
+    RESET()
+    stubState.coupons = [{ id: 'cx', code: 'BADCNT', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, minOrderAmount: 0, maxUsesPerPhone: 3, usedByPhones: ['09121234567'], usedByPhoneCounts: { '09121234567': v } } }]
+    const r = await couponCheck(100000, 'BADCNT')
+    assertEquals(r.status, 400, 'expected 400 for counter ' + String(v))
+  }
+  // رشته‌ای بودن مقدار
+  RESET()
+  stubState.coupons = [{ id: 'cx2', code: 'STRCNT', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, minOrderAmount: 0, maxUsesPerPhone: 3, usedByPhoneCounts: { '09121234567': '2' as unknown as number } } }]
+  assertEquals((await couponCheck(100000, 'STRCNT')).status, 400)
+  // map خراب (array به‌جای object)
+  RESET()
+  stubState.coupons = [{ id: 'cx3', code: 'ARRCNT', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, minOrderAmount: 0, maxUsesPerPhone: 3, usedByPhoneCounts: [1, 2] as unknown as Record<string, number> } }]
+  assertEquals((await couponCheck(100000, 'ARRCNT')).status, 400)
+  // شمارندهٔ صفر معتبر است (زیر سقف)
+  RESET()
+  stubState.coupons = [{ id: 'cx4', code: 'ZEROCNT', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, maxUsesPerPhone: 3, usedByPhoneCounts: { '09121234567': 0 } } }]
+  assertEquals((await couponCheck(100000, 'ZEROCNT')).status, 200)
+})
+
+Deno.test('۳۲) coupon_save (کوپن جدید) — شمارنده‌ها صفر صریح ثبت می‌شوند', async () => {
+  RESET()
+  const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'c-new', code: 'NEW20', type: 'fixed', value: 5000, title: 'جدید', usageLimit: 10, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.insertedCoupons.length, 1)
+  const d = stubState.insertedCoupons[0].data as Record<string, unknown>
+  assertEquals(d.usedCount, 0)
+  assertEquals(JSON.stringify(d.usedByPhones), '[]')
+})
+
+Deno.test('۳۳) couponQuote — usedCount/usageLimit/maxUsesPerPhone خراب ⇒ 400؛ هرگز صفر تلقی نمی‌شوند', async () => {
+  const badCounters: Array<Record<string, unknown>> = [
+    { usedCount: -1 },
+    { usedCount: 1.5 },
+    { usedCount: 2147483649 },
+    { usedCount: 'abc' },
+    { usedCount: NaN },
+  ]
+  for (const [i, bad] of badCounters.entries()) {
+    RESET()
+    stubState.coupons = [{ id: 'cu-' + i, code: 'CBAD' + i, is_active: true, data: { type: 'percent', value: 10, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [], ...bad } }]
+    const r = await couponCheck(100000, 'CBAD' + i)
+    assertEquals(r.status, 400, 'expected 400 for ' + JSON.stringify(bad))
+  }
+  // usageLimit خراب ⇒ 400
+  for (const [i, bad] of ([-1, 1.5, 2147483649, 'abc', NaN] as unknown[]).entries()) {
+    RESET()
+    stubState.coupons = [{ id: 'lu-' + i, code: 'LBAD' + i, is_active: true, data: { type: 'percent', value: 10, minOrderAmount: 0, usedByPhones: [], usedCount: 0, usageLimit: bad } }]
+    assertEquals((await couponCheck(100000, 'LBAD' + i)).status, 400)
+  }
+  // maxUsesPerPhone خراب ⇒ 400
+  for (const [i, bad] of ([-1, 1.5, 101, 'abc', NaN] as unknown[]).entries()) {
+    RESET()
+    stubState.coupons = [{ id: 'mu-' + i, code: 'MBAD' + i, is_active: true, data: { type: 'percent', value: 10, minOrderAmount: 0, usedByPhones: [], usedCount: 0, maxUsesPerPhone: bad } }]
+    assertEquals((await couponCheck(100000, 'MBAD' + i)).status, 400)
+  }
+  // minOrderAmount خراب ⇒ 400/نامعتبر
+  for (const [i, bad] of ([-1, 'abc', 1000000000001, NaN] as unknown[]).entries()) {
+    RESET()
+    stubState.coupons = [{ id: 'mo-' + i, code: 'MOBAD' + i, is_active: true, data: { type: 'percent', value: 10, minOrderAmount: bad, usedByPhones: [], usedCount: 0 } }]
+    assertEquals((await couponCheck(100000, 'MOBAD' + i)).status, 400)
+  }
+  // سالم: usageLimit=0 (بدون سقف) و usedCount=0 ⇒ ۲۰۰
+  RESET()
+  stubState.coupons = [{ id: 'ok0', code: 'LIMITOK', is_active: true, data: { type: 'percent', value: 10, minOrderAmount: 0, usedByPhones: [], usedCount: 0, usageLimit: 0 } }]
+  assertEquals((await couponCheck(100000, 'LIMITOK')).status, 200)
+})
+
+Deno.test('۳۴) couponQuote — usedByPhones موجود ولی خراب (null/رشته/شیء/عضو غیررشته‌ای) ⇒ 400', async () => {
+  const variants: Array<Record<string, unknown>> = [
+    { usedByPhones: null },
+    { usedByPhones: 'corrupted-history' },
+    { usedByPhones: { '09121234567': 1 } },
+    { usedByPhones: [123, '09121234567'] },
+    { usedByPhones: [null] },
+    { usedByPhones: true },
+  ]
+  for (const [i, bad] of variants.entries()) {
+    RESET()
+    stubState.coupons = [{ id: 'up-' + i, code: 'UP' + i, is_active: true, data: { type: 'percent', value: 10, usedCount: 2, minOrderAmount: 0, maxUsesPerPhone: 2, ...bad } }]
+    const r = await couponCheck(100000, 'UP' + i)
+    assertEquals(r.status, 400, 'expected 400 for usedByPhones=' + JSON.stringify(bad.usedByPhones))
+  }
+  // سالم: آرایهٔ رشته‌ها با سقف ۲ و سابقهٔ ۱ ⇒ ۲۰۰
+  RESET()
+  stubState.coupons = [{ id: 'up-ok', code: 'UP_OK', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: ['09121234567'] } }]
+  assertEquals((await couponCheck(100000, 'UP_OK')).status, 200)
+})
+
+Deno.test('۳۵) couponQuote — شمارندهٔ خراب در usedByPhoneCounts با maxUsesPerPhone=۰/بدون سقف ⇒ 400', async () => {
+  const variants: Array<Record<string, unknown>> = [
+    { maxUsesPerPhone: 0, usedByPhoneCounts: { '09121234567': -1 } },
+    { maxUsesPerPhone: 0, usedByPhoneCounts: { '09121234567': 2.5 } },
+    { maxUsesPerPhone: 0, usedByPhoneCounts: { '09121234567': '2' } },
+    { usedByPhoneCounts: { other: 1, mine: 1000001 } }, // نبودن سقف هر شماره
+    { usedByPhoneCounts: null },
+    { usedByPhoneCounts: [1] },
+    { usedByPhoneCounts: 'map' },
+  ]
+  for (const [i, bad] of variants.entries()) {
+    RESET()
+    stubState.coupons = [{ id: 'z-' + i, code: 'ZBAD' + i, is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, usedByPhones: [], ...bad } }]
+    const r = await couponCheck(100000, 'ZBAD' + i)
+    assertEquals(r.status, 400, 'expected 400 for ' + JSON.stringify(bad))
+  }
+  // سالم: maxUsesPerPhone=0 و نقشهٔ معتبر ⇒ ۲۰۰
+  RESET()
+  stubState.coupons = [{ id: 'z-ok', code: 'Z_OK', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, usedByPhones: [], maxUsesPerPhone: 0, usedByPhoneCounts: { '09121234567': 5 } } }]
+  assertEquals((await couponCheck(100000, 'Z_OK')).status, 200)
+})
+
+Deno.test('۳۶) couponCheck/coupon_check روی سقف ۲ و شمارندهٔ صفر (legacy سالم) ⇒ ۲۰۰؛ سابقهٔ ۲ ⇒ 400', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'leg', code: 'LEGACY0', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: [] } }]
+  assertEquals((await couponCheck(100000, 'LEGACY0')).status, 200)
+  RESET()
+  stubState.coupons = [{ id: 'leg2', code: 'LEGACY2', is_active: true, data: { type: 'percent', value: 10, usedCount: 2, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: ['09121234567', '09121234567'] } }]
+  assertEquals((await couponCheck(100000, 'LEGACY2')).status, 400)
+})
+
+Deno.test('۳۷) مسیر واقعی handler: coupon_toggle با P0012 از RPC ⇒ ۴۰۹ (integration از طریق handler)', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'tg-int', code: 'TGINT', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, usedByPhones: 'corrupted-history' } }]
+  const r = await postAdmin('tok-admin1', 'coupon_toggle', { id: 'tg-int', is_active: false })
+  assertEquals(r.status, 409)
+})
+
+Deno.test('۳۸) مسیر واقعی handler: coupon_save (کوپن موجود) با P0012 از RPC ⇒ ۴۰۹', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'sv-int', code: 'SVINT', is_active: true, data: { type: 'percent', value: 10, usedCount: 1, usedByPhones: [123] } }]
+  const r = await postAdmin('tok-admin1', 'coupon_save', { id: 'sv-int', code: 'SVINT', type: 'percent', value: 20, title: 'x', usageLimit: 5, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 1, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(r.status, 409)
+})
+
+Deno.test('۳۹) coupon_save — شمارندهٔ بالای ۱ میلیارد (≤ int4) گارد هم‌زمانی را null نمی‌کند', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'bigcnt', code: 'BIGCNT', is_active: true, data: { type: 'percent', value: 10, title: 'مثل قدیم', usedCount: 1500000000, usedByPhones: [], usedByPhoneCounts: {} } }]
+  const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'bigcnt', code: 'BIGCNT', type: 'percent', value: 10, title: 'تازه', usageLimit: 100, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res.status, 200)
+  assertEquals(stubState.lastCouponRpc?.p_expected_used_count, 1500000000)
+  // بالای int4 ⇒ گارد null (RPC خودش P0012 می‌دهد ⇒ ۴۰۹)
+  RESET()
+  stubState.coupons = [{ id: 'big2', code: 'BIG2', is_active: true, data: { type: 'percent', value: 10, title: 'x', usedCount: 2147483648, usedByPhones: [] } }]
+  const res2 = await postAdmin('tok-admin1', 'coupon_save', { id: 'big2', code: 'BIG2', type: 'percent', value: 10, title: 'x', usageLimit: 100, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res2.status, 409)
+  assertEquals(stubState.lastCouponRpc?.p_expected_used_count ?? null, null)
+})
+
+Deno.test('۴۰) couponQuote — سقف‌های فنی مثل consume: usedCount=int4max و شمارندهٔ شماره=۱٬۰۰۰٬۰۰۰ ⇒ 400', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'buf', code: 'BUFUL', is_active: true, data: { type: 'percent', value: 10, usedCount: 2147483647, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [] } }]
+  assertEquals((await couponCheck(100000, 'BUFUL')).status, 400)
+  RESET()
+  stubState.coupons = [{ id: 'bpc', code: 'BPCNT', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [], usedByPhoneCounts: { '09121234567': 1000000 } } }]
+  assertEquals((await couponCheck(100000, 'BPCNT')).status, 400)
+  // سالمِ مرزی: ۱٬۰۰۰٬۰۰۰ − ۱ برای شماره و int4max − ۱ برای usedCount ⇒ ۲۰۰
+  RESET()
+  stubState.coupons = [{ id: 'bpc2', code: 'BPOK', is_active: true, data: { type: 'percent', value: 10, usedCount: 2147483646, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [], usedByPhoneCounts: { '09121234567': 999999 } } }]
+  assertEquals((await couponCheck(100000, 'BPOK')).status, 200)
+})
+
+Deno.test('۴۱) coupon_save — usageLimit=۰ به‌معنی «بدون سقف» بدون تغییر پاس داده می‌شود (کوپن تازه و موجود)', async () => {
+  RESET()
+  // کوپن تازه: usageLimit=۰ باید دقیقاً ۰ ثبت شود (نه ۱)
+  const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'no-lim', code: 'NOLIM', type: 'percent', value: 10, title: 'بدون سقف', usageLimit: 0, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res.status, 200)
+  const d = stubState.insertedCoupons[0].data as Record<string, unknown>
+  assertEquals(d.usageLimit, 0)
+  // کوپن موجود: usageLimit=۰ از طریق RPC به‌عنوان ۰ ارسال می‌شود (نه ۱)
+  RESET()
+  stubState.coupons = [{ id: 'no-lim2', code: 'NOLIM2', is_active: true, data: { type: 'percent', value: 10, usedCount: 3, usageLimit: 50, usedByPhones: [] } }]
+  const res2 = await postAdmin('tok-admin1', 'coupon_save', { id: 'no-lim2', code: 'NOLIM2', type: 'percent', value: 10, title: 'بدون سقف', usageLimit: 0, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(res2.status, 200)
+  assertEquals((stubState.lastCouponRpc?.p_fields as Record<string, unknown>)?.usageLimit, 0)
+})
+
+Deno.test('۴۲) coupon_save — usageLimit نامعتبر هرگز به صفر تبدیل نمی‌شود: undefined/null/""/"abc"/کسری/منفی/overflow ⇒ ۴۰۰ و هیچ RPC/INSERTی صدا زده نمی‌شود', async () => {
+  const badInputs: Array<{ label: string; payload: Record<string, unknown> }> = [
+    { label: 'undefined', payload: {} },
+    { label: 'null', payload: { usageLimit: null } },
+    { label: 'empty string', payload: { usageLimit: '' } },
+    { label: 'abc', payload: { usageLimit: 'abc' } },
+    { label: 'numeric string', payload: { usageLimit: '100' } },
+    { label: 'fractional', payload: { usageLimit: 1.5 } },
+    { label: 'negative', payload: { usageLimit: -1 } },
+    { label: 'int4 overflow', payload: { usageLimit: 2147483648 } },
+    { label: 'huge', payload: { usageLimit: 1e15 } },
+    // نکته: JSON.stringify مقادیر Infinity و NaN را به null تبدیل می‌کند — JSON اصولاً عدد غیرمتناهی ندارد؛
+    // اگر body مستقیماً (بدون stringify) به handler برسد، شرط Number.isFinite همان‌جا آن‌ها را رد می‌کند
+    { label: 'NaN (wire as null)', payload: { usageLimit: NaN } },
+  ]
+  for (const [i, { label, payload }] of badInputs.entries()) {
+    RESET()
+    const base = { id: 'inv-' + i, code: 'INV' + i, type: 'percent', value: 10, title: 't', minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null }
+    const res = await postAdmin('tok-admin1', 'coupon_save', { ...base, ...payload })
+    assertEquals(res.status, 400, label + ' must yield 400')
+    assertEquals(stubState.couponRpcCalls, 0, label + ' must not call RPC')
+    assertEquals(stubState.insertedCoupons.length, 0, label + ' must not insert')
+  }
+  // صریح ۰ پذیرفته می‌شود (کوپن تازه) و صریح ۵ پذیرفته می‌شود
+  RESET()
+  const okZero = await postAdmin('tok-admin1', 'coupon_save', { id: 'ok-z', code: 'OKZERO', type: 'percent', value: 10, title: 't', usageLimit: 0, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(okZero.status, 200)
+  assertEquals((stubState.insertedCoupons[0].data as Record<string, unknown>).usageLimit, 0)
+  RESET()
+  const okFive = await postAdmin('tok-admin1', 'coupon_save', { id: 'ok-5', code: 'OKFIVE', type: 'percent', value: 10, title: 't', usageLimit: 5, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+  assertEquals(okFive.status, 200)
+})
+
+Deno.test('۴۳) coupon_save (کوپن موجود) — usageLimit نامعتبر ⇒ ۴۰۰ و RPC صدا زده نمی‌شود', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'ex-1', code: 'EXONE', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, usageLimit: 50, usedByPhones: [] } }]
+  for (const bad of [undefined, null, '', 'abc', '100', 1.5, -1, 2147483648, NaN] as unknown[]) {
+    RESET()
+    stubState.coupons = [{ id: 'ex-1', code: 'EXONE', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, usageLimit: 50, usedByPhones: [] } }]
+    const res = await postAdmin('tok-admin1', 'coupon_save', { id: 'ex-1', code: 'EXONE', type: 'percent', value: 10, title: 'x', usageLimit: bad, minOrderAmount: 0, maxDiscountAmount: 0, maxUsesPerPhone: 0, audience: 'all', phones: [], isActive: true, expiresAt: null })
+    assertEquals(res.status, 400)
+    assertEquals(stubState.couponRpcCalls, 0)
+  }
+})

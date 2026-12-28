@@ -4,3 +4,6 @@ dist
 .DS_Store
 yehja-dist.zip
 yehja-deploy.zip
+
+# محل پیوند پروژهٔ Supabase CLI — هرگز تُرک نشود (شامل شناسهٔ پروژه)
+supabase/.temp/
