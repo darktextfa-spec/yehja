@@ -362,7 +362,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         auditLog: [{ id: uid('al'), at: createdAt, actor: u.email, action: `ثبت سفارش ${order.code} (پرداخت درب محل)` }, ...s.auditLog],
       }, `feat: سفارش ${order.code}`)
     })
-    setCart([])
+    if (deduplicated) {
+      // پاسخ deduplicated یعنی سفارشِ قبلی بود؛ cart فقط اگر دقیقاً با اقلامِ سفارشِ سرور یکی باشد پاک می‌شود.
+      const serverQty = new Map(so.items.map((i) => [i.id, i.qty]))
+      const sameCart = serverQty.size === cartLines.length && cartLines.every((l) => serverQty.get(l.id) === l.qty)
+      if (sameCart) setCart([])
+    } else {
+      setCart([])
+    }
     return { ok: true, order, deduplicated }
   }
 

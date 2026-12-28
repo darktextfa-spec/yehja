@@ -6,7 +6,8 @@ import {
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import {
-  fingerprintOrder, getSessionStore, rotateOrderKey, WebCryptoUnavailableError,
+  fingerprintOrder, getSessionStore, rotateOrderKey, peekOrderAttempt, verifyAttemptedPayload,
+  WebCryptoUnavailableError, OrderKeyPersistError,
   classifyPlaceOrderOutcome, beginOrderAttempt, finishOrderAttemptSuccess,
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
   type OrderKeyInfo,
@@ -37,7 +38,7 @@ export default function Checkout() {
 
   // کلید idempotency + اثرانگشت SHA-256 در sessionStorage ماندگار می‌شوند:
   // Refresh کلید را از بین نمی‌برد؛ اگر تلاش قبلی در وضعیت attempted/مبهم بود همان کلید حفظ می‌شود؛
-  // هیچ دادهٔ خام (نشانی/شماره/یادداشت) ذخیره نمی‌شود — فقط هش.
+  // هیچ دادهٔ خام نشانی/شمارهٔ تلفن/کوپن در storage نیست؛ فقط هش‌ها + یادداشتِ تلاش (note، حداکثر ۵۰۰ کاراکتر).
   const userId = currentUser?.id ?? null
   const selectedAddress = currentUser?.addresses.find((a) => a.id === selectedAddressId) ?? null
   const effectiveOrder = {
@@ -49,21 +50,51 @@ export default function Checkout() {
     addr: selectedAddress,
   }
   const effectiveOrderJson = JSON.stringify(effectiveOrder)
-  // آماده‌بودن: کاربر مشخص باشد و (اگر نشانی وجود دارد) نشانیِ پیش‌فرض تعیین شده باشد.
+  const draftPayload = () => ({ a: appliedCode, s: shippingId, d: selectedAddressId, n: note.trim() })
+  // آماده‌بودن: کاربر مشخص باشد، پیش‌نویسِ Refresh بازیابی شده باشد و (در صورت وجود نشانی) نشانیِ پیش‌فرض تعیین شده باشد.
   // قبل از آماده‌شدن، fingerprint محاسبه/ذخیره نمی‌شود و دکمهٔ ثبت فعال نمی‌شود.
-  const orderReady = !!currentUser && (currentUser.addresses.length === 0 || selectedAddressId !== '')
+  const addressesKnown = !!currentUser && (currentUser.addresses.length === 0 || selectedAddressId !== '')
+  const [draftLoaded, setDraftLoaded] = useState(false)
+  const orderReady = !!currentUser && draftLoaded && addressesKnown
   const [keyInfo, setKeyInfo] = useState<OrderKeyInfo | null>(null)
   const [fingerprintHex, setFingerprintHex] = useState<string | null>(null)
   const [idemUnavailable, setIdemUnavailable] = useState<string | null>(null)
   const [awaitingAttempt, setAwaitingAttempt] = useState(false)
 
+  // گام ۱) قبل از هر fingerprint: پیش‌نویس اسلات (در صورت وجود) به فرم بازگردانده می‌شود تا با
+  // محتوای attempted یکی شود. بدون این گام، fp محاسبه‌شده از فرمِ بازنشانی‌شده ≠ fp تلاش قبلی می‌شود.
+  useEffect(() => {
+    let alive = true
+    const run = async () => {
+      try {
+        const peek = await peekOrderAttempt(getSessionStore(), userId)
+        if (!alive) return
+        if (peek?.draft) {
+          setNote(peek.draft.n)
+          setAppliedCode(peek.draft.a)
+          setCouponCode(peek.draft.a)
+          if (peek.draft.s) setShippingId(peek.draft.s)
+          // نشانی فقط اگر هنوز در پروفایل وجود داشته باشد بازیابی می‌شود؛ وگرنه mismatch ساختهٔ واقعی است و ثبت با همان کلید ممنوع می‌شود
+          const draftAddr = (currentUser?.addresses ?? []).find((a) => a.id === peek.draft?.d)
+          if (draftAddr) setSelectedAddressId(draftAddr.id)
+        }
+        setAwaitingAttempt(peek?.state === 'attempted')
+      } catch { /* peek خطا نمی‌دهد؛ نگه‌داری best-effort است */ }
+      if (alive) setDraftLoaded(true)
+    }
+    void run()
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId])
+
+  // گام ۲) فقط وقتی فرم بازیابی شد، fingerprint و اسلات مدیریت می‌شوند.
   useEffect(() => {
     if (!orderReady) return
     let alive = true
     const run = async () => {
       try {
         const fp = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
-        const info = await restoreOrderAttempt(getSessionStore(), fp, userId)
+        const info = await restoreOrderAttempt(getSessionStore(), fp, userId, draftPayload())
         if (!alive) return
         setFingerprintHex(fp)
         setKeyInfo(info)
@@ -75,11 +106,14 @@ export default function Checkout() {
         setFingerprintHex(null)
         setIdemUnavailable(e instanceof WebCryptoUnavailableError
           ? e.message
-          : 'آماده‌سازی کلید ثبت سفارش ناموفق بود؛ ثبت سفارش تا رفع این مشکل در دسترس نیست.')
+          : e instanceof OrderKeyPersistError
+            ? e.message
+            : 'آماده‌سازی کلید ثبت سفارش ناموفق بود؛ ثبت سفارش تا رفع این مشکل در دسترس نیست.')
       }
     }
     void run()
     return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderReady, effectiveOrderJson, userId])
 
   const lines = useMemo(() => cart.map((l) => ({ l, p: products.find((x) => x.id === l.productId)! })).filter((x) => x.p), [cart, products])
@@ -179,20 +213,52 @@ export default function Checkout() {
     setPlacing(true)
     const store = getSessionStore()
     try {
-      // ۱) قبل از هر ارسال، اسلات attempted ماندگار می‌شود — حتی اگر همین لحظه Refresh بشود.
-      await beginOrderAttempt(store, userId)
+      // ۰) گارد تطبیق نهایی (پیش از هر ارسال): اثرانگشتِ payload همین لحظه را با اسلات هم‌دست می‌کنیم.
+      // - اگر اسلات attempted باشد و fingerprint فرق کند ⇒ همان کلید هرگز با payload جدید ارسال نمی‌شود.
+      // - اگر اسلات not_attempted باشد ⇒ کلید هم‌پوشان با همین payload برگردانده می‌شود.
+      const fpNow = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
+      let sendKey: string
+      try {
+        const info = await restoreOrderAttempt(store, fpNow, userId, draftPayload())
+        if (!verifyAttemptedPayload(info, fpNow)) {
+          // attempted با payload متفاوت — ارسال را کاملاً مسدود کن (نه کلید جدید، نه payload جدید)
+          setKeyInfo(info)
+          setFingerprintHex(info.fingerprint)
+          setAwaitingAttempt(true)
+          toast('محتوای سفارش با تلاش قبلی ثبت‌نشده یکی نیست؛ ابتدا تلاش قبلی را تعیین تکلیف یا کنار بگذارید.', 'warn')
+          return
+        }
+        setKeyInfo(info)
+        setFingerprintHex(fpNow)
+        sendKey = info.key
+      } catch (e) {
+        setIdemUnavailable(e instanceof WebCryptoUnavailableError || e instanceof OrderKeyPersistError ? e.message : 'آماده‌سازی کلید ثبت سفارش ناموفق بود؛ ثبت سفارش انجام نشد.')
+        toast('ثبت سفارش امکان‌پذیر نیست (کلید/وضعیت قابل ذخیره نیست).', 'warn')
+        return
+      }
+      // ۱) قبل از هر ارسال، اسلات attempted ماندگار می‌شود و این موضوع تأیید می‌شود؛
+      // در شکست ذخیره‌سازی، درخواست اصلاً ارسال نمی‌شود (fail-closed).
+      try {
+        await beginOrderAttempt(store, userId)
+      } catch (e) {
+        setIdemUnavailable(e instanceof OrderKeyPersistError
+          ? e.message
+          : 'ذخیره‌سازی وضعیت سفارش ممکن نشد؛ ثبت سفارش برای جلوگیری از سفارش تکراری انجام نشد.')
+        toast('ثبت سفارش امکان‌پذیر نیست (وضعیت سفارش قابل ذخیره نیست).', 'warn')
+        return
+      }
       setAwaitingAttempt(true)
       const res = await completeOrder({
         addressLine,
         note: note.trim() || undefined,
         shippingMethodId: shipping.id,
         couponCode: appliedCode || undefined,
-        idempotencyKey: keyInfo.key,
+        idempotencyKey: sendKey,
       })
       const cls = classifyPlaceOrderOutcome(res)
       if (cls.kind === 'success' && res.order) {
         // موفقیت قطعی (یا deduplicated): کلید مصرف‌شده پاک می‌شود؛ سفارش بعدی کلید مستقل می‌گیرد.
-        const fp = fingerprintHex ?? await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
+        const fp = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
         await finishOrderAttemptSuccess(store, userId, fp)
         setAwaitingAttempt(false)
         setAppliedCode(''); setCouponInfo(null); setCouponCode('')
@@ -212,7 +278,7 @@ export default function Checkout() {
         return
       }
       // خطای قطعی (4xx): تلاش قبلی خاتمه یافت؛ کلید تازه برای ورودی اصلاح‌شده ساخته می‌شود.
-      const fp = fingerprintHex ?? await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
+      const fp = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
       const fresh = await finishOrderAttemptDefinitiveFailure(store, userId, fp)
       setKeyInfo(fresh)
       setAwaitingAttempt(false)
@@ -226,7 +292,7 @@ export default function Checkout() {
   // کلید قبلی دور انداخته می‌شود و کلید مستقلِ not_attempted ساخته می‌شود.
   const discardAttempt = async () => {
     if (!fingerprintHex) return
-    const info = await rotateOrderKey(getSessionStore(), fingerprintHex, userId, 'not_attempted')
+    const info = await rotateOrderKey(getSessionStore(), fingerprintHex, userId, 'not_attempted', { a: appliedCode, s: shippingId, d: selectedAddressId, n: note.trim() })
     setKeyInfo(info)
     setAwaitingAttempt(false)
     toast('تلاش قبلی کنار گذاشته شد؛ برای این سفارش کلید جدید ساخته می‌شود.')
@@ -246,18 +312,18 @@ export default function Checkout() {
             <div className="mt-2 space-y-2">
               {currentUser.addresses.map((a) => (
                 <label key={a.id} className={cx('flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 transition', selectedAddressId === a.id && !showNewAddr ? 'border-saffron-500 bg-saffron-400/10 ring-2 ring-saffron-400/40' : 'border-brand-900/12 hover:border-brand-800/30')}>
-                  <input type="radio" name="addr" className="mt-1 accent-emerald-700" checked={selectedAddressId === a.id && !showNewAddr} onChange={() => { setSelectedAddressId(a.id); setShowNewAddr(false) }} />
+                  <input type="radio" name="addr" disabled={awaitingAttempt} className="mt-1 accent-emerald-700 disabled:opacity-50" checked={selectedAddressId === a.id && !showNewAddr} onChange={() => { setSelectedAddressId(a.id); setShowNewAddr(false) }} />
                   <span className="min-w-0 flex-1 text-[11px] leading-6">
                     <span className="flex items-center gap-2 font-black text-brand-950">{a.title} {a.isDefault && <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[8.5px] font-black text-brand-800">پیش‌فرض</span>}</span>
                     {a.province}، {a.city}، {a.line}<br />{a.receiver} — <span dir="ltr">{toFaDigits(a.phone)}</span> {a.postal && <>· کدپستی {toFaDigits(a.postal)}</>}
                   </span>
-                  <button onClick={(e) => { e.preventDefault(); removeAddress(a.id) }} aria-label="حذف نشانی" className="rounded-lg p-1.5 text-red-700/70 hover:bg-red-50"><Trash2 size={15} /></button>
+                  <button onClick={(e) => { e.preventDefault(); removeAddress(a.id) }} disabled={awaitingAttempt} aria-label="حذف نشانی" className="rounded-lg p-1.5 text-red-700/70 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 size={15} /></button>
                 </label>
               ))}
               {currentUser.addresses.length === 0 && <p className="rounded-2xl bg-amber-50 px-3 py-2 text-[10.5px] font-bold text-amber-800">هنوز نشانی ثبت نکرده‌اید؛ فرم زیر را کامل کنید.</p>}
 
-              <button onClick={() => setShowNewAddr(!showNewAddr)}
-                className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-brand-900/25 py-2 text-[11px] font-bold text-brand-800 hover:bg-brand-50">
+              <button onClick={() => setShowNewAddr(!showNewAddr)} disabled={awaitingAttempt}
+                className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-brand-900/25 py-2 text-[11px] font-bold text-brand-800 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-40">
                 <Plus size={14} /> {showNewAddr ? 'بستن فرم نشانی' : 'افزودن نشانی جدید'} <ChevronDown size={14} className={cx('transition-transform', showNewAddr && 'rotate-180')} />
               </button>
 
@@ -274,7 +340,7 @@ export default function Checkout() {
                     {(PROVINCES[newAddr.province] ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
                   <input placeholder="آدرس کامل (خیابان، کوچه، پلاک، واحد) *" value={newAddr.line} onChange={(e) => setNewAddr({ ...newAddr, line: e.target.value })} className={fieldCls + ' sm:col-span-2'} />
-                  <button onClick={saveNewAddress} className="rounded-2xl bg-brand-900 py-2.5 text-[11px] font-black text-saffron-300 hover:bg-brand-800 sm:col-span-2">ذخیره نشانی</button>
+                  <button onClick={saveNewAddress} disabled={awaitingAttempt} className="rounded-2xl bg-brand-900 py-2.5 text-[11px] font-black text-saffron-300 hover:bg-brand-800 sm:col-span-2 disabled:cursor-not-allowed disabled:opacity-40">ذخیره نشانی</button>
                 </div>
               )}
             </div>
@@ -289,7 +355,7 @@ export default function Checkout() {
                 const active = shippingId === s.id
                 return (
                   <label key={s.id} className={cx('flex cursor-pointer flex-col gap-1 rounded-2xl border p-3 transition', active ? 'border-saffron-500 bg-saffron-400/10 ring-2 ring-saffron-400/40' : 'border-brand-900/12 hover:border-brand-800/30')}>
-                    <input type="radio" name="ship" className="sr-only" checked={active} onChange={() => setShippingId(s.id)} />
+                    <input type="radio" name="ship" disabled={awaitingAttempt} className="sr-only" checked={active} onChange={() => setShippingId(s.id)} />
                     <span className="text-[11px] font-black leading-5 text-brand-950">{s.name}</span>
                     <span className="text-[9.5px] text-brand-800/60">{s.time}</span>
                     <span className="mt-auto text-[11px] font-black text-saffron-700">{free ? 'رایگان 🎉' : formatToman(s.cost)}</span>
@@ -306,13 +372,13 @@ export default function Checkout() {
             {appliedCode ? (
               <div className="mt-2 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5">
                 <span className="flex items-center gap-2 text-[11.5px] font-black text-emerald-800"><CheckCircle2 size={16} /> کد <code className="rounded bg-white px-2 py-0.5 font-mono">{appliedCode}</code> اعمال شد — {formatToman(discount)} تخفیف</span>
-                <button onClick={() => { setAppliedCode(''); setCouponCode(''); setCouponInfo(null) }} className="text-[10px] font-bold text-red-600 hover:underline">حذف کد</button>
+                <button onClick={() => { setAppliedCode(''); setCouponCode(''); setCouponInfo(null) }} disabled={awaitingAttempt} className="text-[10px] font-bold text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-40">حذف کد</button>
               </div>
             ) : (
               <div className="mt-2 flex gap-2">
-                <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} placeholder="مثلاً YEHJA10" dir="ltr" aria-label="کد تخفیف"
-                  className="h-11 min-w-0 flex-1 rounded-2xl border border-brand-900/15 bg-cream px-4 text-left font-mono text-[12px] font-bold uppercase outline-none focus:border-saffron-500" />
-                <button onClick={applyCoupon} disabled={couponBusy} className="h-11 shrink-0 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800 disabled:opacity-60">{couponBusy ? '…' : 'اعمال'}</button>
+                <input value={couponCode} onChange={(e) => setCouponCode(e.target.value.toUpperCase())} disabled={awaitingAttempt} placeholder="مثلاً YEHJA10" dir="ltr" aria-label="کد تخفیف"
+                  className="h-11 min-w-0 flex-1 rounded-2xl border border-brand-900/15 bg-cream px-4 text-left font-mono text-[12px] font-bold uppercase outline-none focus:border-saffron-500 disabled:opacity-50" />
+                <button onClick={applyCoupon} disabled={couponBusy || awaitingAttempt} className="h-11 shrink-0 rounded-2xl bg-brand-900 px-5 text-[11.5px] font-black text-saffron-300 hover:bg-brand-800 disabled:opacity-60">{couponBusy ? '…' : 'اعمال'}</button>
               </div>
             )}
           </section>
@@ -349,8 +415,8 @@ export default function Checkout() {
                 </label>
               ))}
             </div>
-            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="یادداشت برای فروشگاه (اختیاری) — مثلاً ساعت تحویل…"
-              className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11px] leading-6 outline-none focus:border-saffron-500" />
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} disabled={awaitingAttempt} rows={2} placeholder="یادداشت برای فروشگاه (اختیاری) — مثلاً ساعت تحویل…"
+              className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11px] leading-6 outline-none focus:border-saffron-500 disabled:opacity-50" />
           </section>
         </div>
 
@@ -382,7 +448,7 @@ export default function Checkout() {
           {awaitingAttempt && !idemUnavailable && (
             <div role="alert" className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-[10px] leading-6 text-amber-900">
               <p className="font-black">نتیجهٔ تلاش قبلی برای ثبت سفارش نامشخص است.</p>
-              <p>سفارش ممکن است ثبت شده باشد. با «تلاش دوباره» همان کلید امن فرستاده می‌شود و سفارش تکراری ساخته نمی‌شود — حتی بعد از تازه‌کردن صفحه.</p>
+              <p className="mt-0.5">فرم تا تعیین تکلیف تلاش قبلی <b>قفل</b> است. با «تلاش دوباره» همان کلید امن فرستاده می‌شود و سفارش تکراری ساخته نمی‌شود — حتی بعد از تازه‌کردن صفحه.</p>
               <button onClick={discardAttempt} className="mt-1.5 rounded-xl border border-amber-400 bg-white px-3 py-1.5 font-black text-amber-900 hover:bg-amber-100">انصراف از تلاش قبلی و ساخت کلید جدید</button>
             </div>
           )}
