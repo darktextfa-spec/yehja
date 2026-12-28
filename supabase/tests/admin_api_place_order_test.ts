@@ -23,7 +23,9 @@ const stubState = {
   // ساختار اقلامِ سفارشِ موردنظر؛ پیش‌فرض = سفارش جدید (اقلام با کلید id)
   orderData: null as unknown,
   // سفارش‌هایی که برای راستی‌آزمایی خرید قطعی برگردانده می‌شوند (review_submit)
-  reviewOrders: null as null | { data: unknown; status?: string }[],
+  reviewOrders: null as null | { data: unknown; status?: string; user_id?: string }[],
+  // سفارش‌های من (my_orders) — فیلتر بر اساس user_id
+  myOrders: [] as { id: string; order_number: string; user_id: string; total_amount: number; status: string; payment_status: string; created_at: string; data: unknown }[],
   // آخرین بدنهٔ PATCH روی yehja_orders (برای اثبات اینکه payment_status هرگز از این مسیر نوشته نمی‌شود)
   lastOrderPatch: null as unknown,
   // کوپن‌ها برای تست‌های coupon_check / couponQuote / coupon_save / coupon_toggle
@@ -96,6 +98,8 @@ const PROFILES: Record<string, TestProfile> = {
   'tok-user1': { authId: 'auth-1', profile: { id: 'prof-1', auth_user_id: 'auth-1', phone: '09121234567', name: 'کاربر یک', role: 'customer', wallet_balance: 0, data: {} } },
   'tok-user2': { authId: 'auth-2', profile: { id: 'prof-2', auth_user_id: 'auth-2', phone: '09129876543', name: 'کاربر دو', role: 'customer', wallet_balance: 0, data: {} } },
   'tok-admin1': { authId: 'auth-9', profile: { id: 'prof-9', auth_user_id: 'auth-9', phone: '09127777777', name: 'مدیر تست', role: 'admin', wallet_balance: 0, data: {} } },
+  // هم‌شماره‌ای کاربر ۱ (اثبات اینکه شماره تلفن اثبات مالکیت سفارش نیست)
+  'tok-user3': { authId: 'auth-30', profile: { id: 'prof-30', auth_user_id: 'auth-30', phone: '09121234567', name: 'هم‌شماره‌ای کاربر یک', role: 'customer', wallet_balance: 0, data: {} } },
   // پروفایل آزمایشیِ واقعیِ نقش seller (بدون دسترسی دستی)
   'tok-seller1': { authId: 'auth-20', profile: { id: 'prof-20', auth_user_id: 'auth-20', phone: '09126666666', name: 'فروشندهٔ آزمایشی یک', role: 'seller', wallet_balance: 0, data: {} } },
   // پروفایل آزمایشیِ نقش seller با دسترسیِ کاملِ دستی در yehja_user_permissions (همهٔ کلیدها true)
@@ -287,11 +291,18 @@ function installFetchStub() {
         return Promise.resolve(jsonRes([]))
       }
       const select = qs.get('select') ?? ''
-      // کوئری «راستی‌آزمایی خرید قطعی» از review_submit: select شامل data + فیلتر customer_phone (+ status)
-      if (qs.get('customer_phone') && select.includes('data')) {
+      // my_orders: select شامل order_number + فیلتر user_id (بدون customer_phone)
+      if (qs.get('user_id') && select.includes('order_number')) {
+        const uidMatch = (qs.get('user_id') ?? '').match(/^eq\.(.+)$/)
+        const rows = (stubState.myOrders ?? []).filter((r) => (!uidMatch || r.user_id === uidMatch[1]))
+        return Promise.resolve(jsonRes(rows))
+      }
+      // کوئری «راستی‌آزمایی خرید قطعی» از review_submit: select شامل data + فیلتر user_id
+      if (qs.get('user_id') && select.includes('data')) {
+        const uidMatch = (qs.get('user_id') ?? '').match(/^eq\.(.+)$/)
         const statusFilter = qs.get('status') ?? ''
         const eqMatch = statusFilter.match(/^eq\.(.+)$/)
-        const rows = (stubState.reviewOrders ?? []).filter((r) => (eqMatch ? String(r.status ?? '') === eqMatch[1] : true))
+        const rows = (stubState.reviewOrders ?? []).filter((r) => (!uidMatch || String(r.user_id ?? '') === uidMatch[1]) && (!eqMatch || String(r.status ?? '') === eqMatch[1]))
         return Promise.resolve(jsonRes(rows))
       }
       // خواندن وضعیت + ساختار اقلام برای لغو/تغییر وضعیت (لغو و verified-purchase والد همند؛ والد همواره تابع data می‌خواند)
@@ -325,6 +336,7 @@ const RESET = () => {
   stubState.insertedReviews = []
   stubState.orderData = { items: [{ id: 'prod-1', title: 'محصول تست', qty: 2, unitPrice: 100000 }] }
   stubState.reviewOrders = null
+  stubState.myOrders = []
   stubState.lastOrderPatch = null
   stubState.coupons = []
   stubState.couponRpcCalls = 0
@@ -1032,12 +1044,30 @@ Deno.test('۳۳) لغو سفارش بدون «items» در data ⇒ ۴۰۹ کن�
   assertEquals(stubState.cancelCalls, 0)
 })
 
-Deno.test('۳۴) لغو سفارش جدید با «items: []» (خالی) ⇒ لغو مجاز است (هیچ موجودی‌ای برای برگشت نیست)', async () => {
+Deno.test('۳۴) لغو سفارش با «items: []» (خالی) ⇒ ۴۰۹ کنترل‌شده؛ RPC صدا نمی‌خورد و هیچ موجودی تغییر نمی‌کند', async () => {
   RESET()
   stubState.orderData = { items: [] }
   const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-empty', status: 'cancelled' })
-  assertEquals(res.status, 200)
-  assertEquals(stubState.cancelCalls, 1)
+  assertEquals(res.status, 409)
+  const data = await res.json()
+  assertEquals(data.code, 'ORDER_ITEMS_LEGACY_INCOMPATIBLE')
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۳۳ب) لغو سفارش با تعداد منفی (qty=-2) ⇒ ۴۰۹؛ RPC صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderData = { items: [{ id: 'prod-1', qty: -2 }] }
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-negqty', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.cancelCalls, 0)
+})
+
+Deno.test('۳۳پ) لغو سفارش با تعداد اعشاری (qty=1.5) ⇒ ۴۰۹؛ RPC صدا نمی‌خورد', async () => {
+  RESET()
+  stubState.orderData = { items: [{ id: 'prod-1', qty: 1.5 }] }
+  const res = await postAdmin('tok-admin1', 'update_order', { id: 'o-fracqty', status: 'cancelled' })
+  assertEquals(res.status, 409)
+  assertEquals(stubState.cancelCalls, 0)
 })
 
 Deno.test('۳۵) لغو سفارشِ قبلاً cancelled ⇒ noop بدون صدا زدن RPC (بدون برگشت دوبارهٔ موجودی)', async () => {
@@ -1122,7 +1152,7 @@ Deno.test('۴۳) سفارش refunded (وضعیت نهایی) به processing ن�
 
 Deno.test('۴۴) review_submit با سفارش «delivered» که شامل محصول است ⇒ verifiedPurchase=true ثبت می‌شود', async () => {
   RESET()
-  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'delivered' }]
+  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'delivered', user_id: 'prof-1' }]
   const res = await postReview('tok-user1', reviewBody)
   assertEquals(res.status, 200)
   assertEquals(stubState.insertedReviews.length, 1)
@@ -1131,7 +1161,7 @@ Deno.test('۴۴) review_submit با سفارش «delivered» که شامل مح�
 
 Deno.test('۴۵) review_submit با فقط سفارش «pending» ⇒ verifiedPurchase=false (pending خرید قطعی نیست)', async () => {
   RESET()
-  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'pending' }]
+  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'pending', user_id: 'prof-1' }]
   const res = await postReview('tok-user1', reviewBody)
   assertEquals(res.status, 200)
   assertEquals((stubState.insertedReviews[0].data as Record<string, unknown>).verifiedPurchase, false)
@@ -1139,7 +1169,7 @@ Deno.test('۴۵) review_submit با فقط سفارش «pending» ⇒ verifiedPu
 
 Deno.test('۴۶) review_submit با فقط سفارش «shipped» ⇒ verifiedPurchase=false (تحویل قطعی هنوز رخ نداده)', async () => {
   RESET()
-  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'shipped' }]
+  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'shipped', user_id: 'prof-1' }]
   const res = await postReview('tok-user1', reviewBody)
   assertEquals(res.status, 200)
   assertEquals((stubState.insertedReviews[0].data as Record<string, unknown>).verifiedPurchase, false)
@@ -1201,4 +1231,141 @@ Deno.test('۴۹) خروجی عمومی reviews_list_public هیچ کلید هو�
   assertEquals('user_id' in r, false)
   assertEquals(r.verifiedPurchase, true)
   assertEquals(typeof r.userName, 'string')
+})
+
+// ---------- بخش مالکیت سفارش با user_id (نه شماره تلفن) ----------
+
+const myOrdersGet = (tok: string) => getAdmin(tok, 'my_orders')
+const seedMyOrders = () => {
+  stubState.myOrders = [
+    { id: 'o-a', order_number: 'YHJ-A', user_id: 'prof-1', total_amount: 100000, status: 'pending', payment_status: 'pending', created_at: '2026-12-01T00:00:00Z', data: { items: [{ title: 'الف', qty: 1 }] } },
+    { id: 'o-b', order_number: 'YHJ-B', user_id: 'prof-30', total_amount: 200000, status: 'delivered', payment_status: 'pending', created_at: '2026-12-03T00:00:00Z', data: { items: [{ title: 'ب', qty: 2 }] } },
+  ]
+}
+
+Deno.test('۵۰) my_orders — هر کاربر فقط سفارش‌های متعلق به user_id خودش را می‌بیند', async () => {
+  RESET()
+  seedMyOrders()
+  const r1 = await myOrdersGet('tok-user1')
+  assertEquals(r1.status, 200)
+  const d1 = await r1.json()
+  assertEquals((d1.orders as { id: string }[]).map((o) => o.id), ['o-a'])
+  const r3 = await myOrdersGet('tok-user3')
+  assertEquals(r3.status, 200)
+  const d3 = await r3.json()
+  assertEquals((d3.orders as { id: string }[]).map((o) => o.id), ['o-b'])
+})
+
+Deno.test('۵۱) my_orders — هم‌شماره‌ای بودن (همان شماره تلفن، user_id متفاوت) هیچ دسترسی متقاطعی نمی‌دهد', async () => {
+  RESET()
+  // دو پروفایل با یک شماره؛ سفارش‌ها تفکیک‌شده‌اند و هیچ‌کدام به دیگری نشت نمی‌کند
+  stubState.myOrders = [
+    { id: 'o-x', order_number: 'YHJ-X', user_id: 'prof-1', total_amount: 50, status: 'pending', payment_status: 'pending', created_at: '2026-12-05T00:00:00Z', data: { items: [] } },
+  ]
+  const r = await myOrdersGet('tok-user3')
+  const d = await r.json()
+  assertEquals(d.orders.length, 0)
+})
+
+Deno.test('۵۲) my_orders — legacy بدون user_id (یا user_id متفاوت) به کاربر منتسب نمی‌شود', async () => {
+  RESET()
+  stubState.myOrders = [
+    { id: 'o-legacy', order_number: 'YHJ-OLD', user_id: '', total_amount: 999, status: 'delivered', payment_status: 'pending', created_at: '2026-11-01T00:00:00Z', data: { items: [] } },
+  ]
+  const r = await myOrdersGet('tok-user1')
+  const d = await r.json()
+  assertEquals(d.orders.length, 0)
+})
+
+Deno.test('۵۳) verifiedPurchase — delivered متعلق به همان user_id ⇒ true؛ متعلق به کاربر دیگر ⇒ false', async () => {
+  RESET()
+  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'delivered', user_id: 'prof-30' }]
+  const res = await postReview('tok-user1', reviewBody) // دیدگاه از طرف prof-1
+  assertEquals(res.status, 200)
+  assertEquals((stubState.insertedReviews[0].data as Record<string, unknown>).verifiedPurchase, false)
+})
+
+Deno.test('۵۴) verifiedPurchase — delivered بدون user_id (legacy) بدون fallback به phone ⇒ false', async () => {
+  RESET()
+  stubState.reviewOrders = [{ data: { items: [{ id: 'p-1', qty: 1 }] }, status: 'delivered' }] // بدون user_id
+  const res = await postReview('tok-user1', reviewBody)
+  assertEquals(res.status, 200)
+  assertEquals((stubState.insertedReviews[0].data as Record<string, unknown>).verifiedPurchase, false)
+})
+
+// ---------- بخش جامع fail-closed seller: درخواست مستقیم به همهٔ مسیرها ----------
+
+// مسیرهای self-serviceِ مجاز برای seller (هم‌حساب مشتری): هرگز ۴۰۳ نیستند
+const SELLER_ALLOWED = [
+  'cart_sync', 'cart_clear', 'cart_my',
+  'profile_get', 'profile_update', 'profile_sync_phone',
+  'email_welcome', 'email_order_received',
+  'review_photo_upload', 'review_submit',
+  'tickets_my', 'ticket_create', 'ticket_reply', 'ticket_close',
+  'my_orders', 'place_order', 'coupon_check',
+]
+// همهٔ مسیرهای Edge Function — از روی /tmp/actions-all.txt (استخراج‌شده از سورس) ساخته می‌شود؛ health/عمومی‌ها جدا
+const ALL_ACTIONS = [
+  'abandoned_cart_run', 'assistant_plan', 'audit_logs_list', 'cart_clear', 'cart_my', 'cart_remind', 'cart_sync',
+  'carts_abandoned_list', 'categories_list', 'category_save', 'category_toggle', 'conversion_funnel',
+  'coupon_check', 'coupon_delete', 'coupon_save', 'coupon_toggle', 'coupons_list',
+  'email_broadcast', 'email_broadcast_count', 'email_logs_list', 'email_order_received', 'email_send', 'email_status', 'email_welcome',
+  'health', 'misc_get', 'misc_set', 'my_orders', 'orders', 'place_order',
+  'product_delete', 'product_save', 'products', 'profile_get', 'profile_sync_phone', 'profile_update',
+  'review_delete', 'review_photo_upload', 'review_set_status', 'review_submit', 'reviews_list', 'reviews_list_public',
+  'secrets_clear', 'secrets_list', 'secrets_update', 'security_events_list', 'settings_get', 'settings_patch', 'sms_logs_list',
+  'stats', 'store_info',
+  'team_create', 'team_list', 'team_reset_password', 'team_set_blocked', 'team_set_role', 'team_update', 'team_update_permissions',
+  'ticket_admin_close', 'ticket_admin_reply', 'ticket_close', 'ticket_create', 'ticket_reply', 'tickets_list', 'tickets_my',
+  'update_order', 'update_order_data', 'update_product',
+]
+// مسیرهای عمومی/کرونی که اصولاً قبل از gate نقش اجرا می‌شوند
+const NOT_ROLE_GATED = new Set(['health', 'store_info', 'reviews_list_public', 'abandoned_cart_run'])
+
+for (const action of ALL_ACTIONS) {
+  if (SELLER_ALLOWED.includes(action) || NOT_ROLE_GATED.has(action)) continue
+  Deno.test(`۵۵) seller با دسترسی کامل دستی → ${action}: ۴۰۳ (fail-closed allowlist)`, async () => {
+    RESET()
+    stubState.permDocs.set('prof-21', { reports: true, orders: true, products: true, products_manage: true, categories: true, coupons: true, reviews: true, content: true, settings: true, email: true, logs: true })
+    const res = await postAdmin('tok-seller2', action, {})
+    assertEquals(res.status, 403)
+  })
+  Deno.test(`۵۶) seller بدون هیچ دسترسی → ${action}: ۴۰۳ (fail-closed allowlist)`, async () => {
+    RESET()
+    const res = await postAdmin('tok-seller1', action, {})
+    assertEquals(res.status, 403)
+  })
+}
+
+for (const action of SELLER_ALLOWED) {
+  Deno.test(`۵۷) seller → مسیر self-service مجاز ${action}: هرگز ۴۰۳ نیست`, async () => {
+    RESET()
+    const res = await postAdmin('tok-seller1', action, {})
+    assertEquals(res.status !== 403, true)
+  })
+}
+
+Deno.test('۵۸) admin (غیر owner) همچنان به مسیرهای مدیریتی با پرمیشن خود دسترسی دارد: coupons_list و reviews_list و stats', async () => {
+  RESET()
+  assertEquals((await getAdmin('tok-admin1', 'coupons_list')).status, 200)
+  assertEquals((await getAdmin('tok-admin1', 'reviews_list')).status, 200)
+  assertEquals((await getAdmin('tok-admin1', 'stats')).status, 200)
+})
+
+Deno.test('۵۹) place_order برای seller هم به‌عنوان حساب مشتری کار می‌کند (خود-سرویس مجاز)', async () => {
+  RESET()
+  const res = await postAdmin('tok-seller1', 'place_order', orderBody('ord_seller_idem_key_0001'))
+  assertEquals(res.status, 200)
+})
+
+Deno.test('۶۰) my_orders برای seller کار می‌کند و فقط سفارش‌های خودش را برمی‌گرداند', async () => {
+  RESET()
+  stubState.myOrders = [
+    { id: 'o-s1', order_number: 'YHJ-S1', user_id: 'prof-20', total_amount: 10, status: 'pending', payment_status: 'pending', created_at: '2026-12-06T00:00:00Z', data: { items: [] } },
+    { id: 'o-other', order_number: 'YHJ-OT', user_id: 'prof-1', total_amount: 10, status: 'pending', payment_status: 'pending', created_at: '2026-12-07T00:00:00Z', data: { items: [] } },
+  ]
+  const res = await getAdmin('tok-seller1', 'my_orders')
+  assertEquals(res.status, 200)
+  const d = await res.json()
+  assertEquals((d.orders as { id: string }[]).map((o) => o.id), ['o-s1'])
 })

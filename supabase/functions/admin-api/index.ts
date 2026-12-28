@@ -925,12 +925,12 @@ const handler = async (req: Request): Promise<Response> => {
       const pRes = await rest('yehja_products?select=id&id=eq.' + encodeURIComponent(productId) + '&limit=1')
       const pRows = pRes.ok ? await pRes.json() : []
       if (pRows.length !== 1) return json({ error: 'این محصول پیدا نشد.' }, 404)
-      // راستی‌آزمایی خرید: فقط «تحویل قطعی» (status=delivered) مالکیت قطعی را اثبات می‌کند.
-      // سفارش pending / processing / shipped / cancelled / refunded خرید تأییدشده نیست؛
-      // وضعیت پرداخت از هیچ مسیر سروری قابل اتکا تنظیم نمی‌شود، پس مبنا فقط delivered است.
+      // راستی‌آزمایی خرید: فقط «تحویل قطعی» (status=delivered) و فقط سفارش‌های متعلق به «همین user_id».
+      // شماره تلفن اثبات مالکیت سفارش نیست و هیچ fallback به phone وجود ندارد؛
+      // سفارش pending / processing / shipped / cancelled / refunded خرید تأییدشده نیست.
       let verifiedPurchase = false
       try {
-        const oRes = await rest('yehja_orders?select=data&customer_phone=eq.' + encodeURIComponent(phone) + '&status=eq.delivered&order=created_at.desc&limit=50')
+        const oRes = await rest('yehja_orders?select=data&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&status=eq.delivered&order=created_at.desc&limit=50')
         const orders = (oRes.ok ? await oRes.json() : []) as { data: Record<string, unknown> | null }[]
         verifiedPurchase = orders.some((o) => Array.isArray(o?.data?.items) && (o.data!.items as Record<string, unknown>[]).some((it) => String(it?.id ?? '') === productId || String(it?.productId ?? '') === productId))
       } catch (e) { console.error('verified purchase check failed', e) }
@@ -1209,10 +1209,11 @@ const handler = async (req: Request): Promise<Response> => {
       return json({ ok: true, phone: freshPhone, profile: pub(updRows[0]) })
     }
 
-    // ---------------- self-service: own order tracking (assistant) ----------------
+    // ---------------- self-service: own order tracking (فقط با user_idِ خودِ سشن) ----------------
+    // شماره تلفن اثبات مالکیت سفارش نیست؛ سفارش‌های قدیمی بدون user_id هرگز از این مسیر برنمی‌گردند.
     if (action === 'my_orders' && req.method === 'GET') {
       if (blocked) return json({ error: 'blocked' }, 403)
-      const res = await rest('yehja_orders?select=id,order_number,total_amount,status,payment_status,created_at,data&customer_phone=eq.' + encodeURIComponent(phone) + '&order=created_at.desc&limit=5')
+      const res = await rest('yehja_orders?select=id,order_number,total_amount,status,payment_status,created_at,data&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&order=created_at.desc&limit=5')
       if (!res.ok) throw new Error('rest failure: ' + res.status)
       const rows = (await res.json()) as { id: string; order_number: string | null; total_amount: number | null; status: string | null; payment_status: string | null; created_at: string; data: Record<string, unknown> | null }[]
       const orders = rows.map((o) => ({
@@ -1401,19 +1402,27 @@ const handler = async (req: Request): Promise<Response> => {
     if (TEAM_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
     const SECRETS_ACTIONS = new Set(['secrets_list', 'secrets_update', 'secrets_clear'])
     if (SECRETS_ACTIONS.has(action) && !isOwner) return json({ error: 'forbidden: owner only' }, 403)
-    // Fail-closed برای نقش seller: تا پیش از ارائهٔ «مدل مالکیت فروشنده» هیچ مسیر سراسریِ
-    // سفارش/محصول/گزارش/سبد رهاشده برای seller باز نمی‌شود — حتی اگر کلید دسترسیِ آن
-    // به‌صورت دستی در yehja_user_permissions اعطا شده باشد (مالکیت واقعاً enforce نشده است).
-    // owner/admin از این محدودیت مستثنا هستند. طراحی کامل و مسیر رفع تدریجی در
-    // docs/SELLER_SCOPE_SCHEMA_PROPOSAL.md آمده است.
+    // Fail-closed ALLOWLIST برای نقش seller: تا وقتی مدل مالکیت واقعی فروشنده وجود ندارد،
+    // seller فقط به مسیرهای self-service «همان حساب مشتری» دسترسی دارد؛ هر مسیر مدیریتی/سراسری
+    // دیگر — حتی با اعطای دستیِ کلید در yehja_user_permissions — با ۴۰۳ رد می‌شود.
+    // owner/admin از این محدودیت مستثنا هستند. طراحی رفع تدریجی: docs/SELLER_SCOPE_SCHEMA_PROPOSAL.md
     if (isSeller) {
-      const SELLER_BLOCKED_ACTIONS = new Set([
-        'stats', 'orders', 'update_order', 'update_order_data',
-        'products', 'update_product', 'product_save', 'product_delete',
-        'carts_abandoned_list', 'cart_remind',
+      const SELLER_ALLOWED_ACTIONS = new Set([
+        // سینک/بازیابی سبد رهاشدهٔ خودش
+        'cart_sync', 'cart_clear', 'cart_my',
+        // پروفایل حساب خودش
+        'profile_get', 'profile_update', 'profile_sync_phone',
+        // ایمیل‌های ضروری حساب خودش (idempotent؛ بررسی مالکیت داخل handler)
+        'email_welcome', 'email_order_received',
+        // ثبت/عکس دیدگاه (در انتظار تأیید؛ خودش صاحب آن است)
+        'review_photo_upload', 'review_submit',
+        // تیکت‌های پشتیبانیِ خودش
+        'tickets_my', 'ticket_create', 'ticket_reply', 'ticket_close',
+        // سفارش‌ها و کوپن خودش (فقط خودش؛ بررسیِ مالکیت داخل handler با user_id)
+        'my_orders', 'place_order', 'coupon_check',
       ])
-      if (SELLER_BLOCKED_ACTIONS.has(action)) {
-        return json({ error: 'forbidden: seller access to this endpoint is disabled until the seller-ownership model is in place' }, 403)
+      if (!SELLER_ALLOWED_ACTIONS.has(action)) {
+        return json({ error: 'forbidden: seller has only customer self-service access until the seller-ownership model ships' }, 403)
       }
     }
     const PERM_ACTIONS: Record<string, string> = {
@@ -1489,11 +1498,13 @@ const handler = async (req: Request): Promise<Response> => {
         const incompatible = (() => {
           if (orderData === null || orderData === undefined) return true   // بدون داده: ساختار ناخوانا
           if (!Array.isArray(itemsRaw)) return true                        // items ناخوانا/غایب
+          if (itemsRaw.length === 0) return true                           // سبد خالی = اقلام خراب/ناقص (fail-closed)
           for (const raw of itemsRaw) {
             const it = asObj(raw)
             const idVal = typeof it.id === 'string' && it.id.trim() ? it.id.trim() : null
-            const qtyVal = Math.floor(Number(it.qty))
-            if (!idVal || !Number.isFinite(qtyVal) || qtyVal < 1 || qtyVal > 99) return true // قدیمی (productId) / مخلوط / خراب
+            const qtyVal = Number(it.qty)
+            // تعداد باید عدد صحیح معتبر بین ۱ و ۹۹ باشد — صفر، منفی، اعشاری و غیرعددی ناسازگارند
+            if (!idVal || !Number.isFinite(qtyVal) || !Number.isInteger(qtyVal) || qtyVal < 1 || qtyVal > 99) return true
           }
           return false
         })()

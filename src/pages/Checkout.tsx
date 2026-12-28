@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import { genIdempotencyKey } from '../lib/orderApi'
+import { ensureOrderKey, clearOrderKey, fingerprintOrder, getSessionStore } from '../lib/idempotency'
 import { couponCheckRemote } from '../lib/storefrontApi'
 import { SHIPPING_METHODS, PROVINCES } from '../data/seed'
 import ProductArt from '../components/ProductArt'
@@ -30,23 +31,26 @@ export default function Checkout() {
   const [placing, setPlacing] = useState(false)
   const [note, setNote] = useState('')
 
-  // کلید idempotency: برای همان «سبد + نشانی + روش ارسال + کوپن + یادداشت» ثابت می‌ماند تا
-  // تلاش مجدد پس از پاسخ نامشخص، سفارش تکراری نسازد. با هر تغییر در این مؤثره‌ها کلید تازه ساخته می‌شود.
-  const fingerprint = JSON.stringify({
-    cart: cart.map((l) => [l.productId, l.qty]),
+  // کلید idempotency + اثرانگشت مؤثره‌ها در sessionStorage ماندگار می‌شوند:
+  // Refresh صفحه کلید را از بین نمی‌برد و retry پس از پاسخ نامشخص، سفارش تکراری نمی‌سازد.
+  // دادهٔ خامِ نشانی/سبد ذخیره نمی‌شود؛ فقط هشِ اثرانگشت ماندگار است (fingerprintOrder).
+  const effectiveOrder = {
+    items: cart.map((l) => [l.productId, l.qty]),
     shippingId,
     appliedCode,
     note: note.trim(),
     addressId: selectedAddressId,
     addr: currentUser?.addresses.find((a) => a.id === selectedAddressId) ?? null,
-  })
-  const [idemKey, setIdemKey] = useState(() => genIdempotencyKey())
+  }
+  const fingerprint = fingerprintOrder(effectiveOrder, currentUser?.id ?? null)
+  const [idemKey, setIdemKey] = useState(() => ensureOrderKey(getSessionStore(), fingerprint, currentUser?.id ?? null))
   const fingerprintRef = useRef(fingerprint)
   useEffect(() => {
-    if (fingerprintRef.current !== fingerprint) {
-      fingerprintRef.current = fingerprint
-      setIdemKey(genIdempotencyKey())
-    }
+    if (fingerprintRef.current === fingerprint) return
+    fingerprintRef.current = fingerprint
+    // مؤثره‌ها تغییر کرده‌اند (یا sessionStorage خالی شده): کلید قبلی دور انداخته می‌شود و
+    // برای این مؤثره‌های جدید کلید مستقل ساخته/بازیابی می‌شود.
+    setIdemKey(ensureOrderKey(getSessionStore(), fingerprint, currentUser?.id ?? null))
   }, [fingerprint])
 
   const lines = useMemo(() => cart.map((l) => ({ l, p: products.find((x) => x.id === l.productId)! })).filter((x) => x.p), [cart, products])
@@ -152,7 +156,8 @@ export default function Checkout() {
         idempotencyKey: idemKey,
       })
       if (res.ok && res.order) {
-        // کلید مصرف‌شده دور انداخته شد؛ سفارش تازه کلید تازه می‌خواهد.
+        // موفقیت قطعی: کلید مصرف‌شده دور انداخته می‌شود (هم در حافظه و هم در sessionStorage)
+        clearOrderKey(getSessionStore(), currentUser?.id ?? null)
         setIdemKey(genIdempotencyKey())
         setAppliedCode(''); setCouponInfo(null); setCouponCode('')
         toast(`سفارش ${res.order.code} ثبت شد؛ مبلغ نهایی ${formatToman(res.order.total)} — پرداخت درب محل هنگام تحویل.`)

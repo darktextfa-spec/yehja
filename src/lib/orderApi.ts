@@ -35,14 +35,8 @@ export type PlaceOrderOutcome =
   | { ok: true; order: ServerPlacedOrder; deduplicated: boolean; welcomeCode: string | null }
   | { ok: false; error: string; ambiguous: boolean }
 
-/** کلید idempotency معتبر برای قرارداد سرور: ‎/^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/‎ */
-export function genIdempotencyKey(): string {
-  const uuid =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`
-  return `ord_${uuid}`.replace(/[^A-Za-z0-9_:.-]/g, '_').slice(0, 80)
-}
+// کلید idempotency در src/lib/idempotency.ts پیاده‌سازی شده (خالص و تست‌پذیر)؛ اینجا فقط re-export می‌شود.
+export { genIdempotencyKey } from './idempotency'
 
 export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<PlaceOrderOutcome> {
   const { data } = await supabase.auth.getSession()
