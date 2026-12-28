@@ -140,3 +140,20 @@ Deno.test('D7 serverOrderProblem: پاسخ صحیح ⇒ null؛ هر گونهٔ �
     assertEquals(typeof serverOrderProblem(so), 'string', label)
   }
 })
+
+Deno.test('D8 اعتبارسنجی نوع‌محور: رشته/بولین به‌جای number هرگز به مقدار معتبر تبدیل نمی‌شود', () => {
+  const strQty = structuredClone(baseServer) as unknown as Record<string, unknown>
+  ;((strQty.items as Record<string, unknown>[])[0]).qty = '2' // رشتهٔ «معتبر» — نباید پذیرفته شود
+  assertEquals(typeof serverOrderProblem(strQty as unknown as DedupServerOrder), 'string')
+  const boolQty = structuredClone(baseServer) as unknown as Record<string, unknown>
+  ;((boolQty.items as Record<string, unknown>[])[0]).qty = true
+  assertEquals(typeof serverOrderProblem(boolQty as unknown as DedupServerOrder), 'string')
+  const nullTotal = structuredClone(baseServer) as unknown as Record<string, unknown>
+  nullTotal.total = null // Number(null)=0 — نباید به‌عنوان مبلغ صفر پذیرفته شود
+  assertEquals(typeof serverOrderProblem(nullTotal as unknown as DedupServerOrder), 'string')
+  const strPrice = structuredClone(baseServer) as unknown as Record<string, unknown>
+  ;((strPrice.items as Record<string, unknown>[])[0]).unitPrice = '100000'
+  assertEquals(typeof serverOrderProblem(strPrice as unknown as DedupServerOrder), 'string')
+  // JSON واقعی (typeof number) همچنان پذیرفته می‌شود
+  assertEquals(serverOrderProblem(baseServer), null)
+})

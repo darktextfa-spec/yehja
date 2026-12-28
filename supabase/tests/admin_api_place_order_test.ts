@@ -1661,3 +1661,37 @@ Deno.test('P9 قلم با qty اعشاری در سفارش ذخیره‌شده �
   assertEquals(stubState.rpcCalls, rpcBefore)
   assertEquals(stubState.orders.length, 1)
 })
+
+Deno.test('P10 تعداد رشته‌ای در سبد ارسالی ("2") ⇒ ۴۰۰ — هرگز با Math.floor/تبدیل هدیه نمی‌گیرد', async () => {
+  RESET()
+  const body = orderBody('idem-test-pc10-aaaa-bbbb-cccc-dddddddddddd')
+  ;(body.items as Record<string, unknown>[])[0].qty = '2' as unknown as number
+  const r = await post('tok-user1', body)
+  assertEquals(r.status, 400)
+  assertEquals(stubState.rpcCalls, 0)
+  assertEquals(stubState.orders.length, 0)
+})
+
+Deno.test('P11 سفارش قبلی با qty رشته‌ای ذخیره‌شده ⇒ پیش‌بررسی ۵۰۰؛ سفارش ساختگی/تبدیل‌شده برنمی‌گردد', async () => {
+  RESET()
+  const key = 'idem-test-pc11-aaaa-bbbb-cccc-dddddddddddd'
+  await post('tok-user1', orderBody(key))
+  const prior = stubState.orders[0] as Record<string, unknown>
+  ;((prior.data as Record<string, unknown>).items as Record<string, unknown>[])[0].qty = '2' as unknown as number
+  const rpcBefore = stubState.rpcCalls
+  const r2 = await post('tok-user1', orderBody(key))
+  assertEquals(r2.status, 500)
+  assertEquals(stubState.rpcCalls, rpcBefore)
+  assertEquals(stubState.orders.length, 1)
+})
+
+Deno.test('P12 سفارش قبلی با مبلغ null ذخیره‌شده ⇒ پیش‌بررسی ۵۰۰؛ Number(null)=0 هرگز مبلغ معتبر تلقی نمی‌شود', async () => {
+  RESET()
+  const key = 'idem-test-pc12-aaaa-bbbb-cccc-dddddddddddd'
+  await post('tok-user1', orderBody(key))
+  const prior = stubState.orders[0] as Record<string, unknown>
+  ;(prior.data as Record<string, unknown>).subtotal = null as unknown as number
+  const r2 = await post('tok-user1', orderBody(key))
+  assertEquals(r2.status, 500)
+  assertEquals(stubState.orders.length, 1)
+})

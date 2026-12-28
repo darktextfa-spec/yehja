@@ -5,7 +5,7 @@ import {
   markOrderAttempted, clearOrderKey, peekOrderAttempt, verifyAttemptedPayload,
   classifyPlaceOrderOutcome, beginOrderAttempt, finishOrderAttemptSuccess,
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
-  clearOrderKeyVerified, CorruptStorageError,
+  clearOrderKeyVerified, CorruptStorageError, resolveDefinitiveFailure,
   markOrderClearPending, peekOrderClearPending, clearOrderClearPendingVerified, clearAllAttemptStateVerified,
   WebCryptoUnavailableError, OrderKeyPersistError,
 } from '../../src/lib/idempotency.ts'
@@ -556,4 +556,37 @@ Deno.test('S36 marker پاک‌سازی-ناتمام با setItem خراب ⇒ m
   }
   assertEquals(await markOrderClearPending(markerOnlyBroken, 'prof-1', { reason: 'definitive-failure' }), false)
   assertEquals([...store._map.keys()].filter((k) => k.startsWith('yehja-order-clear-pending:')).length, 0)
+})
+
+// ===================== افزودهٔ ممیزی مستقل #2 (پاک‌سازی کامل + marker guard) =====================
+
+Deno.test('S37 خطای قطعی با Attempt مانده در v2 (v3 خالی): resolveDefinitiveFailure هر دو را پاک می‌کند — Attempt زندهٔ قدیمی مهاجرت دوباره نمی‌شود', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  // تلاش قدیمیِ مصرف‌نشده در v2؛ v3 خالی است
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key: 'legacy-definitive-1', state: 'attempted', at: 3, draft: null }))
+  assertEquals(await resolveDefinitiveFailure(store, 'prof-1'), true, 'هر دو اسلات پاک شدند — نه فقط v3')
+  assertEquals(store.getItem(legacySlot), null, 'v2 Attempt با خطای قطعی پاک شد')
+  // کلید تازه بعد از خطای قطعی باید کلید متفاوت باشد (نه زنده‌کردن Attempt مصرف‌نشدهٔ v2)
+  const fresh = await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  assertNotEquals(fresh.key, 'legacy-definitive-1')
+  assertEquals(fresh.state, 'not_attempted')
+})
+
+Deno.test('S38 clearAllAttemptStateVerified: اگر پاک‌سازی Attempt شکست بخورد، marker هرگز پاک نمی‌شود', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  await markOrderAttempted(store, 'prof-1')
+  assertEquals(await markOrderClearPending(store, 'prof-1', { reason: 'server-success', orderId: 'ord-keep', code: 'YHJ-KEEP' }), true)
+  // storage ای که removeItem را رد می‌کند
+  const broken = {
+    getItem: store.getItem,
+    setItem: store.setItem,
+    removeItem: () => { throw new Error('denied') },
+  }
+  assertEquals(await clearAllAttemptStateVerified(broken, 'prof-1'), false)
+  const marker = await peekOrderClearPending(store, 'prof-1')
+  assertEquals(marker?.code, 'YHJ-KEEP', 'marker حفظ شد تا attempt واقعاً پاک نشده')
 })

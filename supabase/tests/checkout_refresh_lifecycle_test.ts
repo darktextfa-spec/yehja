@@ -274,3 +274,14 @@ Deno.test('R14 گارد ساختاری Checkout: ترتیب پیش‌ارسال 
   const stuckSection = src.slice(stuckBranch, stuckEnd)
   assertEquals(stuckSection.includes('navigate('), false, 'در شاخهٔ پاک‌سازی ناتمام نباید navigate صدا زده شود')
 })
+
+Deno.test('R15 گام ۱ مستقل است: marker بعد از بلوک attempt خوانده می‌شود و شکست attempt مانع آن نمی‌شود؛ clearAllAttemptStateVerified در retryClear', () => {
+  const src = Deno.readTextFileSync(new URL('../../src/pages/Checkout.tsx', import.meta.url))
+  const iPeekAttempt = src.indexOf('peekOrderAttempt(')
+  const iPeekMarker = src.indexOf('peekOrderClearPending(')
+  assertEquals(iPeekAttempt > 0 && iPeekMarker > iPeekAttempt, true, 'marker بعد از بلوک attempt خوانده می‌شود')
+  // marker در try مستقل خودش است — نه داخل همان catchِ attempt؛ شکست attempt مانع رسیدن به marker نمی‌شود
+  const segment = src.slice(iPeekMarker - 400, iPeekMarker + 200)
+  assertEquals(segment.includes('peekFailed'), true, 'حلقهٔ بازیابی بر اساس peekFailed تصمیم می‌گیرد، نه بر اساس استثنای throw‌شده')
+  assertEquals(src.includes('if (!fin.cleared)'), true)
+})

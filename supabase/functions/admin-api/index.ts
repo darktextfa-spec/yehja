@@ -170,20 +170,20 @@ function placedOrderFromRow(o: { id: string; order_number?: string | null; total
     const r = asObj(raw)
     const id = String(r.id ?? '').trim()
     const title = String(r.title ?? '').trim()
-    const qty = Number(r.qty)
-    const unitPrice = Number(r.unitPrice)
+    const qty = typeof r.qty === 'number' ? r.qty : NaN
+    const unitPrice = typeof r.unitPrice === 'number' ? r.unitPrice : NaN
     if (!id || title.length === 0) return null
     if (!Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1) return null
     if (!Number.isFinite(unitPrice) || unitPrice < 0) return null
     items.push({ id, title: title.slice(0, 180), qty, unitPrice })
   }
-  const nonNegFinite = (v: unknown): number | null => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : null }
+  const nonNegFinite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
   const subtotal = nonNegFinite(d.subtotal); const shippingCost = nonNegFinite(d.shippingCost)
   const discount = nonNegFinite(d.discount); const total = nonNegFinite(o.total_amount)
   if (subtotal === null || shippingCost === null || discount === null || total === null) return null
   const code = String(o.order_number ?? '')
   if (!code) return null
-  const createdAtMs = Number(d.createdAt ?? 0) || (Date.parse(String(o.created_at ?? '')) || 0)
+  const createdAtMs = typeof d.createdAt === 'number' && Number.isFinite(d.createdAt) ? d.createdAt : (Date.parse(String(o.created_at ?? '')) || 0)
   return {
     id: o.id,
     code,
@@ -213,7 +213,7 @@ const mergeQtyMap = (itemsIn: unknown): Map<string, number> | null => {
   for (const raw of itemsIn) {
     const it = asObj(raw)
     const id = typeof it.id === 'string' ? it.id.trim().slice(0, 120) : ''
-    const qty = Number(it.qty)
+    const qty = typeof it.qty === 'number' ? it.qty : NaN
     if (!id || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1) return null
     m.set(id, (m.get(id) ?? 0) + qty)
   }
@@ -1333,8 +1333,8 @@ const handler = async (req: Request): Promise<Response> => {
       for (const raw of rawItems) {
         const it = asObj(raw)
         const id = cleanStr(it.id, 120)
-        const qty = Math.floor(Number(it.qty))
-        if (!id || !Number.isFinite(qty) || qty < 1 || qty > 99) return json({ error: 'آیتم نامعتبر در سبد خرید.' }, 400)
+        const qty = typeof it.qty === 'number' ? it.qty : NaN
+        if (!id || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1 || qty > 99) return json({ error: 'آیتم نامعتبر در سبد خرید.' }, 400)
         qtyById.set(id, (qtyById.get(id) ?? 0) + qty)
       }
       const newTracking = () => 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)

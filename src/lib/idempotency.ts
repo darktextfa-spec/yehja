@@ -406,8 +406,8 @@ export async function resolveDefinitiveFailure(
   userId: string | null | undefined = '',
 ): Promise<boolean> {
   if (!storage) return false
-  const slot = await slotKey(userId)
-  return removeSlotVerified(storage, slot)
+  // هر دو اسلات (v3 و legacy v2) — وگرنه تلاش ثبت‌نشدهٔ قدیمی در v2 زنده می‌ماند و مهاجرت دوباره آن را به عنوان Attempt حل‌نشده برمی‌گرداند
+  return clearOrderKeyVerified(storage, userId)
 }
 
 /** پس از موفقیت قطعی (یا deduplicated): کلید مصرف‌شده پاک و تأیید می‌شود. */
@@ -580,6 +580,6 @@ export async function clearAllAttemptStateVerified(
   userId: string | null | undefined,
 ): Promise<boolean> {
   const slots = await clearOrderKeyVerified(store, userId)
-  const marker = await clearOrderClearPendingVerified(store, userId)
-  return slots && marker
+  if (!slots) return false // marker هرگز پاک نمی‌شود تا attempt واقعاً و تأییدشده پاک نشده باشد
+  return clearOrderClearPendingVerified(store, userId)
 }

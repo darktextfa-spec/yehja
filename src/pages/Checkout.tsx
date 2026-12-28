@@ -72,49 +72,51 @@ export default function Checkout() {
   useEffect(() => {
     let alive = true
     const run = async () => {
+      // گام ۱-الف) اسلات attempt (v3 + legacy v2) — مستقل خوانده می‌شود
+      let peek: import('../lib/idempotency').OrderKeyInfo | null = null
+      let peekFailed = false
       try {
-        const peek = await peekOrderAttempt(getSessionStore(), userId)
-        if (!alive) return
-        if (peek?.draft) {
+        peek = await peekOrderAttempt(getSessionStore(), userId)
+        if (alive && peek?.draft) {
           setNote(peek.draft.n)
           setAppliedCode(peek.draft.a)
           setCouponCode(peek.draft.a)
           if (peek.draft.s) setShippingId(peek.draft.s)
           // نشانی فقط اگر هنوز در پروفایل وجود داشته باشد بازیابی می‌شود؛ وگرنه mismatch ساختهٔ واقعی است و ثبت با همان کلید ممنوع می‌شود
-          const draftAddr = (currentUser?.addresses ?? []).find((a) => a.id === peek.draft?.d)
+          const draftAddr = (currentUser?.addresses ?? []).find((a) => a.id === peek?.draft?.d)
           if (draftAddr) setSelectedAddressId(draftAddr.id)
         }
-        setAwaitingAttempt(peek?.state === 'attempted')
-        // marker «پاک‌سازی ناتمام»: اگر تلاش attempted هم باقی باشد ⇒ مسدود کامل و دکمهٔ پاک‌سازی نمایش داده می‌شود (حتی بعد از Refresh)
-        try {
-          const marker = await peekOrderClearPending(getSessionStore(), userId)
-          if (!alive) return
-          if (marker) {
-            if (peek?.state === 'attempted') {
-              setStuckOrderCode(marker.code)
-              setStorageStuck(true)
-              setAwaitingAttempt(true)
-            } else {
-              // attempt قبلاً پاک شده؛ marker مانده است (مثلاً از شکست قبلیِ پاک‌سازی marker) — تأییدشده برمی‌داریم
-              try { await clearOrderClearPendingVerified(getSessionStore(), userId) } catch { /* best effort */ }
-            }
-          }
-        } catch {
-          // marker خراب/غیرقابل‌خواندن ⇒ fail-closed: مسدود کامل بمان
-          if (!alive) return
-          setStuckOrderCode(null)
-          setStorageStuck(true)
-          setAwaitingAttempt(true)
-        }
+        if (alive) setAwaitingAttempt(peek?.state === 'attempted')
       } catch (e) {
+        peekFailed = true
         if (e instanceof CorruptStorageError) {
-          if (alive) {
-            setIdemUnavailable(e.message)
-            setDraftLoaded(true) // گیت را باز کن تا اصلاح وضعیت پیام نمایش داده شود؛ submit مسدود می‌ماند
-          }
-          return
+          if (alive) setIdemUnavailable(e.message)
+        } else if (alive) {
+          // سایر خطاها: بازیابی draft اختیاری است؛ گیت باز می‌شود (نوشتن کلید بعداً خودش fail-closed را اعمال می‌کند)
         }
-        // سایر خطاها: بازیابی draft اختیاری است؛ گیت را باز می‌کنیم (نوشتن کلید بعداً خودش fail-closed را اعمال می‌کند)
+      }
+      if (!alive) return
+      // گام ۱-ب) marker «پاک‌سازی ناتمام» — مستقل از موفقیت/شکست گام ۱-الف خوانده می‌شود
+      try {
+        const marker = await peekOrderClearPending(getSessionStore(), userId)
+        if (!alive) return
+        if (marker) {
+          if (!peekFailed && peek?.state !== 'attempted') {
+            // attempt قبلاً پاک شده؛ marker مانده است — تأییدشده برمی‌داریم (مسیر عادی)
+            try { await clearOrderClearPendingVerified(getSessionStore(), userId) } catch { /* best effort */ }
+          } else {
+            // attempted باقی مانده یا attempt خواندنی نیست ⇒ fail-closed: مسدود کامل + بنر + دکمهٔ تلاش دوباره
+            setStuckOrderCode(marker.code)
+            setStorageStuck(true)
+            setAwaitingAttempt(true)
+          }
+        }
+      } catch {
+        // marker خراب/غیرقابل‌خواندن ⇒ fail-closed: مسدود کامل بمان
+        if (!alive) return
+        setStuckOrderCode(null)
+        setStorageStuck(true)
+        setAwaitingAttempt(true)
       }
       if (alive) setDraftLoaded(true)
     }

@@ -84,8 +84,8 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
         return {
           id: String(r.id ?? ''),
           title: String(r.title ?? ''),
-          qty: Number(r.qty),
-          unitPrice: Number(r.unitPrice),
+          qty: typeof r.qty === 'number' ? r.qty : NaN,
+          unitPrice: typeof r.unitPrice === 'number' ? r.unitPrice : NaN,
         }
       })
     : []
@@ -93,14 +93,15 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
   const createdAtMs = typeof rawOrder.createdAtMs === 'number' && Number.isFinite(rawOrder.createdAtMs) ? rawOrder.createdAtMs
     : typeof rawOrder.created_at === 'string' ? (Date.parse(rawOrder.created_at) || undefined)
     : undefined
+  const rawNum = (v: unknown): number => (typeof v === 'number' ? v : NaN)
   const candidate = {
     id: rawOrder.id,
     code: String(rawOrder.code ?? ''),
-    subtotal: Number(rawOrder.subtotal),
-    shippingCost: Number(rawOrder.shippingCost),
+    subtotal: rawNum(rawOrder.subtotal),
+    shippingCost: rawNum(rawOrder.shippingCost),
     shippingMethod: typeof rawOrder.shippingMethod === 'string' ? rawOrder.shippingMethod : '',
-    discount: Number(rawOrder.discount),
-    total: Number(rawOrder.total),
+    discount: rawNum(rawOrder.discount),
+    total: rawNum(rawOrder.total),
     status: String(rawOrder.status ?? 'pending'),
     items,
   }
@@ -117,12 +118,12 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
     order: {
       id: rawOrder.id,
       code: String(rawOrder.code ?? ''),
-      subtotal: Number(rawOrder.subtotal),
-      shippingCost: Number(rawOrder.shippingCost),
+      subtotal: rawNum(rawOrder.subtotal),
+      shippingCost: rawNum(rawOrder.shippingCost),
       shippingMethod: typeof rawOrder.shippingMethod === 'string' ? rawOrder.shippingMethod : '',
       shippingMethodId: optStr(rawOrder.shippingMethodId),
-      discount: Number(rawOrder.discount),
-      total: Number(rawOrder.total),
+      discount: rawNum(rawOrder.discount),
+      total: rawNum(rawOrder.total),
       paymentProvider: String(rawOrder.paymentProvider ?? 'cod'),
       status: String(rawOrder.status ?? 'pending'),
       paymentStatus: optStr(rawOrder.paymentStatus),
