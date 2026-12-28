@@ -7,9 +7,9 @@ import {
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
   clearOrderKeyVerified, CorruptStorageError, resolveDefinitiveFailure,
   markOrderClearPending, peekOrderClearPending, clearOrderClearPendingVerified, clearAllAttemptStateVerified,
-  isDefinitivePlaceOrderStatus,
   WebCryptoUnavailableError, OrderKeyPersistError,
 } from '../../src/lib/idempotency.ts'
+import { isDefinitivePlaceOrderFailure, DEFINITIVE_PLACE_ORDER_CODES, failureFromHttpResponse, networkFailureOutcome } from '../../src/lib/orderOutcome.ts'
 
 function memStore() {
   const m = new Map<string, string>()
@@ -658,17 +658,200 @@ Deno.test('S41 peekOrderAttempt در حالت سازگار (v3 خالی-draft، 
   assertEquals(JSON.parse(store.getItem(v3Slot)!).draft, null, 'peek ننوشت')
 })
 
-Deno.test('S42 فقط 400/401/403/409 قطعی‌اند: 408/429/5xx/4xx ناشناخته ambiguous هستند (با کد mismatch همچنان mismatch)', () => {
-  assertEquals(isDefinitivePlaceOrderStatus(400), true)
-  assertEquals(isDefinitivePlaceOrderStatus(401), true)
-  assertEquals(isDefinitivePlaceOrderStatus(403), true)
-  assertEquals(isDefinitivePlaceOrderStatus(409), true)
-  for (const s of [408, 429, 500, 502, 503, 504, 413, 404, 422, 418, 0, -1]) {
-    assertEquals(isDefinitivePlaceOrderStatus(s), false, `حفظ Attempt برای ${s}`)
+Deno.test('S42 status به‌تنهایی هرگز قطعی نیست: فقط کد allowlist + status دقیقاً مطابق Attempt را خاتمه می‌دهد', () => {
+  // status به‌تنهایی — حتی 400/401/403/409 — بدون کد شناخته‌شده قطعی نیست
+  for (const s of [400, 401, 403, 409]) {
+    assertEquals(isDefinitivePlaceOrderFailure(s, undefined), false, `بدون کد، status ${s} قطعی نیست`)
   }
-  // کد سرور mismatch همچنان Attempt را خاتمه نمی‌دهد
+  // هر کد allowlist فقط با status دقیقاً مطابقش قطعی است
+  for (const [code, status] of DEFINITIVE_PLACE_ORDER_CODES) {
+    assertEquals(isDefinitivePlaceOrderFailure(status, code), true, `${code} + ${status} باید قطعی باشد`)
+    for (const wrong of [400, 401, 403, 409]) {
+      if (wrong !== status) {
+        assertEquals(isDefinitivePlaceOrderFailure(wrong, code), false, `${code} + ${wrong} (status نامنطبق) باید مبهم باشد`)
+      }
+    }
+  }
+  // کد ناشناخته در هر 4xx/5xx = مبهم
+  for (const s of [400, 401, 403, 409, 408, 429, 500, 502, 503, 504, 413, 404, 422, 418, 0, -1]) {
+    assertEquals(isDefinitivePlaceOrderFailure(s, 'SOME_UNKNOWN_CODE'), false, `کد ناشناخته + ${s} مبهم است`)
+  }
+  // mismatch همچنان Attempt را خاتمه نمی‌دهد
   assertEquals(classifyPlaceOrderOutcome({ ok: false, code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH', ambiguous: false }).kind, 'mismatch')
-  // موافق allowlist: پایان Attempt فقط برای قطعی‌ها
+  assertEquals(isDefinitivePlaceOrderFailure(409, 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH'), false)
+  // دفاع عمقی: وقتی status موجود است، پرچمِ ambiguous حتی اگر دوستداره بولين false باشد، allowlist اجرا می‌شود
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, code: 'TOTALLY_UNKNOWN', status: 409, error: 'x' }).kind, 'ambiguous')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: true, code: 'INSUFFICIENT_STOCK', status: 409, error: 'x' }).kind, 'definitive_failure')
+  // بدون status (فرم قدیمی): پرچم ambiguous معتبر است
   assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'x' }).kind, 'definitive_failure')
   assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: true, error: 'x' }).kind, 'ambiguous')
+})
+
+// ---------- S43..S53 رگرسیون‌های قرارداد صریح و Attempt ----------
+async function v3SlotFor(userId: string): Promise<string> {
+  return 'yehja-order-idem-v3:' + (await sha256Hex('slot:' + userId)).slice(0, 16)
+}
+async function markerSlotFor(userId: string): Promise<string> {
+  return 'yehja-order-clear-pending:' + (await sha256Hex('slot:' + userId)).slice(0, 16)
+}
+const markerFor = (reason: 'server-success' | 'definitive-failure', orderId: string | null = null, code: string | null = null) =>
+  JSON.stringify({ v: 1, reason, orderId, code, at: 1700000000000 })
+
+Deno.test('S43 v2 attempted + v3 not_attempted + marker موجود ⇒ peek خطا می‌دهد (هرگز کورکورانه انتخاب نمی‌کند)؛ اسلات‌ها و marker دست‌نخورده می‌مانند', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = await v3SlotFor('prof-1')
+  const markerSlot = await markerSlotFor('prof-1')
+  const key = 'idem-s43-shared-key-123456'
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key, state: 'attempted', at: 10, draft: null }))
+  store.setItem(v3Slot, JSON.stringify({ v: 3, fp, key, state: 'not_attempted', at: 20, draft: null }))
+  store.setItem(markerSlot, markerFor('definitive-failure', 'o-1', 'INSUFFICIENT_STOCK'))
+  await assertRejects(() => peekOrderAttempt(store, 'prof-1'), CorruptStorageError)
+  assertEquals(store.getItem(legacySlot), JSON.stringify({ v: 2, fp, key, state: 'attempted', at: 10, draft: null }), 'v2 دست‌نخورده ماند')
+  assertEquals(store.getItem(v3Slot), JSON.stringify({ v: 3, fp, key, state: 'not_attempted', at: 20, draft: null }), 'v3 دست‌نخورده ماند')
+  const m = await peekOrderClearPending(store, 'prof-1')
+  assertEquals(m?.reason, 'definitive-failure', 'marker دست‌نخورده ماند')
+  assertEquals(m?.code, 'INSUFFICIENT_STOCK')
+})
+
+Deno.test('S44 peek در تعارض کلیدیِ v2/v3 (کلید متفاوت) و marker موجود ⇒ خطا؛ marker پاک نمی‌شود؛ هیچ اسلات تغییر نمی‌کند', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = await v3SlotFor('prof-1')
+  const markerSlot = await markerSlotFor('prof-1')
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key: 'idem-s44-legacy-key-0001', state: 'attempted', at: 10, draft: null }))
+  store.setItem(v3Slot, JSON.stringify({ v: 3, fp, key: 'idem-s44-v3-key-00000002', state: 'attempted', at: 20, draft: null }))
+  store.setItem(markerSlot, markerFor('server-success', 'o-9'))
+  await assertRejects(() => peekOrderAttempt(store, 'prof-1'), CorruptStorageError)
+  assertEquals(JSON.parse(store.getItem(v3Slot)!).key, 'idem-s44-v3-key-00000002', 'v3 دست‌نخورده ماند')
+  assertEquals(JSON.parse(store.getItem(legacySlot)!).key, 'idem-s44-legacy-key-0001', 'v2 دست‌نخورده ماند')
+  const m = await peekOrderClearPending(store, 'prof-1')
+  assertEquals(m?.reason, 'server-success', 'marker پاک نشد')
+})
+
+Deno.test('S45 cleanup در تعارض v2/v3: هیچ‌کدام حذف نمی‌شوند (هر دو حفظ)؛ true برنمی‌گردد', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = await v3SlotFor('prof-1')
+  store.setItem(legacySlot, JSON.stringify({ v: 2, fp, key: 'idem-s45-legacy-key-0001', state: 'attempted', at: 10, draft: null }))
+  store.setItem(v3Slot, JSON.stringify({ v: 3, fp: '1'.repeat(64), key: 'idem-s45-v3-key-00000002', state: 'attempted', at: 20, draft: null }))
+  const ok = await clearOrderKeyVerified(store, 'prof-1')
+  assertEquals(ok, false)
+  assertEquals(JSON.parse(store.getItem(legacySlot)!).key, 'idem-s45-legacy-key-0001', 'v2 حفظ شد')
+  assertEquals(JSON.parse(store.getItem(v3Slot)!).key, 'idem-s45-v3-key-00000002', 'v3 حفظ شد')
+})
+
+Deno.test('S46 یک اسلات پاک می‌شود ولی دیگری fail ⇒ clearOrderKeyVerified=false؛ اسلات باقی‌مانده دست‌نخورده؛ clearAllAttemptStateVerified marker را هرگز پاک نمی‌کند', async () => {
+  const base = memStore()
+  const markerSlot = await markerSlotFor('prof-1')
+  const failingLegacyStore = {
+    getItem: (k: string) => base.getItem(k),
+    setItem: (k: string, v: string) => { base.setItem(k, v) },
+    removeItem: (k: string) => {
+      if (k.startsWith('yehja-order-idem-v2:')) throw new Error('denied')
+      base.removeItem(k)
+    },
+  }
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const legacySlot = await legacySlotFor('prof-1')
+  const v3Slot = await v3SlotFor('prof-1')
+  const key = 'idem-s46-shared-key-123456'
+  base.setItem(legacySlot, JSON.stringify({ v: 2, fp, key, state: 'attempted', at: 10, draft: null }))
+  base.setItem(v3Slot, JSON.stringify({ v: 3, fp, key, state: 'attempted', at: 20, draft: null }))
+  base.setItem(markerSlot, markerFor('definitive-failure', 'o-3', 'INSUFFICIENT_STOCK'))
+  const ok = await clearOrderKeyVerified(failingLegacyStore, 'prof-1')
+  assertEquals(ok, false)
+  assertEquals(JSON.parse(base.getItem(legacySlot)!).key, key, 'اسلات v2 باقی ماند')
+  assertEquals(base.getItem(v3Slot), null, 'اسلات v3 حذف شد')
+  const all = await clearAllAttemptStateVerified(failingLegacyStore, 'prof-1')
+  assertEquals(all, false)
+  const m = await peekOrderClearPending(base, 'prof-1')
+  assertEquals(m?.reason, 'definitive-failure', 'marker همچنان مانده است')
+})
+
+Deno.test('S47 marker قابل نوشتن نیست ⇒ false و هیچ markerی جعل نمی‌شود', async () => {
+  const failing = {
+    getItem: () => null as string | null,
+    setItem: () => { throw new Error('quota exceeded') },
+    removeItem: () => {},
+  }
+  const ok = await markOrderClearPending(failing, 'prof-1', { reason: 'definitive-failure', code: 'INSUFFICIENT_STOCK' })
+  assertEquals(ok, false)
+})
+
+Deno.test('S48 marker قابل حذف نیست ⇒ clearOrderClearPendingVerified=false؛ peek همچنان marker را نشان می‌دهد', async () => {
+  const base = memStore()
+  const markerSlot = await markerSlotFor('prof-1')
+  base.setItem(markerSlot, markerFor('server-success', 'o-7', null))
+  const failingRemove = {
+    getItem: (k: string) => base.getItem(k),
+    setItem: (k: string, v: string) => { base.setItem(k, v) },
+    removeItem: (k: string) => { if (k === markerSlot) throw new Error('denied'); base.removeItem(k) },
+  }
+  const ok = await clearOrderClearPendingVerified(failingRemove, 'prof-1')
+  assertEquals(ok, false)
+  const m = await peekOrderClearPending(base, 'prof-1')
+  assertEquals(m?.orderId, 'o-7', 'marker حذف نشد')
+})
+
+Deno.test('S49 خطای قطعی با Attempt باقی‌مانده در v2 (حذف v2 شکست می‌خورد) ⇒ null؛ Checkout fail-closed می‌ماند؛ Attempt باقی‌مانده حفظ می‌شود', async () => {
+  const base = memStore()
+  const legacySlot = await legacySlotFor('prof-1')
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const key = 'idem-s49-shared-key-123456'
+  base.setItem(legacySlot, JSON.stringify({ v: 2, fp, key, state: 'attempted', at: 10, draft: null }))
+  const failingLegacyRemove = {
+    getItem: (k: string) => base.getItem(k),
+    setItem: (k: string, v: string) => { base.setItem(k, v) },
+    removeItem: (k: string) => { if (k.startsWith('yehja-order-idem-v2:')) throw new Error('denied'); base.removeItem(k) },
+  }
+  const info = await finishOrderAttemptDefinitiveFailure(failingLegacyRemove, 'prof-1', fp)
+  assertEquals(info, null, 'پاک‌سازی تأیید نشد ⇒ null (fail-closed)')
+  assertEquals(JSON.parse(base.getItem(legacySlot)!).key, key, 'Attempt v2 حفظ شد')
+})
+
+Deno.test('S50 کد ناشناخته/نبود کد با status 400 یا 409 ⇒ ambiguous (Attempt حفظ می‌شود)؛ finishOrderAttemptAmbiguous هیچ تغییری نمی‌دهد', async () => {
+  for (const status of [400, 409]) {
+    for (const body of [{}, { code: 'TOTALLY_UNKNOWN_CODE' }, { code: 12345 }, { error: 'خطای سرور' }] as Record<string, unknown>[]) {
+      const out = failureFromHttpResponse(status, body)
+      assertEquals(out.ambiguous, true, `status ${status} + ${JSON.stringify(body)} باید مبهم باشد`)
+      assertEquals(classifyPlaceOrderOutcome(out).kind, 'ambiguous')
+    }
+  }
+  // و Attempt واقعاً دست‌نخورده می‌ماند
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const info = await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  await markOrderAttempted(store, 'prof-1')
+  await finishOrderAttemptAmbiguous() // no-op
+  const peeked = await peekOrderAttempt(store, 'prof-1')
+  assertEquals(peeked?.state, 'attempted')
+  assertEquals(peeked?.key, info.key)
+})
+
+Deno.test('S51 کد تراکنشی شناخته‌شده با پاک‌سازی تأییدشده ⇒ definitive؛ کلید attempted آزاد می‌شود و attempt تازه و مستقل ساخته می‌شود', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const before = await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  await markOrderAttempted(store, 'prof-1')
+  const out = failureFromHttpResponse(409, { code: 'INSUFFICIENT_STOCK', error: 'موجودی کافی نیست.' })
+  assertEquals(out.ambiguous, false)
+  assertEquals(classifyPlaceOrderOutcome(out).kind, 'definitive_failure')
+  const rotated = await finishOrderAttemptDefinitiveFailure(store, 'prof-1', fp)
+  if (rotated === null) throw new Error('پاک‌سازی تأیید نشد')
+  assertEquals(rotated.state, 'not_attempted')
+  assertEquals(rotated.key === before.key, false, 'کلید attempted دوباره استفاده نمی‌شود')
+  // و mismatch هرگز پاک نمی‌کند
+  const store2 = memStore()
+  const info2 = await ensureOrderKey(store2, fp, 'prof-1', baseDraft)
+  await markOrderAttempted(store2, 'prof-1')
+  const mismatch = failureFromHttpResponse(409, { code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH' })
+  assertEquals(mismatch.ambiguous, false)
+  assertEquals(classifyPlaceOrderOutcome(mismatch).kind, 'mismatch')
+  const peeked = await peekOrderAttempt(store2, 'prof-1')
+  assertEquals(peeked?.key, info2.key, 'mismatch هیچ‌چیز پاک/عوض نکرد')
+  assertEquals(peeked?.state, 'attempted')
 })

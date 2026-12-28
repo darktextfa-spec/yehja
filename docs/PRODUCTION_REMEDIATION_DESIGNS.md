@@ -136,7 +136,7 @@
 - **مسئله:** Checkout دکمهٔ «انصراف از تلاش قبلی و ساخت کلید جدید» داشت و `rotateOrderKey` روی اسلات attempted قابل فراخوانی بود ⇒ کاربر/برنامه می‌توانست Attemptِ حل‌نشده را دور بیندازد و سفارش تکراری ثبت شود (ناقض fail-closed).
 - **راهکار پیاده‌شده:**
   - دکمه و `discardAttempt` و همهٔ مسیرهای rotate-of-attempted حذف شدند (`rotateOrderKey` حالا خودش روی attempted خطا می‌دهد — S17).
-  - Attemptِ حل‌نشده فقط با **پاسخ قطعیِ سرور** (موفقیت یا 4xx واقعی) خاتمه می‌یابد؛ network/timeout/5xx/JSON ناقص/mismatch ⇒ کلید حفظ می‌شود؛ بعد از Refresh همان attempted بازیابی می‌شود (R2/R3).
+  - Attemptِ حل‌نشده فقط با **پاسخ قطعیِ سرور** (موفقیت، یا کد خطای پایدارِ allowlist + status مطابق) خاتمه می‌یابد؛ network/timeout/5xx/JSON ناقص/کد ناشناخته/mismatch ⇒ کلید حفظ می‌شود؛ بعد از Refresh همان attempted بازیابی می‌شود (R2/R3).
   - `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` (از Edge) به‌جای «خطای قطعی 4xx»، «Attempt حل‌نشده» تلقی می‌شود؛ کلید پاک/جایگزین نمی‌شود (classify § `mismatch`؛ orderApi code پاس‌ثرو؛ Checkout بنر قفل).
 
 ## ۱۲. three-state Storage: EMPTY / VALID / CORRUPT + خواندن/نوشتن/حذفِ تأییدشده (همین PR)
@@ -216,5 +216,26 @@ RPC/پاسخ:
 
 1. **Critical — peekOrderAttempt تعارض v2/v3 را نادیده می‌گرفت**: حالا بازرسیٔ read-only مشترک `inspectV2V3` (کلید+fingerprint+state+draft) هم `peekOrderAttempt` و هم `clearOrderKeyVerified` را تغذیه می‌کند؛ هر تعارض ⇒ `CorruptStorageError`/false — هرگز v3 کورکورانه انتخاب یا حذف نمی‌شود (S39).
 2. **High — پاک‌سازی بدون بررسی تعارض**: `clearOrderKeyVerified` ابتدا هر دو اسلات را می‌خواند و تطبیق می‌دهد؛ تعارض ⇒ **هیچ‌کدام حذف نمی‌شوند**؛ سازگار ⇒ هر دو تأییدشده حذف می‌شوند (S40؛ draft ادغام‌شده در view peek بدون نوشتن — S41).
-3. **High — همهٔ خطاهای زیر ۵۰۰ قطعی فرض می‌شدند**: حالا فقط allowlist صریح **۴۰۰/۴۰۱/۴۰۳/۴۰۹** قطعی‌اند (ورودی/احراز هویت قبل از RPC یا رد قطعی داخل تراکنش بدون درج)؛ **408/429/5xx و هر 4xx ناشناخته = ambiguous** (Attempt حفظ)؛ کد `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` همچنان مستقل از هر وضعیت‌کد، «mismatch» است (`isDefinitivePlaceOrderStatus`؛ S42؛ گارد ساختاری R17).
-4. **Medium — سقف مجموع اقلام ادغام‌شده کنترل نمی‌شد**: هم در سبد ارسالی کاربر (بعد از ادغام ⇒ ۴۰۰) و هم در `mergeQtyMap` (مجموع >۹۹ ⇒ null ⇒ fail-closed) کنترل می‌شود؛ قرارداد DB (۱ تا ۹۹) در همهٔ مسیرها برقرار است (P13/P14).
+3. **High — خطاهای قطعی دیگر status-only نیستند (قرارداد کد صریح)**: پاک‌سازیِ Attempt فقط با **کد خطای پایدار سرور + status دقیقاً مطابق قرارداد** انجام می‌شود. کدهای مجاز (allowlist؛ `src/lib/orderOutcome.ts`): `INVALID_IDEMPOTENCY_KEY`→۴۰۰، `INVALID_ORDER_REQUEST`→۴۰۰، `UNAUTHORIZED`→۴۰۱، `FORBIDDEN`→۴۰۳، `INSUFFICIENT_STOCK`→۴۰۹، `INVALID_ORDER`→۴۰۰، `INVALID_SHIPPING_METHOD`→۴۰۰، `ORDER_PRODUCT_UNAVAILABLE`→۴۰۰. **status به‌تنهایی (حتی 400/401/403/409) هرگز قطعی نیست؛ کد ناشناخته/نبود کد ⇒ ambiguous (Attempt حفظ)؛ mismatch ⇒ mismatch و هرگز قطعی نیست.** رفتار: ۴۰۸/۴۲۹/۵xx/4xx ناشناخته و هر status دیگر = ambiguous؛ `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` با هر status ⇒ «mismatch» (S42؛ گارد ساختاری R17؛ C1–C14؛ گیت success=code در src/lib/orderOutcome.ts).
+4. **Medium — سقف مجموع اقلام ادغام‌شده کنترل نمی‌شد**: هم در سبد ارسالی کاربر (بعد از ادغام ⇒ ۴۰۰) و هم در `mergeQtyMap` (مجموع >۹۹ ⇒ null ⇒ fail-closed) کنترل می‌شود؛ قرارداد DB (۱ تا ۹۹) در همهٔ مسیرها برقرار است (P13/P14/P15/P16).
+
+
+### ۱۶-د. قرارداد کدهای پایدار سرور برای place_order (commit بعد از 1a793f1)
+
+**چرا**: طبقه‌بندی «قطعی» بر پایهٔ صرفِ status دیگر قابل دفاع نبود — یک پاسخ ۴۰۰/۴۰۱/۴۰۳/۴۰۹ ممکن بود از لایه‌ای عبور کند که چیزی دربارهٔ درج‌نشدن سفارش نمی‌داند (مثلاً proxy/احراز هویت شخص ثالث). قطعی حالا فقط وقتی رخ می‌دهد که سرور **کد پایدار + status دقیقاً مطابق** بدهد.
+
+**ماژول مشترک کلاینت: `src/lib/orderOutcome.ts`**
+- `DEFINITIVE_PLACE_ORDER_CODES` (allowlist قطعی — دقیقاً ۸ کد): `INVALID_IDEMPOTENCY_KEY`→۴۰۰، `INVALID_ORDER_REQUEST`→۴۰۰، `UNAUTHORIZED`→۴۰۱، `FORBIDDEN`→۴۰۳، `INSUFFICIENT_STOCK`→۴۰۹، `INVALID_ORDER`→۴۰۰، `INVALID_SHIPPING_METHOD`→۴۰۰، `ORDER_PRODUCT_UNAVAILABLE`→۴۰۰. هرکدام تضمین می‌کند هیچ سفارشی درج نشده است (رد قبل از RPC یا abort داخل تراکنش قبل از insert).
+- `isDefinitivePlaceOrderFailure(status, code)` — قطعی فقط وقتی کد در allowlist و status دقیقاً برابر نگاشت است.
+- `failureFromHttpResponse(status, body)` — معادل مسیر خطای HTTP در orderApi: mismatch ⇒ دستهٔ `mismatch` (نه قطعی نه مبهم؛ Attempt هرگز پاک/عوض نمی‌شود)؛ allowlist+status ⇒ قطعی؛ هر چیز دیگر (کد ناشناخته/نبود کد/status نامناسب/بدنهٔ نال یا غیر JSON) ⇒ **ambiguous**.
+- `networkFailureOutcome()` — خطای شبکه ⇒ ambiguous.
+- `placeOrderSuccessProblem(body)` — گیت موفقیت: ok!==true / نبود id / هر نقص در دادهٔ سفارش ⇒ مشکل‌گیت آن را رد می‌کند ⇒ ambiguous (هیچ سفارش ساختگی ساخته نمی‌شود).
+- `classifyPlaceOrderOutcome` (در idempotency.ts) دفاع عمقی: اگر `status` موجود باشد، فقط allowlist قطعی می‌سازد — صرف‌نظر از پرچمِ ambiguous (S42).
+
+**سرور (`supabase/functions/admin-api/index.ts`)**: همهٔ مسیرهای رد place_order حالا `code` پایدار می‌دهند و کدهای تراکنش نگاشت می‌شوند: P0001→۴۰۹ `INSUFFICIENT_STOCK`، P0002→۴۰۰ `INVALID_ORDER`، P0003→۴۰۰ `INVALID_SHIPPING_METHOD`، P0004→۴۰۰ `ORDER_PRODUCT_UNAVAILABLE`، ۲۲۰۲۳→۴۰۰ `INVALID_ORDER_REQUEST`؛ احراز/مسدودی→`UNAUTHORIZED`/`FORBIDDEN`؛ کلید نامعتبر→`INVALID_IDEMPOTENCY_KEY`؛ ورودی/اعتبارسنجی/ادغام>۹۹→`INVALID_ORDER_REQUEST`؛ خطاهای پیش‌بررسی/RPC نامعلوم→۵۰۰ `ORDER_PRECHECK_FAILED`/`ORDER_RPC_NETWORK`/`ORDER_RPC_FAILED`/`ORDER_RPC_UNEXPECTED`/`ORDER_ROW_INVALID`/`ORDER_PRIOR_UNREADABLE` (همگی مبهم). `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` عمداً در allowlist نیست (mismatch می‌ماند). پیام‌های کاربر (فارسی) بدون تغییر مانده‌اند.
+
+**هرگز قطعی نیستند حتی با ۴۰۰/۴۰۱/۴۰۳/۴۰۹**: کد ناشناخته یا نبود کد؛ **۴۰۸/۴۲۹/۵xx** همیشه ambiguous؛ **mismatch** هرگز قطعی و هرگز پاک‌کنندهٔ کلید نیست؛ **200 با دادهٔ ناقص سفارش** ambiguous است.
+
+**تست‌ها (همه محلی اجرا شده‌اند)**: C1–C14 در `supabase/tests/place_order_outcome_test.ts` (مسیر خطای HTTP، شبکه، JSON ناقص، mismatch، allowlist کامل، دفاع عمقی)؛ S42–S51 در `idempotency_test.ts` (status-only حذف، v2/v3+marker رگرسیون‌ها، cleanup نیمه‌تأییدشده، قطعی+cleanup تأییدشده)؛ P13–P17 در `admin_api_place_order_test.ts` (ادغام اقلام: ۹۹ قبول/۱۰۰ رد + کد `INVALID_ORDER_REQUEST`، نگاشت P000x/۲۲۰۲۳/ناشناخته، احراز/مسدودی/کلید/ورودی با کد+status مطابق)؛ گارد ساختاری R17 با قرارداد جدید هماهنگ شد. شمردن آزمون‌ها در گزارش نهایی §«نتایج» آمده است.
+
+**محدودیت‌ها (بدون تغییر)**: تست‌های stub ≠ اثبات E2E/دیتابیس واقعی؛ CI وجود ندارد؛ هیچ Migration/SQL/RPC/RLS/trigger تغییری نخورده است؛ پاک‌سازیِ attempted فقط از مسیر تأییدشده (`finishOrderAttemptDefinitiveFailure`/`finishOrderAttemptSuccess`/`clearAllAttemptStateVerified`) انجام می‌شود.

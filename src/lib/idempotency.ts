@@ -1,3 +1,5 @@
+import { isDefinitivePlaceOrderFailure } from './orderOutcome'
+
 // مدیریت امنِ کلید idempotency ثبت سفارش — ماژول خالص (Web Crypto + sessionStorage).
 // دادهٔ خام سفارش (نشانی/شمارهٔ تلفن) هرگز ذخیره نمی‌شود؛ فقط هش SHA-256 اثرانگشت ماندگار است.
 // استثنای مستند (§۹): یادداشت تلاش (n ≤۵۰۰ کاراکتر) و کد کوپن (a) برای بازیابی فرم بعد از Refresh ذخیره می‌شوند.
@@ -469,15 +471,6 @@ export async function peekOrderAttempt(
   return outcome.kind === 'compatible' ? toInfo(outcome.entry, true) : null
 }
 
-/**
- * فقط پاسخ‌هایی که سرور با قطعیت «سفارش ثبت نشد» را تضمین می‌کند Attempt را خاتمه می‌دهند:
- * 400 (ورودی/اعتبارسنجی قبل از RPC)، 401/403 (احراز هویت قبل از RPC)، 409 (رد قطعی داخل تراکنش — بدون درج سفارش).
- * 408/429/5xx و هر 4xx ناشناخته = ambiguous (Attempt حفظ می‌شود).
- */
-export function isDefinitivePlaceOrderStatus(status: number): boolean {
-  return status === 400 || status === 401 || status === 403 || status === 409
-}
-
 /** آیا payload فعلی با fingerprintِ کلید attempted یکی است؟ */
 export function verifyAttemptedPayload(info: OrderKeyInfo | null, currentFingerprint: string | null | undefined): boolean {
   if (!info || !currentFingerprint) return false
@@ -493,9 +486,15 @@ export type OrderAttemptClassification =
   | { kind: 'mismatch' }
 
 /** نتیجهٔ place_order سرور را به طبقهٔ تصمیم تبدیل می‌کند. */
-export function classifyPlaceOrderOutcome(res: { ok: boolean; ambiguous?: boolean; deduplicated?: boolean; error?: string; code?: string }): OrderAttemptClassification {
+export function classifyPlaceOrderOutcome(res: { ok: boolean; ambiguous?: boolean; deduplicated?: boolean; error?: string; code?: string; status?: number }): OrderAttemptClassification {
   if (res.ok) return { kind: 'success', deduplicated: res.deduplicated === true }
   if (res.code === 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH') return { kind: 'mismatch' }
+  if (typeof res.status === 'number') {
+    // دفاع عمقی: اگر status و code موجودند، فقط allowlist اجازهٔ قطعی می‌دهد — صرف‌نظر از پرچمِ ambiguous
+    return isDefinitivePlaceOrderFailure(res.status, res.code)
+      ? { kind: 'definitive_failure' }
+      : { kind: 'ambiguous' }
+  }
   return res.ambiguous ? { kind: 'ambiguous' } : { kind: 'definitive_failure' }
 }
 

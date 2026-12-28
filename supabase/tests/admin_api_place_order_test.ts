@@ -38,6 +38,7 @@ const stubState = {
   couponRpcCalls: 0,
   lastCouponRpc: null as null | Record<string, unknown>,
   forceCouponRpcCode: null as null | string,
+  forceTransactionalRpcCode: null as null | { code: string; message?: string },
   insertedCoupons: [] as Record<string, unknown>[],
   // دسترسی‌های دستیِ ثبت‌شده در yehja_user_permissions (کلید: user_id → سند permissions)
   permDocs: new Map<string, Record<string, unknown>>(),
@@ -98,7 +99,7 @@ function stubTransactionalRpc(bodyText: string): Response {
   return jsonRes({ deduplicated: false, order: clone(order) })
 }
 
-interface TestProfile { authId: string; profile: { id: string; auth_user_id: string; phone: string; name: string; role: string; wallet_balance: number; data: Record<string, unknown> } }
+interface TestProfile { authId: string; profile: { id: string; auth_user_id: string; phone: string; name: string; role: string; wallet_balance: number; data: Record<string, unknown>; is_blocked?: boolean } }
 const PROFILES: Record<string, TestProfile> = {
   'tok-user1': { authId: 'auth-1', profile: { id: 'prof-1', auth_user_id: 'auth-1', phone: '09121234567', name: 'کاربر یک', role: 'customer', wallet_balance: 0, data: {} } },
   'tok-user2': { authId: 'auth-2', profile: { id: 'prof-2', auth_user_id: 'auth-2', phone: '09129876543', name: 'کاربر دو', role: 'customer', wallet_balance: 0, data: {} } },
@@ -109,6 +110,8 @@ const PROFILES: Record<string, TestProfile> = {
   'tok-seller1': { authId: 'auth-20', profile: { id: 'prof-20', auth_user_id: 'auth-20', phone: '09126666666', name: 'فروشندهٔ آزمایشی یک', role: 'seller', wallet_balance: 0, data: {} } },
   // پروفایل آزمایشیِ نقش seller با دسترسیِ کاملِ دستی در yehja_user_permissions (همهٔ کلیدها true)
   'tok-seller2': { authId: 'auth-21', profile: { id: 'prof-21', auth_user_id: 'auth-21', phone: '09125555555', name: 'فروشندهٔ آزمایشی دو', role: 'seller', wallet_balance: 0, data: {} } },
+  // پروفایل آزمایشیِ مسدودشده — برای اثبات ۴۰۳ FORBIDDEN قبل از هر RPC
+  'tok-blocked': { authId: 'auth-40', profile: { id: 'prof-40', auth_user_id: 'auth-40', phone: '09123334444', name: 'کاربر مسدود', role: 'customer', wallet_balance: 0, data: {}, is_blocked: true } },
 }
 
 function installFetchStub() {
@@ -141,6 +144,7 @@ function installFetchStub() {
       stubState.rpcCalls++
       if (stubState.rpcMode === 'network_throw') return Promise.reject(new TypeError('fetch failed'))
       if (stubState.rpcMode === 'http_500') return Promise.resolve(jsonRes({ message: 'connection terminated unexpectedly' }, 500))
+      if (stubState.forceTransactionalRpcCode) return Promise.resolve(jsonRes({ code: stubState.forceTransactionalRpcCode.code, message: stubState.forceTransactionalRpcCode.message ?? 'forced for test' }, 400))
       return Promise.resolve(stubTransactionalRpc(bodyText))
     }
     if (path === '/rest/v1/rpc/yehja_cancel_order') {
@@ -385,6 +389,7 @@ const RESET = () => {
   stubState.couponRpcCalls = 0
   stubState.lastCouponRpc = null
   stubState.forceCouponRpcCode = null
+  stubState.forceTransactionalRpcCode = null
   stubState.insertedCoupons = []
   stubState.permDocs = new Map()
 }
@@ -1658,6 +1663,7 @@ Deno.test('P9 قلم با qty اعشاری در سفارش ذخیره‌شده �
   const rpcBefore = stubState.rpcCalls
   const r2 = await post('tok-user1', orderBody(key))
   assertEquals(r2.status, 500)
+  assertEquals((await r2.json()).code, 'ORDER_PRIOR_UNREADABLE', 'سفارش ذخیره‌شدهٔ خراب ⇒ سفارش قبلی قابل تطبیق نیست (ORDER_PRIOR_UNREADABLE)')
   assertEquals(stubState.rpcCalls, rpcBefore)
   assertEquals(stubState.orders.length, 1)
 })
@@ -1668,8 +1674,71 @@ Deno.test('P10 تعداد رشته‌ای در سبد ارسالی ("2") ⇒ ۴�
   ;(body.items as Record<string, unknown>[])[0].qty = '2' as unknown as number
   const r = await post('tok-user1', body)
   assertEquals(r.status, 400)
+  assertEquals((await r.json()).code, 'INVALID_ORDER_REQUEST')
   assertEquals(stubState.rpcCalls, 0)
   assertEquals(stubState.orders.length, 0)
+})
+
+Deno.test('P16 نگاشت کدهای تراکنش به قرارداد پایدار سرور: P0001→۴۰۹ INSUFFICIENT_STOCK، P0002→۴۰۰ INVALID_ORDER، P0003→۴۰۰ INVALID_SHIPPING_METHOD، P0004→۴۰۰ ORDER_PRODUCT_UNAVAILABLE، ۲۲۰۲۳→۴۰۰ INVALID_ORDER_REQUEST، کد ناشناخته→۵۰۰ ORDER_RPC_FAILED (مبهم)', async () => {
+  const key = 'idem-test-pc16-aaaa-bbbb-cccc-dddddddddddd'
+  const cases: Array<{ rpc: string; status: number; code: string }> = [
+    { rpc: 'P0001', status: 409, code: 'INSUFFICIENT_STOCK' },
+    { rpc: 'P0002', status: 400, code: 'INVALID_ORDER' },
+    { rpc: 'P0003', status: 400, code: 'INVALID_SHIPPING_METHOD' },
+    { rpc: 'P0004', status: 400, code: 'ORDER_PRODUCT_UNAVAILABLE' },
+    { rpc: '22023', status: 400, code: 'INVALID_ORDER_REQUEST' },
+    { rpc: 'P0999', status: 500, code: 'ORDER_RPC_FAILED' },
+  ]
+  for (const [i, c] of cases.entries()) {
+    RESET()
+    stubState.forceTransactionalRpcCode = { code: c.rpc }
+    const r = await post('tok-user1', orderBody(key + '-' + i))
+    assertEquals(r.status, c.status, c.rpc + ' باید ' + c.status + ' بدهد')
+    const d = await r.json()
+    assertEquals(d.code, c.code, c.rpc + ' باید کد پایدار «' + c.code + '» بدهد')
+    assertEquals(stubState.orders.length, 0, c.rpc + ': هیچ سفارشی درج نمی‌شود')
+  }
+})
+
+Deno.test('P17 خطای احراز/مسدودسازی/کلید/ورودیِ قبل از RPC: code پایدار + وضعیت مطابق (UNAUTHORIZED/FORBIDDEN/INVALID_IDEMPOTENCY_KEY/INVALID_ORDER_REQUEST)؛ mismatch با code=IDEMPOTENCY_KEY_PAYLOAD_MISMATCH می‌ماند', async () => {
+  // بدون توکن ⇒ ۴۰۱ UNAUTHORIZED
+  RESET()
+  const r401 = await post('', orderBody('idem-test-pc17-noauth-aaaa-bbbb-cccc'))
+  assertEquals(r401.status, 401)
+  assertEquals((await r401.json()).code, 'UNAUTHORIZED')
+  // کلید نامعتبر ⇒ ۴۰۰ INVALID_IDEMPOTENCY_KEY
+  RESET()
+  const body = orderBody('x')
+  const rKey = await post('tok-user1', body)
+  assertEquals(rKey.status, 400)
+  assertEquals((await rKey.json()).code, 'INVALID_IDEMPOTENCY_KEY')
+  // نشانی کوتاه ⇒ ۴۰۰ INVALID_ORDER_REQUEST
+  RESET()
+  const body2 = orderBody('idem-test-pc17-addr-aaaa-bbbb-cccc-dddddddddddd')
+  body2.addressLine = 'abc'
+  const rAddr = await post('tok-user1', body2)
+  assertEquals(rAddr.status, 400)
+  assertEquals((await rAddr.json()).code, 'INVALID_ORDER_REQUEST')
+  // حساب مسدود ⇒ ۴۰۳ FORBIDDEN و RPC هرگز اجرا نمی‌شود
+  RESET()
+  const rBlocked = await post('tok-blocked', orderBody('idem-test-pc17-block-aaaa-bbbb-cccc-dddddddddddd'))
+  assertEquals(rBlocked.status, 403)
+  assertEquals((await rBlocked.json()).code, 'FORBIDDEN')
+  assertEquals(stubState.rpcCalls, 0)
+})
+
+Deno.test('P15 سبد با اقلام تکراریِ ادغام‌شده دقیقاً ۹۹ ⇒ عبور از پیش‌بررسی؛ RPC یک‌بار اجرا می‌شود؛ سفارش ساخته می‌شود', async () => {
+  RESET()
+  const key = 'idem-test-pc15-aaaa-bbbb-cccc-dddddddddddd'
+  const body = orderBody(key)
+  stubState.stock = new Map([['prod-1', 150]]) // موجودی کافی برای ۹۹ عدد
+  body.items = [{ id: 'prod-1', qty: 60 }, { id: 'prod-1', qty: 39 }] // مجموع ۹۹ — دقیقاً روی مرز
+  const r = await post('tok-user1', body)
+  assertEquals(r.status, 200)
+  const d = await r.json()
+  assertEquals(d.ok, true)
+  assertEquals(stubState.rpcCalls, 1)
+  assertEquals(stubState.orders.length, 1)
 })
 
 Deno.test('P11 سفارش قبلی با qty رشته‌ای ذخیره‌شده ⇒ پیش‌بررسی ۵۰۰؛ سفارش ساختگی/تبدیل‌شده برنمی‌گردد', async () => {

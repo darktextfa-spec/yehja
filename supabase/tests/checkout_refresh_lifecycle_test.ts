@@ -286,9 +286,12 @@ Deno.test('R15 گام ۱ مستقل است: marker بعد از بلوک attempt 
   assertEquals(src.includes('if (!fin.cleared)'), true)
 })
 
-Deno.test('R17 orderApi فقط allowlist قطعی را قطعی می‌داند؛ هیچ Math.floor/تحویل قهری روی پاسخ سرور باقی نمانده', () => {
+Deno.test('R17 orderApi قطعی را فقط از قرارداد کد صریح سرور (orderOutcome) می‌گیرد؛ هیچ نگاشت قهری و هیچ status-only وجود ندارد', () => {
   const src = Deno.readTextFileSync(new URL('../../src/lib/orderApi.ts', import.meta.url))
   assertEquals(src.includes('>= 500'), false, 'هیچ نگاشت قهری خطاهای زیر ۵۰۰ نباید وجود داشته باشد')
-  assertEquals(src.includes('isDefinitivePlaceOrderStatus'), true)
-  assertEquals(src.includes("'./idempotency'"), true)
+  assertEquals(src.includes('isDefinitivePlaceOrderStatus'), false, 'تابع status-only حذف شده است')
+  assertEquals(src.includes("'./orderOutcome'"), true, 'orderApi از shared classifier استفاده می‌کند')
+  assertEquals(src.includes('failureFromHttpResponse'), true, 'مسیر خطاهای HTTP از قرارداد کد-محور می‌گذرد')
+  assertEquals(src.includes('networkFailureOutcome'), true, 'مسیر شبکه از قرارداد مشترک می‌گذرد')
+  assertEquals(src.includes('placeOrderSuccessProblem'), true, 'گیت موفقیت از قرارداد مشترک می‌گذرد')
 })

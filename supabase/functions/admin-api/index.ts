@@ -753,12 +753,12 @@ async function autoProvision(userId: string, phone: string) {
 async function authenticate(req: Request, c: Record<string, string>) {
   const token = bearerToken(req)
   const json = (b: unknown, st = 200) => jsonWith(c, b, st)
-  if (!token) return { error: json({ error: 'missing token' }, 401) as Response }
+  if (!token) return { error: json({ error: 'missing token', code: 'UNAUTHORIZED' }, 401) as Response }
   const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` } })
-  if (!res.ok) return { error: json({ error: 'invalid token' }, 401) }
+  if (!res.ok) return { error: json({ error: 'invalid token', code: 'UNAUTHORIZED' }, 401) }
   const user = await res.json()
   const phone = normalizePhone(user?.phone)
-  if (!phone) return { error: json({ error: 'no phone on account' }, 403) }
+  if (!phone) return { error: json({ error: 'no phone on account', code: 'FORBIDDEN' }, 403) }
   let profile = await findProfile(String(user.id))
   if (!profile) profile = await autoProvision(String(user.id), phone)
   return { user, phone, profile, token, ownerPhoneOk: OWNER_PHONE_NORM !== null && phone === OWNER_PHONE_NORM }
@@ -974,7 +974,7 @@ const handler = async (req: Request): Promise<Response> => {
 
     // ---------------- self-service: ثبت دیدگاه و آپلود عکس (هر کاربر واردشده) ----------------
     if (action === 'review_photo_upload' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl : ''
       const match = dataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/)
@@ -993,7 +993,7 @@ const handler = async (req: Request): Promise<Response> => {
       return json({ url: STORAGE_PUBLIC_PREFIX + key })
     }
     if (action === 'review_submit' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       const productId = cleanStr(body?.productId, 120)
       if (!productId) return json({ error: 'productId required' }, 400)
@@ -1056,7 +1056,7 @@ const handler = async (req: Request): Promise<Response> => {
       }
     }
     if (action === 'ticket_create' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       const subject = cleanStr(body?.subject, 200)
       const tBody = cleanStr(body?.body, 5000)
@@ -1094,7 +1094,7 @@ const handler = async (req: Request): Promise<Response> => {
       return json({ tickets: (Array.isArray(rows) ? rows : []).map(ticketRowToPublic) })
     }
     if (action === 'ticket_reply' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       const id = cleanStr(body?.id, 120)
       const tBody = cleanStr(body?.body, 5000)
@@ -1119,7 +1119,7 @@ const handler = async (req: Request): Promise<Response> => {
       return json({ ok: true })
     }
     if (action === 'ticket_close' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       const id = cleanStr(body?.id, 120)
       if (!id) return json({ error: 'id required' }, 400)
@@ -1143,7 +1143,7 @@ const handler = async (req: Request): Promise<Response> => {
 
     // ---------------- self-service: سبد رهاشده (همگام‌سازی/بازیابی) ----------------
     if (action === 'cart_sync' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       const rawItems = Array.isArray(body?.items) ? (body.items as unknown[]) : []
       const qtyById = new Map<string, number>()
@@ -1226,12 +1226,12 @@ const handler = async (req: Request): Promise<Response> => {
 
     // ---------------- self-service profile (any signed-in user) ----------------
     if (action === 'profile_get' && req.method === 'GET') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       return json({ profile: pub(profile) })
     }
 
     if (action === 'profile_update' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({}))
       const patch: Record<string, unknown> = {}
       const f = s(body?.first_name, 80)
@@ -1273,7 +1273,7 @@ const handler = async (req: Request): Promise<Response> => {
     }
 
     if (action === 'profile_sync_phone' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       // Re-read the live auth user (DB lookup, not JWT claims) — accurate right after a phone change.
       const rfresh = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` } })
       const fresh = rfresh.ok ? await rfresh.json() : null
@@ -1293,7 +1293,7 @@ const handler = async (req: Request): Promise<Response> => {
     // ---------------- self-service: own order tracking (فقط با user_idِ خودِ سشن) ----------------
     // شماره تلفن اثبات مالکیت سفارش نیست؛ سفارش‌های قدیمی بدون user_id هرگز از این مسیر برنمی‌گردند.
     if (action === 'my_orders' && req.method === 'GET') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const res = await rest('yehja_orders?select=id,order_number,total_amount,status,payment_status,created_at,data&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&order=created_at.desc&limit=5')
       if (!res.ok) throw new Error('rest failure: ' + res.status)
       const rows = (await res.json()) as { id: string; order_number: string | null; total_amount: number | null; status: string | null; payment_status: string | null; created_at: string; data: Record<string, unknown> | null }[]
@@ -1314,31 +1314,31 @@ const handler = async (req: Request): Promise<Response> => {
 
     // ---------------- self-service: place order (server-validated price/stock/coupon) ----------------
     if (action === 'place_order' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       // idempotency الزامی است: کلید معتبر و احرازشده؛ هیچ مسیر ثبتی بدون کلید باقی نمی‌ماند
       const rawIdem = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
-      if (rawIdem.length === 0) return json({ error: 'کلید idempotency الزامی است.' }, 400)
-      if (rawIdem.length > 80) return json({ error: 'کلید idempotency بیش از حد طولانی است.' }, 400)
+      if (rawIdem.length === 0) return json({ error: 'کلید idempotency الزامی است.', code: 'INVALID_IDEMPOTENCY_KEY' }, 400)
+      if (rawIdem.length > 80) return json({ error: 'کلید idempotency بیش از حد طولانی است.', code: 'INVALID_IDEMPOTENCY_KEY' }, 400)
       const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/
-      if (!IDEMPOTENCY_KEY_RE.test(rawIdem)) return json({ error: 'فرمت کلید idempotency نامعتبر است.' }, 400)
+      if (!IDEMPOTENCY_KEY_RE.test(rawIdem)) return json({ error: 'فرمت کلید idempotency نامعتبر است.', code: 'INVALID_IDEMPOTENCY_KEY' }, 400)
       const idem = rawIdem
       const addressLine = cleanStr(body?.addressLine, 500)
-      if (!addressLine || addressLine.length < 5) return json({ error: 'نشانی تحویل الزامی است.' }, 400)
+      if (!addressLine || addressLine.length < 5) return json({ error: 'نشانی تحویل الزامی است.', code: 'INVALID_ORDER_REQUEST' }, 400)
       const note = cleanStr(body?.note, 500) ?? ''
       const shippingMethodId = cleanStr(body?.shippingMethodId, 80) ?? ''
       const couponCode = cleanStr(body?.couponCode, 32)?.toUpperCase() ?? ''
       const rawItems = Array.isArray(body?.items) ? body.items as unknown[] : []
-      if (rawItems.length === 0 || rawItems.length > 30) return json({ error: 'سبد خرید خالی است.' }, 400)
+      if (rawItems.length === 0 || rawItems.length > 30) return json({ error: 'سبد خرید خالی است.', code: 'INVALID_ORDER_REQUEST' }, 400)
       // ادغام آیتم‌های تکراری و اعتبارسنجی اولیه؛ قیمت/موجودی/تخفیف/ارسال فقط داخل تراکنش قطعی می‌شود
       const qtyById = new Map<string, number>()
       for (const raw of rawItems) {
         const it = asObj(raw)
         const id = cleanStr(it.id, 120)
         const qty = typeof it.qty === 'number' ? it.qty : NaN
-        if (!id || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1 || qty > 99) return json({ error: 'آیتم نامعتبر در سبد خرید.' }, 400)
+        if (!id || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1 || qty > 99) return json({ error: 'آیتم نامعتبر در سبد خرید.', code: 'INVALID_ORDER_REQUEST' }, 400)
         const merged = (qtyById.get(id) ?? 0) + qty
-        if (merged > 99) return json({ error: 'تعداد کل یک قلم بیش از حد مجاز است.' }, 400) // سقف مجموع بعد از ادغام — قرارداد ۱ تا ۹۹
+        if (merged > 99) return json({ error: 'تعداد کل یک قلم بیش از حد مجاز است.', code: 'INVALID_ORDER_REQUEST' }, 400) // سقف مجموع بعد از ادغام — قرارداد ۱ تا ۹۹
         qtyById.set(id, merged)
       }
       const newTracking = () => 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
@@ -1347,7 +1347,7 @@ const handler = async (req: Request): Promise<Response> => {
       if (currentPayload === null) {
         const t = newTracking()
         console.error('place_order canonical build failed', t)
-        return json({ error: 'بررسی محتوای سفارش ممکن نشد؛ هیچ سفارشی ثبت نشد. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+        return json({ error: 'بررسی محتوای سفارش ممکن نشد؛ هیچ سفارشی ثبت نشد. (کد پیگیری: ' + t + ')', code: 'ORDER_PRECHECK_FAILED', tracking: t }, 500)
       }
       const mismatchResponse = (tracking: string, status = 409) =>
         json({ error: 'این کلید قبلاً با محتوای متفاوت ثبت شده است؛ سفارش تکراری ساخته نمی‌شود. (کد پیگیری: ' + tracking + ')', code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH', tracking }, status)
@@ -1363,7 +1363,7 @@ const handler = async (req: Request): Promise<Response> => {
       if (!preCheckRes.ok) {
         const t = newTracking()
         console.error('place_order idempotency pre-check failed', t, preCheckRes.status)
-        return json({ error: 'بررسی امنِ کلید ثبت سفارش ممکن نشد؛ هیچ سفارشی ثبت نشد. دوباره تلاش کنید. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+        return json({ error: 'بررسی امنِ کلید ثبت سفارش ممکن نشد؛ هیچ سفارشی ثبت نشد. دوباره تلاش کنید. (کد پیگیری: ' + t + ')', code: 'ORDER_PRECHECK_FAILED', tracking: t }, 500)
       }
       const preCheckRows = await preCheckRes.json().catch(() => null)
       if (Array.isArray(preCheckRows) && preCheckRows.length >= 1) {
@@ -1372,7 +1372,7 @@ const handler = async (req: Request): Promise<Response> => {
         if (existingCanon === null) {
           const t = newTracking()
           console.error('place_order idempotency pre-check found unreadable existing order', t, existing.id)
-          return json({ error: 'سفارش قبلی با این کلید پیدا شد ولی داده‌اش قابل تطبیق نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+          return json({ error: 'سفارش قبلی با این کلید پیدا شد ولی داده‌اش قابل تطبیق نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', code: 'ORDER_PRIOR_UNREADABLE', tracking: t }, 500)
         }
         if (existingCanon === currentPayload) {
           // عیناً همان درخواست: سفارش قبلی بازگردانده می‌شود — بدون RPC، بدون هیچ Side Effect
@@ -1380,7 +1380,7 @@ const handler = async (req: Request): Promise<Response> => {
           if (!dedupOrder) {
             const t = newTracking()
             console.error('place_order dedup found unreadable existing order (invalid stored items)', t, existing.id)
-            return json({ error: 'سفارش قبلی با این کلید پیدا شد ولی داده‌اش قابل ارائه نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+            return json({ error: 'سفارش قبلی با این کلید پیدا شد ولی داده‌اش قابل ارائه نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', code: 'ORDER_PRIOR_UNREADABLE', tracking: t }, 500)
           }
           return json({ ok: true, deduplicated: true, order: dedupOrder })
         }
@@ -1405,23 +1405,22 @@ const handler = async (req: Request): Promise<Response> => {
       } catch (e) {
         const t = newTracking()
         console.error('place_order rpc network failure', t, e)
-        return json({ error: 'ثبت سفارش با خطای موقت شبکه روبه‌رو شد؛ نتیجه نامشخص است. کلید تلاش مجدد حفظ شد؛ چند لحظه دیگر دوباره تلاش کنید.', tracking: t }, 500)
+        return json({ error: 'ثبت سفارش با خطای موقت شبکه روبه‌رو شد؛ نتیجه نامشخص است. کلید تلاش مجدد حفظ شد؛ چند لحظه دیگر دوباره تلاش کنید.', code: 'ORDER_RPC_NETWORK', tracking: t }, 500)
       }
       if (!rpcRes.ok) {
         const raw = await rpcRes.text().catch(() => '')
         let errCode = '', errMsg = ''
         try { const p = JSON.parse(raw) as Record<string, unknown>; errCode = String(p?.code ?? ''); errMsg = String(p?.message ?? '') } catch { /* raw keeps '' */ }
         // خطاهای کنترلی تراکنش → پاسخ ایمن با پیام خودِ تراکنش (بدون دادهٔ حساس)
-        if (errCode === 'P0001') return json({ error: errMsg || 'موجودی کافی نیست.' }, 409)
-        if (errCode === 'P0002') return json({ error: errMsg || 'درخواست سفارش نامعتبر است.' }, 400)
-        if (errCode === 'P0003') return json({ error: 'روش ارسال انتخاب‌شده معتبر یا فعال نیست؛ صفحه را تازه کنید و دوباره انتخاب کنید.' }, 400)
-        if (errCode === 'P0004') return json({ error: errMsg || 'برخی کالاها دیگر موجود نیستند.' }, 400)
-        if (errCode === '22023') return json({ error: 'ورودی سفارش نامعتبر است.' }, 400)
+        if (errCode === 'P0001') return json({ error: errMsg || 'موجودی کافی نیست.', code: 'INSUFFICIENT_STOCK' }, 409)
+        if (errCode === 'P0002') return json({ error: errMsg || 'درخواست سفارش نامعتبر است.', code: 'INVALID_ORDER' }, 400)
+        if (errCode === 'P0003') return json({ error: 'روش ارسال انتخاب‌شده معتبر یا فعال نیست؛ صفحه را تازه کنید و دوباره انتخاب کنید.', code: 'INVALID_SHIPPING_METHOD' }, 400)
+        if (errCode === 'P0004') return json({ error: errMsg || 'برخی کالاها دیگر موجود نیستند.', code: 'ORDER_PRODUCT_UNAVAILABLE' }, 400)
+        if (errCode === '22023') return json({ error: 'ورودی سفارش نامعتبر است.', code: 'INVALID_ORDER_REQUEST' }, 400)
         const t = newTracking()
         console.error('place_order rpc failed', t, rpcRes.status, raw.slice(0, 300))
         // پاسخ نامشخص/خطای سرور → کلید برای تلاش مجدد حفظ می‌شود؛ «سفارشی ثبت نشد» هرگز ادعا نمی‌شود
-        const status = errCode === 'P0005' ? 500 : 500
-        return json({ error: 'ثبت سفارش با خطای موقت پایگاه‌داده روبه‌رو شد. کلید تلاش مجدد حفظ شد؛ دوباره تلاش کنید.', tracking: t }, status)
+        return json({ error: 'ثبت سفارش با خطای موقت پایگاه‌داده روبه‌رو شد. کلید تلاش مجدد حفظ شد؛ دوباره تلاش کنید.', code: 'ORDER_RPC_FAILED', tracking: t }, 500)
       }
       let rpcParsed: Record<string, unknown> | null = null
       try { rpcParsed = await rpcRes.json() } catch { rpcParsed = null }
@@ -1429,14 +1428,14 @@ const handler = async (req: Request): Promise<Response> => {
       if (!rpcParsed || typeof rpcParsed.deduplicated !== 'boolean' || !orderRow || typeof orderRow.id !== 'string') {
         const t = newTracking()
         console.error('place_order rpc returned unexpected payload', t)
-        return json({ error: 'پاسخ نامشخص از پایگاه‌داده؛ نتیجهٔ سفارش مشخص نیست. کلید تلاش مجدد حفظ شد.', tracking: t }, 500)
+        return json({ error: 'پاسخ نامشخص از پایگاه‌داده؛ نتیجهٔ سفارش مشخص نیست. کلید تلاش مجدد حفظ شد.', code: 'ORDER_RPC_UNEXPECTED', tracking: t }, 500)
       }
       const placed = placedOrderFromRow(orderRow as { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown })
       if (!placed) {
         const t = newTracking()
         console.error('place_order placed order row failed validation', t)
         // سفارش شاید در DB ثبت شده باشد ولی داده‌اش قابل ارائه نیست — نتیجه مشخص نیست؛ هیچ اثر جانبی‌ای اجرا نمی‌شود
-        return json({ error: 'پاسخ سفارش از پایگاه‌داده ناقص است؛ نتیجهٔ سفارش مشخص نیست. کلید تلاش مجدد حفظ شد. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+        return json({ error: 'پاسخ سفارش از پایگاه‌داده ناقص است؛ نتیجهٔ سفارش مشخص نیست. کلید تلاش مجدد حفظ شد. (کد پیگیری: ' + t + ')', code: 'ORDER_ROW_INVALID', tracking: t }, 500)
       }
       if (rpcParsed.deduplicated === true) {
         // سفارش عیناً تکراری (احتمال race با پیش‌بررسی): قبل از بازگشت، payload دوباره تطبیق داده می‌شود
@@ -1444,7 +1443,7 @@ const handler = async (req: Request): Promise<Response> => {
         if (raceCanon === null) {
           const t = newTracking()
           console.error('place_order dedup race returned unreadable existing order', t)
-          return json({ error: 'سفارش قبلی با این کلید قابل تطبیق نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+          return json({ error: 'سفارش قبلی با این کلید قابل تطبیق نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', code: 'ORDER_PRIOR_UNREADABLE', tracking: t }, 500)
         }
         if (raceCanon !== currentPayload) {
           const t = await reportMismatch(String((orderRow as { id?: unknown }).id ?? ''))
@@ -1510,7 +1509,7 @@ const handler = async (req: Request): Promise<Response> => {
 
     // ---------------- self-service: استعلام کد تخفیف (برای نمایش تخفیف قبل از ثبت سفارش) ----------------
     if (action === 'coupon_check' && req.method === 'POST') {
-      if (blocked) return json({ error: 'blocked' }, 403)
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       const body = await req.json().catch(() => ({} as Record<string, unknown>))
       const code = cleanStr(body?.code, 32) ?? ''
       const subtotal = Math.max(0, Math.round(Number(body?.subtotal) || 0))
