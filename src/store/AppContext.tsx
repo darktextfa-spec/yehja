@@ -12,6 +12,7 @@ import { uid } from '../lib/format'
 import { supabase, OWNER_PHONE } from '../lib/supabase'
 import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
 import { placeOrderRemote } from '../lib/orderApi'
+import { recoverDeduplicatedOrder, cartMatchesServerItems } from '../lib/dedupOrder'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
 export interface GitCommit { id: string; at: number; message: string; author: string }
@@ -127,7 +128,7 @@ interface AppContextValue extends SiteState {
   clearCart: () => void
   toggleFavorite: (productId: string) => void
   validateCoupon: (code: string, subtotal: number) => { ok: boolean; error?: string; discount: number }
-  completeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; order?: Order; error?: string; ambiguous?: boolean; deduplicated?: boolean }>
+  completeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; order?: Order; error?: string; ambiguous?: boolean; deduplicated?: boolean; code?: string }>
   walletCharge: (userId: string, amount: number, title: string) => void
   // ادمین
   saveCategory: (c: Category) => void
@@ -329,11 +330,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       couponCode: (input.couponCode ?? '').trim().toUpperCase(),
       idempotencyKey: input.idempotencyKey.trim(),
     })
-    if (!res.ok) return { ok: false, error: res.error, ambiguous: res.ambiguous }
+    if (!res.ok) return { ok: false, error: res.error, ambiguous: res.ambiguous, code: res.code }
 
     const deduplicated = res.deduplicated === true
     // پاسخ معتبرِ سرور: مبلغ و وضعیت از اینجا می‌آید — هرگز از محاسبهٔ کلاینت.
     const so = res.order
+    if (deduplicated) {
+      // ---------- مسیر کاملاً مستقل deduplicated: هیچ اثر جانبیِ سفارش تازه اجرا نمی‌شود ----------
+      // سفارش قبلی فقط اگر دادهٔ سرور کامل و معتبر باشد بازیابی می‌شود؛ وگرنه سفارش جعلی ساخته نمی‌شود.
+      const recovered = recoverDeduplicatedOrder(so, u.id)
+      if (!recovered.ok) {
+        return { ok: false, ambiguous: true, code: recovered.code, error: recovered.error }
+      }
+      const order = recovered.order
+      // فقط در صورت لازم: سفارش قبلی به state محلی اضافه می‌شود (اگر نبود) — بدون کسر موجودی/افزایش فروش/کوپن/آدیت
+      setState((s) => (s.orders.some((o) => o.id === order.id) ? s : { ...s, orders: [order, ...s.orders] }))
+      // cart فقط اگر دقیقاً برابر اقلام سرور باشد پاک می‌شود؛ در غیر این صورت دست‌نخورده می‌ماند
+      if (cartMatchesServerItems(cartLines, so.items.map((i) => ({ id: i.id, qty: i.qty })))) setCart([])
+      return { ok: true, order, deduplicated: true }
+    }
+
+    // ---------- مسیر سفارش تازه (بدون تغییر رفتار نسبت به قبل) ----------
     const createdAt = Date.now()
     const order: Order = {
       id: so.id, code: so.code, userId: u.id,
@@ -362,15 +379,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         auditLog: [{ id: uid('al'), at: createdAt, actor: u.email, action: `ثبت سفارش ${order.code} (پرداخت درب محل)` }, ...s.auditLog],
       }, `feat: سفارش ${order.code}`)
     })
-    if (deduplicated) {
-      // پاسخ deduplicated یعنی سفارشِ قبلی بود؛ cart فقط اگر دقیقاً با اقلامِ سفارشِ سرور یکی باشد پاک می‌شود.
-      const serverQty = new Map(so.items.map((i) => [i.id, i.qty]))
-      const sameCart = serverQty.size === cartLines.length && cartLines.every((l) => serverQty.get(l.id) === l.qty)
-      if (sameCart) setCart([])
-    } else {
-      setCart([])
-    }
-    return { ok: true, order, deduplicated }
+    setCart([])
+    return { ok: true, order, deduplicated: false }
   }
 
   const walletCharge: AppContextValue['walletCharge'] = (userId, amount, title) => {

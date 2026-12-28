@@ -120,7 +120,7 @@
   `{ a: appliedCode, s: shippingId, d: selectedAddressId, n: note (حداکثر ۵۰۰ کاراکتر) }`
   - دادهٔ خام نشانی/شمارهٔ تلفن/کدپستی/آیدی کاربر **هرگز** ذخیره نمی‌شوند.
   - کوپن (`a`) و شناسهٔ روش ارسال (`s`) و شناسهٔ نشانی (`d`) دادهٔ شخصی نیستند.
-  - `n` خودِ یادداشت کاربر است — **استثنای عمدی و مستند**: بدون آن، retry با payload یکسان بعد از Refresh غیرممکن است (باگ بحرانی تطابق payload). دامنه: sessionStorage، همان تب، پاک‌سازی خودکار با موفقیت قطعی / خطای قطعی / «انصراف از تلاش قبلی» و هنگام بستن تب.
+  - `n` خودِ یادداشت کاربر است — **استثنای عمدی و مستند**: بدون آن، retry با payload یکسان بعد از Refresh غیرممکن است (باگ بحرانی تطابق payload). دامنه: sessionStorage، همان تب، پاک‌سازی خودکار با موفقیت قطعی (با تأیید readback) / خطای قطعی و هنگام بستن تب. («انصراف از تلاش قبلی» حذف شد — رجوع §۱۱.)
 - **گیت hydration:** بازیابی draft روی Mount و **قبل از هر fingerprint** انجام می‌شود تا fp نادرست محاسبه نشود؛ تا بازیابی، دکمهٔ ثبت و هر fingerprint ممنوع.
 - **گارد تطابق:** قبل از هر ارسال، `restoreOrderAttempt` با fp همین لحظه صدا زده می‌شود؛ اگر اسلات attempted باشد و fp فرق کند ⇒ ارسال مسدود (بدون ساخت کلید تازه)؛ اگر نه، همان کلیدِ not_attempted می‌رود. در attempted، همهٔ ورودی‌های فرم disabled می‌شوند.
 - **تأیید صریح بر imports رمزگذاری‌شده:** این سند هیچ آنالیتیکس/لاگ خارجیِ دادهٔ خام اضافه نمی‌کند.
@@ -130,3 +130,62 @@
 - ممیزی مستقل لحظه‌نگاری کرد: `yehja_cancel_order` (مهاجرت `20261227091500_cancel_order_transactional.sql`) با وجود `SELECT ... FOR UPDATE` فقط `payment_status = 'paid'` را چک می‌کند و `status = 'paid'` را نه ⇒ Edge-guard فعلی یک گارد اتمیکِ کامل نیست (race خواندن↔RPC).
 - طرح: در تابع (پس از قفل) این شرط اضافه شود: `IF v_order.status = 'paid' OR coalesce(v_order.payment_status, 'pending') = 'paid' THEN RAISE ... P0009;`
 - **اجرا: فقط Migration جدید + تأیید صریح مالک + بکاپ راستی‌آزمایی‌شده. خارج از این PR.**
+
+## ۱۱. حذف کامل «انصراف از تلاش قبلی» و قفل دائمی Attempt (همین PR)
+
+- **مسئله:** Checkout دکمهٔ «انصراف از تلاش قبلی و ساخت کلید جدید» داشت و `rotateOrderKey` روی اسلات attempted قابل فراخوانی بود ⇒ کاربر/برنامه می‌توانست Attemptِ حل‌نشده را دور بیندازد و سفارش تکراری ثبت شود (ناقض fail-closed).
+- **راهکار پیاده‌شده:**
+  - دکمه و `discardAttempt` و همهٔ مسیرهای rotate-of-attempted حذف شدند (`rotateOrderKey` حالا خودش روی attempted خطا می‌دهد — S17).
+  - Attemptِ حل‌نشده فقط با **پاسخ قطعیِ سرور** (موفقیت یا 4xx واقعی) خاتمه می‌یابد؛ network/timeout/5xx/JSON ناقص/mismatch ⇒ کلید حفظ می‌شود؛ بعد از Refresh همان attempted بازیابی می‌شود (R2/R3).
+  - `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` (از Edge) به‌جای «خطای قطعی 4xx»، «Attempt حل‌نشده» تلقی می‌شود؛ کلید پاک/جایگزین نمی‌شود (classify § `mismatch`؛ orderApi code پاس‌ثرو؛ Checkout بنر قفل).
+
+## ۱۲. three-state Storage: EMPTY / VALID / CORRUPT + خواندن/نوشتن/حذفِ تأییدشده (همین PR)
+
+- **مسئلهٔ اصلیِ قبلی:** `getItem` خطا / JSON خراب / اسキーمای نامعتبر با «EMPTY» (کلید تازه) یکسان دانسته می‌شد ⇒ Attempt حل‌نشده گم و سفارش تکراری ممکن بود.
+- **مدل جدید (`src/lib/idempotency.ts`):**
+  - `readSlot` سه‌وضعیتی: `EMPTY | VALID | CORRUPT` — هیچ خطا/خرابی‌ای EMPTY تلقی نمی‌شود.
+  - `writeSlotVerified` (setItem + readback کامل با schema اعتبارسنجی) و `removeSlotVerified` (removeItem + readback باید null باشد) — شکست هرکدام ⇒ خطا/false، هرگز «محاسبهٔ انجام‌شده فرض» نیست.
+  - `CorruptStorageError` (زیرشاخهٔ `OrderKeyPersistError`): attempted/draft/key هرگز overwrite یا بازسازی نمی‌شود.
+  - `beginOrderAttempt` پس از mark، اسلات must-attempted می‌شود و **قبل از هر ارسال** تأیید می‌شود؛ شکست ⇒ ارسال نمی‌شود (R6/R11/R13).
+  - `finishOrderAttemptSuccess` پاک‌سازی را از موفقیتِ سرور جدا می‌کند: اگر clear تأیید نشد ⇒ **هیچ کلید تازه‌ای ساخته نمی‌شود**، سفارش بعدی در این تب مسدود (`storageStuck`)، فقط «تلاش دوباره برای پاک‌سازی» مجاز و امن است (S19–S22؛ Checkout).
+  - `finishOrderAttemptDefinitiveFailure` مثل قبل اما clear آن تأییدشده است؛ شکست ⇒ null ⇒ Checkout fail-closed (S28).
+  - گیت hydration همهٔ مسیرهای idempotency را از Refresh بازیابی می‌کند؛ ذخیره‌سازی سه‌وضعیتی یعنی peek هم fail-closed است (S18، R13).
+
+## ۱۳. سازگاری v2/v3 اسلات Attempt (همین PR)
+
+- اسلات v2 (`yehja-order-idem-v2:`) قبل از v3 خوانده می‌شود (`readV2`)؛ هرگز نادیده گرفته نمی‌شود.
+- قانون‌ها (`reconcileV2AndV3`):
+  - فقط v2 VALID ⇒ **مهاجرت key-preserving** به v3 (با `src:'v2'`) + write تأییدشده + remove v2 تأییدشده؛ در شکست هرکدام ⇒ خطا و v2 دست‌نخورده (S23).
+  - هر دو VALID با کلید یکسان ⇒ dupِ v2 حذف (verified)، v3 مرجع است (S23/S24 ضمنی)؛ کلیدهای متفاوت ⇒ `CorruptStorageError` و **هیچ‌کدام بازنویسی نمی‌شوند** (S24).
+  - v2 CORRUPT ⇒ خطا؛ v3 ساخته نمی‌شود (S25). v3 CORRUPT با v2 VALID ⇒ خطا؛ هیچ‌کدام overwrite نمی‌شوند.
+  - v2 attempted با fingerprint متفاوت ⇒ همان کلید حفظ و attempted می‌ماند (S26).
+  - هیچ مسیرِ «ساخت کلید تازه هنگام وجود Attempt» نداریم — حتی اگر caller اشتباه کند (`rotateOrderKey` گارد دارد — S17).
+
+## ۱۴. مسیر مستقل deduplicated + اعتبارسنجی server-side (همین PR)
+
+- **Edge (`admin-api/index.ts`):**
+  - پیش‌از RPC: `user_id=eq.<id>&data->>idempotencyKey=eq.<key>&limit=1` خوانده می‌شود؛ خطا ⇒ ۵۰۰ fail-closed (RPC ارسال نمی‌شود)؛ اگر یافت شد:
+    - payload canonical-محور (اقلام مرتب‌شده + addressLine + note + shippingMethodId + couponCode) یکسان بود ⇒ **۲۰۰ `{ok,deduplicated:true,order}` بدون RPC/هیچ اثر جانبی**؛
+    - متفاوت بود ⇒ **۴۰۹ `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` + audit + `order_idem_key_payload_mismatch` security_event** (sem هیچ RPC، هیچ سفارش، هیچ تغییر موجودی).
+  - مسیر مسابقه‌ای RPC که `deduplicated:true` برمی‌گرداند هم قبل از پاسخ **مجدداً payload را اعتبارسنجی** می‌کند؛ در ناسازگاری همان ۴۰۹/ثبت رویداد (P1–P7 آزمون‌లోث).
+  - هیچ Migration/SQL/RPC/RLS/trigger تغییری نخورده است. canonicalize برای تلاش انجام‌شده مستقل از ترتیب کلیدها/آیتم‌هاست.
+- **کلاینت (`src/lib/dedupOrder.ts`، `AppContext.tsx`):**
+  - پاسخ deduplicated قبل از هر چیز با `recoverDeduplicatedOrder` اعتبارسنجی کامل می‌شود؛ نقص ⇒ `{ok:false,ambiguous:true,code:'ORDER_RESPONSE_INCOMPLETE'}` — **هرگز سفارش از فرم بازسازی نمی‌شود** (D1–D2).
+  - مسیر deduplicated **کاملاً مستقل** است: نه کسر موجودی، نه افزایش sales، نه مصرف کوپن، نه audit log، نه `maybeAutoCommit`، نه تعهد محلی (`commitLedger`)، نه amount از کلاینت؛ فقط merge سفارش به `orders` محلی (اگر نبود) و پاک‌سازی سبد **فقط در برابری دقیق اقلام سرور** (D4–D5).
+  - `ServerPlacedOrder` گسترش یافت: `shippingMethodId / paymentStatus / addressLine / note / couponCode / createdAtMs` — سفارش بازیابی‌شده از **دادهٔ خودِ سرور** ساخته می‌شود (D1).
+  - `Order['status']` فقط از enum مجاز انتخاب می‌شود؛ Unknown ⇒ `pending`؛ `createdAtMs` سرور مبناست (fallback: Date.now() فقط برای دادهٔ ناقص؛ خودِ سفارش ساخته نمی‌شود).
+
+## ۱۵. دیاگرام مسیر تصمیم (همین PR)
+
+```
+submit → fingerprint → restoreOrderAttempt
+   ├─ slot EMPTY / not_attempted(+fp یکسان) → beginOrderAttempt(mark attempted, verified) → RPC
+   ├─ attempted + fp یکسان → beginOrderAttempt (idempotent, تأییدشده) → RPC
+   ├─ attempted + fp متفاوت → ارسال مسدود (بدون ساخت کلید/rotate/replace)
+   └─ CORRUPT (v2 یا v3) → fail-closed، هیچ چیزی ارسال نمی‌شود
+RPC/پاسخ:
+   ├─ 200 موفقیت/deduplicated → recover (سرور) → finishOrderAttemptSuccess (clear تأییدشده)
+   │     └─ clear fail → storageStuck: موفقیت اعلام می‌شود + ثبت سفارش بعدی مسدود + «تلاش دوباره برای پاک‌سازی»
+   ├─ ambiguous (network/5xx/JSON ناقص) → کلید حفظ؛ صبر یا retry با همان payload
+   └─ 409 mismatch → کلید حفظ، سفارش تازه ساخته نمی‌شود؛ پشتیبانی بررسی می‌کند
+```

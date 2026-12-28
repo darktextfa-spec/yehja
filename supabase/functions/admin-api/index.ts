@@ -155,7 +155,7 @@ const asObj = (v: unknown): Record<string, unknown> => (v && typeof v === 'objec
 const cleanNum = (v: unknown): number | undefined => { const n = Number(v); return Number.isFinite(n) ? n : undefined }
 const cleanStr = (v: unknown, max: number): string | undefined => typeof v === 'string' ? v.trim().slice(0, max) : undefined
 const cleanBool = (v: unknown): boolean | undefined => typeof v === 'boolean' ? v : undefined
-function placedOrderFromRow(o: { id: string; order_number?: string | null; total_amount?: number | null; data?: unknown }) {
+function placedOrderFromRow(o: { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown }) {
   const d = asObj(o.data)
   const items = Array.isArray(d.items) ? (d.items as unknown[]).map((it) => { const r = asObj(it); return { id: String(r.id ?? ''), title: String(r.title ?? '').slice(0, 180), qty: Number(r.qty ?? 1) || 1, unitPrice: Number(r.unitPrice ?? 0) || 0 } }) : []
   return {
@@ -164,12 +164,62 @@ function placedOrderFromRow(o: { id: string; order_number?: string | null; total
     subtotal: Number(d.subtotal ?? 0) || 0,
     shippingCost: Number(d.shippingCost ?? 0) || 0,
     shippingMethod: String(d.shippingMethod ?? ''),
+    shippingMethodId: String(d.shippingMethodId ?? ''),
     discount: Number(d.discount ?? 0) || 0,
     total: Number(o.total_amount ?? 0) || 0,
     paymentProvider: 'cod',
-    status: 'pending',
+    status: String(o.status ?? 'pending'),
+    paymentStatus: String(o.payment_status ?? 'pending'),
+    addressLine: String(d.addressLine ?? ''),
+    note: String(d.note ?? ''),
+    couponCode: String(d.couponCode ?? ''),
+    createdAtMs: Number(d.createdAt ?? 0) || (Date.parse(String(o.created_at ?? '')) || 0),
     items,
   }
+}
+
+// مقایسهٔ canonical و deterministic payload سفارش: اقلام (ادغام و مرتب)+نشانی+یادداشت+روش ارسال+کوپن.
+// هرگز به ترتیب آیتم‌ها، فیلدهای نامرئی یا اطلاعات کاربر وابسته نیست.
+const mergeQtyMap = (itemsIn: unknown): Map<string, number> => {
+  const m = new Map<string, number>()
+  if (!Array.isArray(itemsIn)) return m
+  for (const raw of itemsIn) {
+    const it = asObj(raw)
+    const id = typeof it.id === 'string' ? it.id.trim().slice(0, 120) : ''
+    const qty = Math.floor(Number(it.qty))
+    if (!id || !Number.isFinite(qty) || qty < 1 || qty > 99) continue
+    m.set(id, (m.get(id) ?? 0) + qty)
+  }
+  return m
+}
+const canonicalPayload = (args: { items: unknown; addressLine: string; note: string; shippingMethodId: string; couponCode: string }): string => {
+  const items = [...mergeQtyMap(args.items)].map(([id, qty]) => ({ id, qty })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  return JSON.stringify({
+    i: items,
+    a: args.addressLine,
+    n: args.note,
+    s: args.shippingMethodId,
+    c: args.couponCode,
+  })
+}
+// canonical از سفارش ذخیره‌شده؛ در صورت خرابی داده null (هرگز عدم تطابق با فرض بی‌دلیل تلقی نمی‌شود)
+const canonicalFromStored = (row: { data?: unknown }): string | null => {
+  const d = asObj(row?.data)
+  if (!d || typeof d !== 'object') return null
+  const items = mergeQtyMap(Array.isArray(d.items) ? d.items : null)
+  if (items.size === 0) return null
+  const addressLine = String(d.addressLine ?? '').trim()
+  if (addressLine.length < 5) return null
+  const note = String(d.note ?? '').trim()
+  const shippingMethodId = String(d.shippingMethodId ?? '').trim()
+  const couponCode = String(d.couponCode ?? '').trim().toUpperCase()
+  return JSON.stringify({
+    i: [...items].map(([id, qty]) => ({ id, qty })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    a: addressLine,
+    n: note,
+    s: shippingMethodId,
+    c: couponCode,
+  })
 }
 
 async function assistantReadTool(name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -1259,6 +1309,40 @@ const handler = async (req: Request): Promise<Response> => {
         qtyById.set(id, (qtyById.get(id) ?? 0) + qty)
       }
       const newTracking = () => 't-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      // canonicalِ همین payload — کمی قبل از هر RPC ساخته و تا پایان همین درخواست ثابت می‌ماند
+      const currentPayload = canonicalPayload({ items: [...qtyById].map(([id, qty]) => ({ id, qty })), addressLine, note, shippingMethodId, couponCode })
+      const mismatchResponse = (tracking: string, status = 409) =>
+        json({ error: 'این کلید قبلاً با محتوای متفاوت ثبت شده است؛ سفارش تکراری ساخته نمی‌شود. (کد پیگیری: ' + tracking + ')', code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH', tracking }, status)
+      const reportMismatch = async (existingId: string) => {
+        const t = newTracking()
+        console.error('idempotency key payload mismatch', t, idem, 'existing order', existingId)
+        try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'order_idem_key_payload_mismatch', severity: 'high', details: 'account ' + String(profile?.id ?? '') + ' reused key ' + idem + ' with a different payload; existing order ' + existingId + '; tracking=' + t }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+        await audit(profile, 'order_idem_key_payload_mismatch', existingId, { tracking: t, idempotencyKey: idem })
+        return t
+      }
+      // ---------- پیش‌بررسی idempotency: همان کلید با محتوای متفاوت ⇒ ۴۰۹؛ یکسان ⇒ همان سفارش بدون RPC ----------
+      const preCheckRes = await rest('yehja_orders?select=id,order_number,total_amount,status,payment_status,created_at,data&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&data->>idempotencyKey=eq.' + encodeURIComponent(idem) + '&limit=1')
+      if (!preCheckRes.ok) {
+        const t = newTracking()
+        console.error('place_order idempotency pre-check failed', t, preCheckRes.status)
+        return json({ error: 'بررسی امنِ کلید ثبت سفارش ممکن نشد؛ هیچ سفارشی ثبت نشد. دوباره تلاش کنید. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+      }
+      const preCheckRows = await preCheckRes.json().catch(() => null)
+      if (Array.isArray(preCheckRows) && preCheckRows.length >= 1) {
+        const existing = preCheckRows[0] as { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown }
+        const existingCanon = canonicalFromStored(existing)
+        if (existingCanon === null) {
+          const t = newTracking()
+          console.error('place_order idempotency pre-check found unreadable existing order', t, existing.id)
+          return json({ error: 'سفارش قبلی با این کلید پیدا شد ولی داده‌اش قابل تطبیق نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+        }
+        if (existingCanon === currentPayload) {
+          // عیناً همان درخواست: سفارش قبلی بازگردانده می‌شود — بدون RPC، بدون هیچ Side Effect
+          return json({ ok: true, deduplicated: true, order: placedOrderFromRow(existing) })
+        }
+        const t = await reportMismatch(existing.id)
+        return mismatchResponse(t)
+      }
       // ---------- ثبت تراکنشی: قفل هم‌زمانی + احراز هویت کلید + کسر موجودی + درج سفارش، همگی در یک تراکنش ----------
       const rpcPayload = {
         p_user_id: String(profile.id),
@@ -1303,9 +1387,20 @@ const handler = async (req: Request): Promise<Response> => {
         console.error('place_order rpc returned unexpected payload', t)
         return json({ error: 'پاسخ نامشخص از پایگاه‌داده؛ نتیجهٔ سفارش مشخص نیست. کلید تلاش مجدد حفظ شد.', tracking: t }, 500)
       }
-      const placed = placedOrderFromRow(orderRow as { id: string; order_number?: string | null; total_amount?: number | null; data?: unknown })
+      const placed = placedOrderFromRow(orderRow as { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown })
       if (rpcParsed.deduplicated === true) {
-        // سفارش عیناً تکراری: هیچ اثر جانبی‌ای (کسر موجودی/ایمیل/ممیزی) دوباره اجرا نمی‌شود
+        // سفارش عیناً تکراری (احتمال race با پیش‌بررسی): قبل از بازگشت، payload دوباره تطبیق داده می‌شود
+        const raceCanon = canonicalFromStored(orderRow as { data?: unknown })
+        if (raceCanon === null) {
+          const t = newTracking()
+          console.error('place_order dedup race returned unreadable existing order', t)
+          return json({ error: 'سفارش قبلی با این کلید قابل تطبیق نیست؛ اقدام انسانی لازم است. (کد پیگیری: ' + t + ')', tracking: t }, 500)
+        }
+        if (raceCanon !== currentPayload) {
+          const t = await reportMismatch(String((orderRow as { id?: unknown }).id ?? ''))
+          return mismatchResponse(t)
+        }
+        // هیچ اثر جانبی‌ای (کسر موجودی/ایمیل/ممیزی) دوباره اجرا نمی‌شود
         return json({ ok: true, deduplicated: true, order: placed })
       }
       const orderId = placed.id

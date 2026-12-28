@@ -13,10 +13,16 @@ export interface ServerPlacedOrder {
   subtotal: number
   shippingCost: number
   shippingMethod: string
+  shippingMethodId?: string
   discount: number
   total: number
   paymentProvider: string
   status: string
+  paymentStatus?: string
+  addressLine?: string
+  note?: string
+  couponCode?: string
+  createdAtMs?: number
   items: ServerOrderItem[]
 }
 
@@ -31,9 +37,10 @@ export interface PlaceOrderRemoteInput {
 
 // ambiguous = پاسخ دوپهلو (قطعیِ موفق/ناموفق مشخص نیست). در این حالت کلید idempotency
 // هرگز نباید تغییر کند؛ در غیر این صورت تلاش مجدد سفارش تکراری می‌سازد.
+// code: کد کنترل‌شدهٔ سمت سرور (مثلاً IDEMPOTENCY_KEY_PAYLOAD_MISMATCH) — هرگز بدون بررسی تلقی نمی‌شود.
 export type PlaceOrderOutcome =
   | { ok: true; order: ServerPlacedOrder; deduplicated: boolean; welcomeCode: string | null }
-  | { ok: false; error: string; ambiguous: boolean }
+  | { ok: false; error: string; ambiguous: boolean; code?: string }
 
 // کلید idempotency در src/lib/idempotency.ts پیاده‌سازی شده (خالص و تست‌پذیر)؛ اینجا فقط re-export می‌شود.
 export { genIdempotencyKey } from './idempotency'
@@ -60,7 +67,9 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
   if (!res.ok) {
     const ambiguous = res.status >= 500
     const msg = typeof body?.error === 'string' && body.error.trim() ? body.error : `خطای سرور (${res.status})`
-    return { ok: false, error: msg, ambiguous }
+    const code = typeof body?.code === 'string' ? String(body.code) : undefined
+    // IDEMPOTENCY_KEY_PAYLOAD_MISMATCH: تلاش حل‌نشده است — نه قطعی، نه ۵xx؛ کلید هرگز پاک یا عوض نمی‌شود.
+    return { ok: false, error: msg, ambiguous, code }
   }
 
   const rawOrder = (body?.order ?? null) as Record<string, unknown> | null
@@ -79,6 +88,10 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
         }
       })
     : []
+  const optStr = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+  const createdAtMs = typeof rawOrder.createdAtMs === 'number' && Number.isFinite(rawOrder.createdAtMs) ? rawOrder.createdAtMs
+    : typeof rawOrder.created_at === 'string' ? (Date.parse(rawOrder.created_at) || undefined)
+    : undefined
   return {
     ok: true,
     deduplicated: body.deduplicated === true,
@@ -89,10 +102,16 @@ export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<Pl
       subtotal: Math.max(0, Math.round(Number(rawOrder.subtotal) || 0)),
       shippingCost: Math.max(0, Math.round(Number(rawOrder.shippingCost) || 0)),
       shippingMethod: typeof rawOrder.shippingMethod === 'string' ? rawOrder.shippingMethod : '',
+      shippingMethodId: optStr(rawOrder.shippingMethodId),
       discount: Math.max(0, Math.round(Number(rawOrder.discount) || 0)),
       total: Math.max(0, Math.round(Number(rawOrder.total) || 0)),
       paymentProvider: String(rawOrder.paymentProvider ?? 'cod'),
       status: String(rawOrder.status ?? 'pending'),
+      paymentStatus: optStr(rawOrder.paymentStatus),
+      addressLine: optStr(rawOrder.addressLine),
+      note: optStr(rawOrder.note),
+      couponCode: optStr(rawOrder.couponCode),
+      createdAtMs,
       items,
     },
   }

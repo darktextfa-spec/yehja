@@ -6,8 +6,8 @@ import {
 } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import {
-  fingerprintOrder, getSessionStore, rotateOrderKey, peekOrderAttempt, verifyAttemptedPayload,
-  WebCryptoUnavailableError, OrderKeyPersistError,
+  fingerprintOrder, getSessionStore, peekOrderAttempt, verifyAttemptedPayload, clearOrderKeyVerified,
+  WebCryptoUnavailableError, OrderKeyPersistError, CorruptStorageError,
   classifyPlaceOrderOutcome, beginOrderAttempt, finishOrderAttemptSuccess,
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
   type OrderKeyInfo,
@@ -60,6 +60,9 @@ export default function Checkout() {
   const [fingerprintHex, setFingerprintHex] = useState<string | null>(null)
   const [idemUnavailable, setIdemUnavailable] = useState<string | null>(null)
   const [awaitingAttempt, setAwaitingAttempt] = useState(false)
+  // سفارش در سرور ثبت شد ولی پاک‌سازی تأییدشدهٔ Storage شکست خورد:
+  // موفقیت اعلام می‌شود؛ ثبت سفارش بعدی مسدود می‌ماند؛ فقط «تلاش دوباره برای پاک‌سازی» مجاز است.
+  const [storageStuck, setStorageStuck] = useState(false)
 
   // گام ۱) قبل از هر fingerprint: پیش‌نویس اسلات (در صورت وجود) به فرم بازگردانده می‌شود تا با
   // محتوای attempted یکی شود. بدون این گام، fp محاسبه‌شده از فرمِ بازنشانی‌شده ≠ fp تلاش قبلی می‌شود.
@@ -79,7 +82,16 @@ export default function Checkout() {
           if (draftAddr) setSelectedAddressId(draftAddr.id)
         }
         setAwaitingAttempt(peek?.state === 'attempted')
-      } catch { /* peek خطا نمی‌دهد؛ نگه‌داری best-effort است */ }
+      } catch (e) {
+        if (e instanceof CorruptStorageError) {
+          if (alive) {
+            setIdemUnavailable(e.message)
+            setDraftLoaded(true) // گیت را باز کن تا اصلاح وضعیت پیام نمایش داده شود؛ submit مسدود می‌ماند
+          }
+          return
+        }
+        // سایر خطاها: بازیابی draft اختیاری است؛ گیت را باز می‌کنیم (نوشتن کلید بعداً خودش fail-closed را اعمال می‌کند)
+      }
       if (alive) setDraftLoaded(true)
     }
     void run()
@@ -104,11 +116,9 @@ export default function Checkout() {
         if (!alive) return
         setKeyInfo(null)
         setFingerprintHex(null)
-        setIdemUnavailable(e instanceof WebCryptoUnavailableError
+        setIdemUnavailable(e instanceof WebCryptoUnavailableError || e instanceof OrderKeyPersistError
           ? e.message
-          : e instanceof OrderKeyPersistError
-            ? e.message
-            : 'آماده‌سازی کلید ثبت سفارش ناموفق بود؛ ثبت سفارش تا رفع این مشکل در دسترس نیست.')
+          : 'آماده‌سازی کلید ثبت سفارش ناموفق بود؛ ثبت سفارش تا رفع این مشکل در دسترس نیست.')
       }
     }
     void run()
@@ -225,7 +235,7 @@ export default function Checkout() {
           setKeyInfo(info)
           setFingerprintHex(info.fingerprint)
           setAwaitingAttempt(true)
-          toast('محتوای سفارش با تلاش قبلی ثبت‌نشده یکی نیست؛ ابتدا تلاش قبلی را تعیین تکلیف یا کنار بگذارید.', 'warn')
+          toast('محتوای سفارش با تلاش قبلیِ ثبت‌نشده یکی نیست؛ همان سفارش قبلی (یا محتوای دقیقاً برابر) را دوباره ارسال کنید. هیچ سفارش تازه‌ای با این کلید ثبت نمی‌شود.', 'warn')
           return
         }
         setKeyInfo(info)
@@ -257,11 +267,21 @@ export default function Checkout() {
       })
       const cls = classifyPlaceOrderOutcome(res)
       if (cls.kind === 'success' && res.order) {
-        // موفقیت قطعی (یا deduplicated): کلید مصرف‌شده پاک می‌شود؛ سفارش بعدی کلید مستقل می‌گیرد.
+        // موفقیت قطعی (یا deduplicated): کلید مصرف‌شده پاک و تأیید می‌شود.
         const fp = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
-        await finishOrderAttemptSuccess(store, userId, fp)
-        setAwaitingAttempt(false)
+        const fin = await finishOrderAttemptSuccess(store, userId, fp)
         setAppliedCode(''); setCouponInfo(null); setCouponCode('')
+        if (!fin.cleared) {
+          // سفارش ثبت شد، ولی پاک‌سازی تأیید نشد: موفقیت اعلام می‌شود؛ ثبت سفارش بعدی مسدود می‌ماند.
+          setStorageStuck(true)
+          setAwaitingAttempt(true)
+          toast(`سفارش ${res.order.code} در سرور ثبت شد، اما وضعیت محلی سفارش پاک نشد؛ برای امنیت، ثبت سفارش بعدی در این تب مجاز نیست تا پاک‌سازی تأییدشده انجام شود.`, 'warn')
+          navigate('/account?tab=orders')
+          return
+        }
+        setStorageStuck(false)
+        setAwaitingAttempt(false)
+        if (fin.info) setKeyInfo(fin.info)
         if (cls.deduplicated) {
           toast(`این سفارش پیش‌تر ثبت شده بود (کد ${res.order.code})؛ سفارش تکراری ثبت نشد.`)
         } else {
@@ -271,15 +291,28 @@ export default function Checkout() {
         return
       }
       if (cls.kind === 'ambiguous') {
-        // پاسخ دوپهلو (شبکه/تایم‌اوت/5xx): کلید حفظ می‌شود؛ با Refresh هم همان attempted بازیابی می‌شود.
+        // پاسخ دوپهلو (شبکه/تایم‌اوت/5xx/JSON ناقص): کلید حفظ می‌شود؛ با Refresh هم همان attempted بازیابی می‌شود.
         await finishOrderAttemptAmbiguous()
         setAwaitingAttempt(true)
         toast(res.error ?? 'نتیجهٔ ثبت سفارش نامشخص است؛ چند لحظه دیگر دوباره تلاش کنید (سفارش تکراری ثبت نمی‌شود).', 'warn')
         return
       }
-      // خطای قطعی (4xx): تلاش قبلی خاتمه یافت؛ کلید تازه برای ورودی اصلاح‌شده ساخته می‌شود.
+      if (cls.kind === 'mismatch') {
+        // کلید قبلاً با محتوای متفاوت مصرف شده: Attempt حل‌نشده است؛ نه کلید پاک می‌شود و نه تازه ساخته می‌شود.
+        setAwaitingAttempt(true)
+        toast(res.error ?? 'این کلید قبلاً با محتوای متفاوت ثبت شده است؛ سفارش جدیدی ساخته نمی‌شود.', 'warn')
+        return
+      }
+      // خطای قطعی 4xx (عدم ثبت سفارش واقعاً اثبات شده): تلاش قبلی خاتمه می‌یابد — پاک‌سازی تأییدشده لازم است.
       const fp = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
       const fresh = await finishOrderAttemptDefinitiveFailure(store, userId, fp)
+      if (!fresh) {
+        setStorageStuck(true)
+        setAwaitingAttempt(true)
+        toast('خطا در ثبت سفارش و همچنین پاک‌سازی وضعیت محلی شکست خورد؛ ثبت سفارش بعدی تا پاک‌سازی تأییدشده مسدود می‌ماند.', 'warn')
+        return
+      }
+      setStorageStuck(false)
       setKeyInfo(fresh)
       setAwaitingAttempt(false)
       toast(res.error ?? 'خطا در ثبت سفارش', 'warn')
@@ -288,14 +321,24 @@ export default function Checkout() {
     }
   }
 
-  // کنار گذاشتن صریحِ تلاش نامشخص: کاربر می‌پذیرد تلاش قبلی را دیگری ادامه نمی‌دهد؛
-  // کلید قبلی دور انداخته می‌شود و کلید مستقلِ not_attempted ساخته می‌شود.
-  const discardAttempt = async () => {
-    if (!fingerprintHex) return
-    const info = await rotateOrderKey(getSessionStore(), fingerprintHex, userId, 'not_attempted', { a: appliedCode, s: shippingId, d: selectedAddressId, n: note.trim() })
-    setKeyInfo(info)
+
+  // پاک‌سازی مجدد به‌صورت امن و قابل تأیید — تنها عملیات مجاز در وضعیت storageStuck
+  const retryClear = async () => {
+    const ok = await clearOrderKeyVerified(getSessionStore(), userId)
+    if (!ok) { toast('پاک‌سازی دوباره ناموفق بود؛ چند لحظه دیگر تلاش کنید.', 'warn'); return }
+    setStorageStuck(false)
     setAwaitingAttempt(false)
-    toast('تلاش قبلی کنار گذاشته شد؛ برای این سفارش کلید جدید ساخته می‌شود.')
+    try {
+      const fp = await fingerprintOrder(JSON.parse(effectiveOrderJson), userId)
+      setFingerprintHex(fp)
+      setKeyInfo(await restoreOrderAttempt(getSessionStore(), fp, userId, draftPayload()))
+      setIdemUnavailable(null)
+      toast('وضعیت محلی سفارش پاک شد.')
+    } catch (e) {
+      setKeyInfo(null)
+      setFingerprintHex(null)
+      setIdemUnavailable(e instanceof OrderKeyPersistError ? e.message : 'ساخت کلید تازه ناموفق بود؛ ثبت سفارش همچنان مسدود است.')
+    }
   }
 
   return (
@@ -445,14 +488,20 @@ export default function Checkout() {
               <p>{idemUnavailable}</p>
             </div>
           )}
-          {awaitingAttempt && !idemUnavailable && (
-            <div role="alert" className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-[10px] leading-6 text-amber-900">
-              <p className="font-black">نتیجهٔ تلاش قبلی برای ثبت سفارش نامشخص است.</p>
-              <p className="mt-0.5">فرم تا تعیین تکلیف تلاش قبلی <b>قفل</b> است. با «تلاش دوباره» همان کلید امن فرستاده می‌شود و سفارش تکراری ساخته نمی‌شود — حتی بعد از تازه‌کردن صفحه.</p>
-              <button onClick={discardAttempt} className="mt-1.5 rounded-xl border border-amber-400 bg-white px-3 py-1.5 font-black text-amber-900 hover:bg-amber-100">انصراف از تلاش قبلی و ساخت کلید جدید</button>
+          {storageStuck && (
+            <div role="alert" className="mt-3 rounded-2xl border border-red-300 bg-red-50 p-3 text-[10px] leading-6 text-red-900">
+              <p className="font-black">سفارش شما ثبت شد، اما وضعیت محلی پاک نشد.</p>
+              <p className="mt-0.5">تا پاک‌سازی تأییدشده انجام نشود، ثبت سفارش بعدی در این تب مسدود است.</p>
+              <button onClick={retryClear} className="mt-1.5 rounded-xl border border-red-400 bg-white px-3 py-1.5 font-black text-red-800 hover:bg-red-100">تلاش دوباره برای پاک‌سازی</button>
             </div>
           )}
-          <button onClick={handlePlaceOrder} disabled={placing || !!idemUnavailable || !keyInfo} className="mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70">
+          {awaitingAttempt && !idemUnavailable && !storageStuck && (
+            <div role="alert" className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-[10px] leading-6 text-amber-900">
+              <p className="font-black">نتیجهٔ تلاش قبلی برای ثبت سفارش نامشخص است.</p>
+              <p className="mt-0.5">فرم تا تعیین تکلیف تلاش قبلی <b>قفل</b> است. با «تلاش دوباره» همان کلید امن با همان محتوا فرستاده می‌شود و سفارش تکراری ساخته نمی‌شود — حتی بعد از تازه‌کردن صفحه. اگر تلاش قبلی با محتوای متفاوت ثبت شده باشد، پاسخ «تعارض محتوا» برمی‌گردد و هیچ سفارش جدیدی ساخته نمی‌شود؛ در این صورت پشتیبانی وضعیت را بررسی می‌کند.</p>
+            </div>
+          )}
+          <button onClick={handlePlaceOrder} disabled={placing || !!idemUnavailable || !keyInfo || storageStuck} className="mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70">
             <ShieldCheck size={19} /> {placing ? 'در حال ثبت سفارش…' : 'ثبت سفارش — پرداخت درب محل'}
           </button>
           <p className="mt-2 flex items-center justify-center gap-1 text-center text-[9px] text-brand-800/55"><AlertTriangle size={10} /> پرداخت درب محل؛ مبلغ هنگام تحویل گرفته می‌شود و سفارش تا آن زمان «در انتظار» می‌ماند.</p>

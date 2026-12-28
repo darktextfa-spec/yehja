@@ -8,6 +8,8 @@ const stubState = {
   rpcMode: 'ok' as 'ok' | 'http_500' | 'network_throw',
   cancelMode: 'ok' as 'ok' | 'p0006' | 'p0007' | 'p0004' | 'p0009' | 'http_500' | 'dedup' | 'auto',
   cancelCalls: 0,
+  preCheckEmpty: false,
+  preCheckFails: false,
   // وضعیت سطر سفارش برای تست‌های CAS (مقایسه-و-تنظیم) قابل تغییر است
   orderRowStatus: 'pending',
   orderRowPaymentStatus: 'pending',
@@ -275,6 +277,19 @@ function installFetchStub() {
         const [removed] = stubState.reviews.splice(idx, 1)
         return Promise.resolve(jsonRes([{ id: removed.id }]))
       }
+      // پیش‌بررسی idempotency در handler: ?data->>idempotencyKey=eq.<key> همراه user_id و limit
+      if (qs.get('data->>idempotencyKey')) {
+        if (stubState.preCheckFails) return Promise.resolve(jsonRes({ message: 'pre-check boom' }, 500))
+        const m = (qs.get('data->>idempotencyKey') ?? '').match(/^eq\.(.+)$/)
+        const key = m ? m[1] : ''
+        const uidMatch = (qs.get('user_id') ?? '').match(/^eq\.(.+)$/)
+        if (stubState.preCheckEmpty) return Promise.resolve(jsonRes([]))
+        const rows = (stubState.orders ?? []).filter((o: { user_id?: string; data?: unknown }) => {
+          const d = o.data as Record<string, unknown> | null
+          return d && String(d.idempotencyKey ?? '') === key && (!uidMatch || String(o.user_id) === uidMatch[1])
+        })
+        return Promise.resolve(jsonRes(rows.map((o: Record<string, unknown>) => ({ id: o.id, order_number: o.order_number, total_amount: o.total_amount, status: o.status, payment_status: o.payment_status, created_at: o.created_at, data: o.data }))))
+      }
       const select = qs.get('select') ?? ''
       const productFilter = qs.get('product_id') ?? ''
       const statusFilter = qs.get('status') ?? ''
@@ -299,6 +314,19 @@ function installFetchStub() {
           return Promise.resolve(jsonRes([{ id: 'o-1' }]))
         }
         return Promise.resolve(jsonRes([]))
+      }
+      // پیش‌بررسی idempotency در handler: ?data->>idempotencyKey=eq.<key> همراه user_id و limit
+      if (qs.get('data->>idempotencyKey')) {
+        if (stubState.preCheckFails) return Promise.resolve(jsonRes({ message: 'pre-check boom' }, 500))
+        const m = (qs.get('data->>idempotencyKey') ?? '').match(/^eq\.(.+)$/)
+        const key = m ? m[1] : ''
+        const uidMatch = (qs.get('user_id') ?? '').match(/^eq\.(.+)$/)
+        if (stubState.preCheckEmpty) return Promise.resolve(jsonRes([]))
+        const rows = (stubState.orders ?? []).filter((o: { user_id?: string; data?: unknown }) => {
+          const d = o.data as Record<string, unknown> | null
+          return d && String(d.idempotencyKey ?? '') === key && (!uidMatch || String(o.user_id) === uidMatch[1])
+        })
+        return Promise.resolve(jsonRes(rows.map((o: Record<string, unknown>) => ({ id: o.id, order_number: o.order_number, total_amount: o.total_amount, status: o.status, payment_status: o.payment_status, created_at: o.created_at, data: o.data }))))
       }
       const select = qs.get('select') ?? ''
       // my_orders: select شامل order_number + فیلتر user_id (بدون customer_phone)
@@ -346,6 +374,8 @@ const RESET = () => {
   stubState.abandonedCartCalls = 0
   stubState.reviews = []
   stubState.flipBeforePatch = null
+  stubState.preCheckEmpty = false
+  stubState.preCheckFails = false
   stubState.insertedReviews = []
   stubState.orderData = { items: [{ id: 'prod-1', title: 'محصول تست', qty: 2, unitPrice: 100000 }] }
   stubState.reviewOrders = null
@@ -1497,4 +1527,103 @@ Deno.test('۶۸) status=shipped + payment_status=paid ⇒ لغو همچنان ۴
   const r2 = await postAdmin('tok-admin1', 'update_order', { id: 'o-ref-2', status: 'cancelled' })
   assertEquals(r2.status, 409)
   assertEquals(stubState.cancelCalls, 0)
+})
+
+// ---------- بخش پیش‌بررسی idempotency در handler + مقایسهٔ canonical Payload ----------
+
+Deno.test('P1 کلید یکسان + Payload یکسان ⇒ ۲۰۰ deduplicated:true؛ RPC اصلاً صدا نمی‌خورد؛ سفارش دوم ساخته نمی‌شود', async () => {
+  RESET()
+  const body = orderBody('idem-test-pc01-aaaa-bbbb-cccc-dddddddddddd')
+  const r1 = await post('tok-user1', body)
+  assertEquals(r1.status, 200)
+  const rpcAfterFirst = stubState.rpcCalls
+  const r2 = await post('tok-user1', body)
+  assertEquals(r2.status, 200)
+  const d2 = await r2.json()
+  assertEquals(d2.deduplicated, true)
+  assertEquals(d2.order.code, ((await r1.json()).order as Record<string, unknown>).code as string)
+  assertEquals(stubState.rpcCalls, rpcAfterFirst, 'پیش‌بررسی باید RPC را دور بزند')
+  assertEquals(stubState.orders.length, 1)
+  assertEquals(stubState.stock.get('prod-1'), 8) // موجودی دوباره کم نشد
+})
+
+Deno.test('P2 کلید یکسان + Payload متفاوت ⇒ ۴۰۹ با code=IDEMPOTENCY_KEY_PAYLOAD_MISMATCH؛ RPC صدا نمی‌خورد؛ audit ثبت می‌شود', async () => {
+  RESET()
+  const key = 'idem-test-pc02-aaaa-bbbb-cccc-dddddddddddd'
+  const r1 = await post('tok-user1', orderBody(key))
+  assertEquals(r1.status, 200)
+  const rpcAfterFirst = stubState.rpcCalls
+  const changed = { ...orderBody(key), note: 'تفاوت یادداشت' }
+  const r2 = await post('tok-user1', changed)
+  assertEquals(r2.status, 409)
+  const d2 = await r2.json()
+  assertEquals(d2.code, 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH')
+  assertMatch(String(d2.tracking ?? ''), /^t-[0-9a-f]{12}$/)
+  assertEquals(stubState.rpcCalls, rpcAfterFirst)
+  assertEquals(stubState.orders.length, 1)
+  assertEquals(stubState.stock.get('prod-1'), 8)
+  assertEquals(stubState.auditEntries.some((a) => a.action === 'order_idem_key_payload_mismatch'), true)
+  assertEquals(stubState.securityEvents.some((s) => s.event_type === 'order_idem_key_payload_mismatch'), true)
+})
+
+Deno.test('P3 کلید یکسان + تغییر qty (۲→۳) ⇒ ۴۰۹ mismatch', async () => {
+  RESET()
+  const key = 'idem-test-pc03-aaaa-bbbb-cccc-dddddddddddd'
+  await post('tok-user1', orderBody(key)) // qty=2
+  const other = { ...orderBody(key), items: [{ id: 'prod-1', qty: 3 }] }
+  const r2 = await post('tok-user1', other)
+  assertEquals(r2.status, 409)
+  assertEquals((await r2.json()).code, 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH')
+})
+
+Deno.test('P4 پیش‌بررسی خطا می‌دهد ⇒ ۵۰۰ fail-closed؛ RPC صدا نمی‌خورد؛ سفارش ناقص ساخته نمی‌شود', async () => {
+  RESET()
+  stubState.preCheckFails = true
+  const r = await post('tok-user1', orderBody('idem-test-pc04-aaaa-bbbb-cccc-dddddddddddd'))
+  assertEquals(r.status, 500)
+  assertEquals(stubState.rpcCalls, 0)
+  assertEquals(stubState.orders.length, 0)
+  assertEquals(stubState.stock.get('prod-1'), 10)
+})
+
+Deno.test('P5 race (پیش‌بررسی خالی ولی سفارش با همان کلید در رقابت وجود دارد): deduplicated از RPC ⇒ همان سفارش؛ RPC دوباره اثر جانبی نمی‌سازد', async () => {
+  RESET()
+  const key = 'idem-test-pc05-aaaa-bbbb-cccc-dddddddddddd'
+  const r1 = await post('tok-user1', orderBody(key))
+  assertEquals(r1.status, 200)
+  const stockAfterFirst = stubState.stock.get('prod-1')
+  const rpcAfterFirst = stubState.rpcCalls
+  stubState.preCheckEmpty = true // شبیه‌سازی لحظهٔ رقابتی پیش از رلهٔ تراکنش
+  const r2 = await post('tok-user1', orderBody(key))
+  assertEquals(r2.status, 200)
+  assertEquals((await r2.json()).deduplicated, true)
+  assertEquals(stubState.orders.length, 1)
+  assertEquals(stubState.rpcCalls, rpcAfterFirst + 1) // مسیر مسابقه از RPC عبور کرد
+  assertEquals(stubState.stock.get('prod-1'), stockAfterFirst)
+})
+
+Deno.test('P6 race با Payload متفاوت: deduplicated از RPC ⇒ بازبینی پس از رقابت ⇒ ۴۰۹ mismatch (نه ۲۰۰)', async () => {
+  RESET()
+  const key = 'idem-test-pc06-aaaa-bbbb-cccc-dddddddddddd'
+  await post('tok-user1', orderBody(key)) // qty=2
+  stubState.preCheckEmpty = true
+  const changed = { ...orderBody(key), addressLine: 'تهران، خیابان ولیعصر، پلاک ۹۹' }
+  const r2 = await post('tok-user1', changed)
+  assertEquals(r2.status, 409)
+  const d2 = await r2.json()
+  assertEquals(d2.code, 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH')
+  assertEquals(stubState.orders.length, 1)
+  assertEquals(stubState.abandonedCartCalls, 1) // اثر جانبی فقط برای سفارش اصلی
+})
+
+Deno.test('P7 سفارش قبلی با دادهٔ غیرقابل تطبیق (items حذف‌شده) ⇒ ۵۰۰ با tracking — هیچ Side Effect', async () => {
+  RESET()
+  const key = 'idem-test-pc07-aaaa-bbbb-cccc-dddddddddddd'
+  await post('tok-user1', orderBody(key))
+  const prior = stubState.orders[0] as Record<string, unknown>
+  ;(prior.data as Record<string, unknown>).items = undefined // دادهٔ سفارش قبلی خراب است
+  const r2 = await post('tok-user1', orderBody(key))
+  assertEquals(r2.status, 500)
+  assertMatch(String((await r2.json()).tracking ?? ''), /^t-[0-9a-f]{12}$/)
+  assertEquals(stubState.orders.length, 1)
 })

@@ -3,10 +3,11 @@
 // اما کل منطق بازیابی (peek→draft→fp→verify→begin→send) با همان کد پروداکشن اجرا می‌شود.
 import { assertEquals, assertNotEquals, assertRejects } from 'jsr:@std/assert'
 import {
-  fingerprintOrder, restoreOrderAttempt, rotateOrderKey, peekOrderAttempt, verifyAttemptedPayload,
+  fingerprintOrder, restoreOrderAttempt, peekOrderAttempt, verifyAttemptedPayload,
+  rotateOrderKey,
   classifyPlaceOrderOutcome, beginOrderAttempt, finishOrderAttemptSuccess,
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure,
-  getSessionStore, OrderKeyPersistError,
+  getSessionStore, OrderKeyPersistError, CorruptStorageError,
 } from '../../src/lib/idempotency.ts'
 
 function memStore() {
@@ -76,9 +77,10 @@ Deno.test('R2 Refresh بعد از پاسخ مبهم: draft بازیابی می�
   // retry ⇒ سرور پاسخ deduplicated می‌دهد (سفارش قبلاً ثبت شده بود)
   await beginOrderAttempt(store, user)
   assertEquals(classifyPlaceOrderOutcome({ ok: true, deduplicated: true }), { kind: 'success', deduplicated: true })
-  const info3 = await finishOrderAttemptSuccess(store, user, fp2)
-  assertNotEquals(info3?.key, keyA)
-  assertEquals(info3?.state, 'not_attempted')
+  const fin = await finishOrderAttemptSuccess(store, user, fp2)
+  assertEquals(fin.cleared, true)
+  assertNotEquals(fin.info?.key, keyA)
+  assertEquals(fin.info?.state, 'not_attempted')
 })
 
 Deno.test('R3 Refresh با پاسخ مبهم و تغییر cart: ارسال با همان کلید ممنوع می‌شود؛ کلید حفظ می‌شود تا کاربر تعیین تکلیف کند', async () => {
@@ -91,11 +93,11 @@ Deno.test('R3 Refresh با پاسخ مبهم و تغییر cart: ارسال با
   const info2 = await restoreOrderAttempt(store, fpChanged, user, draft1)
   assertEquals(info2.key, info1.key, 'کلید attempted حفظ می‌شود')
   assertEquals(verifyAttemptedPayload(info2, fpChanged), false, 'payload متفاوت ⇒ ارسال با همان کلید ممنوع')
-
-  // کاربر صراحتاً تلاش قبلی را کنار می‌گذارد ⇒ کلید مستقل تازه
-  const discarded = await rotateOrderKey(store, fpChanged, user, 'not_attempted', draft1)
-  assertNotEquals(discarded.key, info1.key)
-  assertEquals(discarded.state, 'not_attempted')
+  // هیچ راهی برای ساخت کلید تازه یا جایگزینی اسلات attempted وجود ندارد — attempt تا پاسخ قطعیِ سرور قفل است:
+  await assertRejects(() => rotateOrderKey(store, fpChanged, user, 'not_attempted', draft1), CorruptStorageError)
+  const stillAttempt = await peekOrderAttempt(store, user)
+  assertEquals(stillAttempt?.key, info1.key, 'اسلات attempted بدون پاسخ قطعیِ سرور دست‌نخورده می‌ماند')
+  assertEquals(stillAttempt?.state, 'attempted')
 })
 
 Deno.test('R4 خطای قطعی 4xx: تلاش قبلی خاتمه می‌یابد؛ کلید تازه برای ورودی اصلاح‌شده', async () => {
@@ -106,8 +108,8 @@ Deno.test('R4 خطای قطعی 4xx: تلاش قبلی خاتمه می‌یاب�
   const outcome = classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'کد کوپن نامعتبر' })
   assertEquals(outcome.kind, 'definitive_failure')
   const info2 = await finishOrderAttemptDefinitiveFailure(store, user, fp1)
-  assertNotEquals(info2.key, info1.key)
-  assertEquals(info2.state, 'not_attempted')
+  assertNotEquals(info2?.key, info1.key)
+  assertEquals(info2?.state, 'not_attempted')
 })
 
 Deno.test('R5 موفقیت قطعی (deduplicated=false): کلید مصرف‌شده پاک می‌شود', async () => {
@@ -116,8 +118,9 @@ Deno.test('R5 موفقیت قطعی (deduplicated=false): کلید مصرف‌ش
   const info1 = await restoreOrderAttempt(store, fp1, user, draft1)
   await beginOrderAttempt(store, user)
   assertEquals(classifyPlaceOrderOutcome({ ok: true, deduplicated: false }), { kind: 'success', deduplicated: false })
-  const info2 = await finishOrderAttemptSuccess(store, user, fp1)
-  assertNotEquals(info2?.key, info1.key)
+  const fin = await finishOrderAttemptSuccess(store, user, fp1)
+  assertEquals(fin.cleared, true)
+  assertNotEquals(fin.info?.key, info1.key)
 })
 
 Deno.test('R6 شکستن sessionStorage (setItem) ⇒ beginOrderAttempt خطا می‌دهد؛ completeOrder هرگز صدا زده نمی‌شود', async () => {
@@ -183,4 +186,66 @@ Deno.test('R10 دو کاربر مستقل روی یک تب: attempted کاربر
   const infoB = await restoreOrderAttempt(store, fpB, 'prof-B', draft1)
   assertNotEquals(infoB.key, infoA.key)
   assertEquals((await peekOrderAttempt(store, 'prof-A'))?.state, 'attempted')
+})
+
+// ====== افزوده: اثبات خطیِ خط‌لولهٔ پیش‌ارسال واقعی Checkout با storage خراب ======
+// محدودیت صریح: رندر React اینجا اجرا نمی‌شود. اما حلقه‌ای که Checkout دقیقاً اجرا می‌کند تکرار می‌شود:
+// fpNow → restoreOrderAttempt → verifyAttemptedPayload → beginOrderAttempt ⇒ (در شکست) return بدون completeOrder
+// completeOrderCalled فقط وقتی true می‌شود که همهٔ این مراحل موفق شوند.
+
+interface MinimalStore {
+  getItem: (k: string) => string | null
+  setItem: (k: string, v: string) => void
+  removeItem: (k: string) => void
+}
+
+async function fullPreSendPipeline(store: MinimalStore | null, userId: string) {
+  const fp = await fingerprintOrder(eff1, userId)
+  let completeOrderCalled = false
+  try {
+    const info = await restoreOrderAttempt(store, fp, userId, draft1)
+    if (!verifyAttemptedPayload(info, fp)) {
+      // attempted با payload متفاوت — ارسال مسدود (هرگز completeOrder صدا زده نمی‌شود)
+      return { completeOrderCalled: false, stage: 'payload_mismatch_blocked' as const }
+    }
+    await beginOrderAttempt(store, userId)
+    completeOrderCalled = true // فقط بعد از موفقیت همهٔ مراحل
+    return { completeOrderCalled, stage: 'ready_to_send' as const }
+  } catch (e) {
+    return { completeOrderCalled, stage: e instanceof CorruptStorageError ? ('corrupt_blocked' as const) : ('persist_blocked' as const) }
+  }
+}
+
+Deno.test('R11 pipeline پیش‌ارسال با setItem خراب ⇒ completeOrder هرگز صدا زده نمی‌شود (قبل از ارسال رد می‌شود)', async () => {
+  const store = memStore()
+  // بازیابی موفق، اما mark attempted شکست می‌خورد
+  await restoreOrderAttempt(store, await fingerprintOrder(eff1, user), user, draft1)
+  const broken = {
+    getItem: store.getItem,
+    setItem: () => { throw new Error('quota') },
+    removeItem: store.removeItem,
+  }
+  const out = await fullPreSendPipeline(broken, user)
+  assertEquals(out.completeOrderCalled, false)
+  assertEquals(out.stage, 'persist_blocked')
+})
+
+Deno.test('R12 pipeline پیش‌ارسال با اسلات attempted و fingerprint متفاوت ⇒ completeOrder صدا زده نمی‌شود', async () => {
+  const store = memStore()
+  const fp1 = await fingerprintOrder(eff1, user)
+  await restoreOrderAttempt(store, fp1, user, draft1)
+  await beginOrderAttempt(store, user)
+  // کاربر محتوا را عوض می‌کند؛ fingerprint سازگار نمی‌شود
+  const effChanged = { ...eff1, items: [['product-7', 3]] }
+  const fpChanged = await fingerprintOrder(effChanged, user)
+  let completeOrderCalled = false
+  const info = await restoreOrderAttempt(store, fpChanged, user, draft1)
+  if (verifyAttemptedPayload(info, fpChanged)) completeOrderCalled = true
+  assertEquals(completeOrderCalled, false, 'با fingerprint متفاوت هرگز ارسال انجام نمی‌شود')
+})
+
+Deno.test('R13 اسلات attempted ماندگار ولی storage خواندنی/نوشتنی نیست (بازیابی شکست) ⇒ completeOrder صدا زده نمی‌شود', async () => {
+  const out = await fullPreSendPipeline(null, user)
+  assertEquals(out.completeOrderCalled, false)
+  assertEquals(out.stage, 'persist_blocked')
 })
