@@ -1645,8 +1645,15 @@ const handler = async (req: Request): Promise<Response> => {
         return json({ error: 'تلاش‌های شما بیش از حد مجاز است؛ چند دقیقه دیگر دوباره تلاش کنید.' }, 429)
       }
       const q = await couponQuote(code, subtotal, phone)
-      // ثبت نتیجه (best-effort): موفقیت ⇒ صفرکردن شمارندهٔ شکست؛ شکست ⇒ +۱ (رسیدن به سقف ⇒ قفل زمانی)
-      await rest('rpc/yehja_rate_outcome', { method: 'POST', body: JSON.stringify({ p_key: RL_KEY, p_success: q.ok === true, p_max_fails: RL_MAX_FAILS, p_lockout_seconds: RL_LOCKOUT }) }).catch(() => null)
+      // ثبت نتیجه — fail-closed: اگر RPC نتیجه در دسترس نباشد، پاسخ کوپن هرگز افشا نمی‌شود (۵۰۳)
+      // (موفقیت و شکست هر دو همین رفتار را دارند ⇒ ۵۰۳ هیچ oracle وجود/اعتبار کد نمی‌سازد)؛
+      // rate-check اصلی (بالا) اتمیک و فعال می‌ماند؛ قفلِ ده شکست بدون ثبت outcome فعال نمی‌شد — این مسیر آن را برطرف می‌کند.
+      const outRes = await rest('rpc/yehja_rate_outcome', { method: 'POST', body: JSON.stringify({ p_key: RL_KEY, p_success: q.ok === true, p_max_fails: RL_MAX_FAILS, p_lockout_seconds: RL_LOCKOUT }) }).catch(() => null)
+      if (!outRes || !outRes.ok) {
+        console.error('coupon_check rate outcome unavailable', outRes?.status)
+        try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'coupon_check_rate_outcome_unavailable', severity: 'high', details: 'account ' + String(profile?.id ?? '') + ' — outcome RPC failed; fail-closed' }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+        return json({ error: 'سرویس در حال حاضر در دسترس نیست؛ لحظه‌ای دیگر دوباره تلاش کنید.' }, 503)
+      }
       if (!q.ok) return json({ error: 'کد تخفیف معتبر نیست یا در حال حاضر قابل استفاده نیست.' }, 400) // پیام یکسان برای همهٔ شکست‌ها — بدون افشای وجود/عدم وجود کد
       return json({ ok: true, code: q.code, discount: q.discount })
     }

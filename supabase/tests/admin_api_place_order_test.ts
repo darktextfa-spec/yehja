@@ -2441,3 +2441,23 @@ Deno.test('۶۰) سبد رهاشده: finalize با claim از دست رفته �
   assertEquals(stubState.sentSms.length, 1)
 })
 
+Deno.test('۶۱) coupon_check: RPC «نتیجه» در دسترس نباشد ⇒ ۵۰۳ fail-closed؛ هیچ جزئیات کوپنی (نه کد، نه تخفیف، نه نام کد) فاش نمی‌شود؛ security_event ثبت؛ rate-check اتمیک همچنان اجرا می‌شود', async () => {
+  RESET()
+  seedValidCoupon()
+  stubState.forceOutcomeRpcDown = true
+  const res = await couponCheck(100000, 'OK10')
+  assertEquals(res.status, 503)
+  const data = await res.json()
+  assertEquals('discount' in data, false)
+  assertEquals('code' in data, false)
+  assertEquals(String(data.error).includes('OK10'), false)
+  assertEquals(stubState.securityEvents.some((e) => e.event_type === 'coupon_check_rate_outcome_unavailable'), true)
+  // rate-check اصلی همچنان اتمیک اجرا شد (شمارنده مصرف شده)
+  assertEquals(stubState.rateLimit.get('coupon_check:u:prof-1')?.count, 1)
+  // کد نامعتبر هم همان ۵۰۳ — هیچ oracle وجود/اعتباری ساخته نمی‌شود
+  const res2 = await couponCheck(100000, 'NOPE99')
+  assertEquals(res2.status, 503)
+  const data2 = await res2.json()
+  assertEquals('discount' in data2, false)
+  assertEquals(String(data2.error).includes('NOPE99'), false)
+})
