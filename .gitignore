@@ -5,5 +5,10 @@ dist
 yehja-dist.zip
 yehja-deploy.zip
 
+# محیط واقعی/secret — هرگز commit نشود (فقط .env.example مجاز است)
+.env.local
+.env.*.local
+.env.production
+
 # محل پیوند پروژهٔ Supabase CLI — هرگز تُرک نشود (شامل شناسهٔ پروژه)
 supabase/.temp/

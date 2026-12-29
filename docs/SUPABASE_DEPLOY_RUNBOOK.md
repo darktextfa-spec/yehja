@@ -63,7 +63,7 @@
 2. **دسترسی‌ها**: مالک باید دسترسی owner/admin به پروژهٔ Supabase و CLI با نسخهٔ معلوم داشته باشد.
 3. **CLI**: نسخهٔ `supabase` CLI روی سیستم مالک مشخص شود (این سند نسخه‌ای تعیین نمی‌کند؛ **نامعلوم** است).
 4. **ایستادگی ابزارها**: یک نمونهٔ محلی PostgreSQLِ تست (embedded-postgres) صرفاً برای بازتولید سناریوی هم‌زمانی ممکن است؛ اتصال به Production فقط با تأیید مالک.
-5. **موارد نامعلوم که باید بازبینی شوند**: وضعیت verify_jwt توابع در داشبورد؛ وجود/عدم وجود جدول `yehja_secrets`؛ بود/نبود دادهٔ خراب در کوپن‌ها (بخش ۶)؛ تعداد واقعی ردیف‌های خراب؛ نسخهٔ نهایی `admin-api` بعد از استقرار.
+5. **موارد نامعلوم که باید بازبینی شوند**: وضعیت verify_jwt توابع در داشبورد؛ وجود/عدم وجود جدول `yehja_secrets`؛ بود/نبود دادهٔ خراب در کوپن‌ها (بخش ۶)؛ تعداد واقعی ردیف‌های خراب؛ نسخهٔ نهایی `admin-api` بعد از استقرار؛ وجود/ساختار واقعی جدول `yehja_abandoned_carts` روی مقصد (ستون‌های `claimed_by`/`claim_expires_at` یا نبودشان).
 
 ## ۴. ترتیب Migrationها و وابستگی‌ها
 
@@ -77,6 +77,9 @@ Migrationهای این شاخه **به همین ترتیب** اعمال می‌�
 | 4 | `20261227094500_rls_tightening.sql` | فعال‌سازی RLS و حذف policyهای عمومی روی `yehja_coupons`/`yehja_misc`/`yehja_reviews` | **کوپن‌محور**: بستن enumeration؛ قبل از استقرار نهایی تابع جدید توصیه می‌شود |
 | 5 | `20261227120000_coupon_admin_update_transactional.sql` | `yehja_admin_update_coupon` (قفل ردیف `FOR UPDATE` + merge؛ `p_expected_used_count` اختیاری) | بهتر است بعد از migration شمارهٔ ۱ اعمال شود (همان جدول `yehja_coupons` و همان دادهٔ کوپن را مصرف می‌کند) |
 | 6 | `20261229110400_quote_coupon_phone_audience_fail_closed.sql` | `yehja_quote_coupon` با مخاطب **fail-closed**: `audience` فقط دقیقاً `all|new|phone` (مقدار موجود غیررشته/ناشناخته/JSON-null ⇒ رد)؛ در `audience='phone'`، `phones` باید آرایهٔ **غیرخالی** با **همهٔ اعضا رشتهٔ canonical `^09[0-9]{9}$`** و **عضویت دقیق** شماره کاربر باشد — در غیر این صورت کوپن «قابل استفاده» اعلام نمی‌شود | بعد از migration شمارهٔ ۱ (همان تابع را با `CREATE OR REPLACE` جایگزین می‌کند؛ اعمال‌نکردن آن یعنی رفتار قبلی باقی می‌ماند)؛ بدون وابستگی به migrationهای ۲ تا ۵؛ هیچ داده‌ای حذف/بازنویسی نمی‌شود (idempotent) |
+| 7 | `20261229210000_coupon_check_rate_limit.sql` | جدول جدید `yehja_rate_limits` + دو تابع **AUDIT-02**: `yehja_rate_check_and_incr(text, integer, integer)` (پنجرهٔ ثابت + شمارش اتمیک زیر `FOR UPDATE`) و `yehja_rate_outcome(text, boolean, integer, integer)` (موفقیت fail_count را صفر می‌کند؛ شکست +۱؛ رسیدن به سقف ⇒ قفل زمانی). هر دو `SECURITY INVOKER`، `EXECUTE` فقط برای `service_role` | مستقل؛ هیچ وابستگی به migrationهای قبلی ندارد؛ داده‌ای حذف/بازنویسی نمی‌شود؛ `CREATE TABLE IF NOT EXISTS` |
+| 8 | `20261229211000_ticket_append_reply.sql` | RPC **AUDIT-03**: `yehja_ticket_append_reply(p_ticket_id text, p_body text, p_actor_user_id text, p_is_admin boolean, p_client_ref text DEFAULT NULL)` — افزودن پاسخ به آرایهٔ `data.replies` به‌صورت اتمیک زیر `SELECT … FOR UPDATE`؛ خطاهای `P0020` (تیکت یافت نشد / برای کاربر، وجود تیکت افشا نمی‌شود)، `P0021` (ردِ مالکیت — فقط برای مسیر ادمین‌نا‌معتبر؛ عملاً رخ نمی‌دهد چون ادمین مس مجاز است)، `P0022` (تیکت بسته)، `P0023` (دادهٔ `replies` خراب)؛ اعتبارسنجی `p_body` (۱..۵۰۰۰ نویسه پس از trim) و `p_client_ref` (الگوی `^[A-Za-z0-9_-]{1,64}$`) با `22023`؛ پاسخ تکراری همان `clientRef` ⇒ `deduplicated:true` بدون افزودن پاسخ؛ `status`: کاربر ⇒ `open`، ادمین ⇒ `answered`؛ `SECURITY INVOKER`، `search_path=''`، `EXECUTE` فقط `service_role` | بعد از migration شمارهٔ ۳ (همان جدول `yehja_tickets` را با `ticket_number`/`status` مصرف می‌کند)؛ هیچ داده‌ای حذف/بازنویسی نمی‌شود |
+| 9 | `20261229212000_abandoned_cart_claim.sql` | RPC **AUDIT-04**: `yehja_claim_abandoned_carts(p_worker text, p_limit integer, p_ttl_seconds integer, p_ids text[] DEFAULT NULL)` — claim اتمیک با `FOR UPDATE SKIP LOCKED` و TTL (`claimed_by`/`claim_expires_at` روی جدول)؛ واجد شرایط بودن (آخرین فعالیت قدیمی‌تر از ۲ ساعت، `item_count>0`، `notify_count<3`، حداکثر ۱ اعلان در ۷ روز) **داخل تابع** بررسی می‌شود؛ `CREATE TABLE IF NOT EXISTS public.yehja_abandoned_carts` فقط برای محیط تازه/محلی؛ `SECURITY INVOKER`، `search_path=''`، `EXECUTE` فقط `service_role` | مستقل؛ به جدول `yehja_abandoned_carts` تکیه می‌کند (روی مقصد زنده جدول موجود است — پیش‌بررسی ۶ آن را تأیید می‌کند)؛ داده‌ای حذف نمی‌شود؛ ستون‌های جدید `claimed_by`/`claim_expires_at` در صورت نبود افزوده می‌شوند |
 
 نکته‌های کلیدی:
 - Migration شمارهٔ **۱** پیش‌بررسی دارد: اگر در `yehja_orders` برای `(user_id, idempotencyKey)` **تکرار وجود داشته باشد**، خطای `migration aborted: % duplicate (user_id, idempotencyKey) group(s) found; no data was changed` رخ می‌دهد و **هیچ تغییری** اعمال نمی‌شود (بدون rollback نیاز است).
@@ -85,6 +88,7 @@ Migrationهای این شاخه **به همین ترتیب** اعمال می‌�
 - Migrationها `CREATE OR REPLACE`/`IF EXISTS`/`ADD COLUMN IF NOT EXISTS`-محورند و **ارجاع‌پذیر به عقب نیستند** (بخش ۹).
 - اعمال دوبارهٔ Migrationها idempotent است (تست محلی روی اسکیمای پاک آن را تأیید کرده است).
 - هیچ‌کدام از Migrationها دادهٔ کاربر را پاک نمی‌کند؛ فقط schema/policy/تابع و حذف کنترل‌شدهٔ ایندکس/تابع legacy را انجام می‌دهند.
+- **coupling لایهٔ TypeScript با migrationها (AUDIT-02/03/04)**: کد `admin-api` جدید به‌جای PATCHها از RPCهای شمارهٔ ۷–۹ صدا می‌زند. اگر Edge Function جدید **قبل** از اعمال migrationهای ۷ تا ۹ deploy شود: `coupon_check` با `۵۰۳` (fail-closed) پاسخ می‌دهد؛ `ticket_reply`/`ticket_admin_reply` با `۵۰۰` (RPC پیدا نمی‌شود) پاسخ می‌دهند؛ `abandoned_cart_run` با **صفر** سبد پردازش می‌کند (fail-closed؛ هیچ ارسالی انجام نمی‌شود) — یعنی هیچ فساد داده‌ای رخ نمی‌دهد ولی قابلیت‌ها از کار می‌افتند. **ترتیب امن: اول migrationهای ۷ تا ۹ (یا حداقل ۸)، بعد deploy تابع.** اگر deploy تابع زودتر انجام شد، SQL را با تأخیر اعمال کنید یا قبل از deploy تابع منتظر بمانید.
 - **لایهٔ TypeScript (`admin-api`)**: اصلاح AUDIT-01 در `couponQuote` همراه همین PR در `supabase/functions/admin-api/index.ts` است؛ اثر واقعی آن با **deploy جداگانهٔ Edge Function** اعمال می‌شود. migration شمارهٔ ۶ مستقل از deploy است؛ هر دو (SQL + Edge) لازم‌اند؛ deploy فقط با تصمیم مالک.
 
 ## ۵. توابع Edge Function — نسخه‌ها، تنظیمات و تفکیک مسئولیت‌ها
@@ -292,7 +296,7 @@ supabase db push --remote   # اعمال migrationهای در صف روی مقص
 ```
 
 **مسیر B — اجرای دستی SQL Editor در داشبورد (وقتی CLI در دسترس نیست):**
-1. هر فایل SQL بخش ۴ را **به‌ترتیب** در SQL Editor باز کنید (۱ → ۶).
+1. هر فایل SQL بخش ۴ را **به‌ترتیب** در SQL Editor باز کنید (۱ → ۹).
 2. فایل را **یک‌بار** کامل و به‌صورت atomically اجرا کنید؛ نیمه‌کاره رها نکنید.
 3. **نکتهٔ حیاتی**: اجرای دستی در SQL Editor نسخه‌ها را در تاریخچهٔ migrationهای CLI **ثبت نمی‌کند**. در اجرای بعدی `db push --remote`، CLI همان migrationها را دوباره می‌بیند و ممکن است دوباره اجرا کند (هرچند `CREATE OR REPLACE`/`IF NOT EXISTS`-محورند، ایندکس‌حذفِ legacy و قیدها re-entrant هستند ولی ریسک بی‌معنی نیست).
 4. پس از اجرای دستی، تاریخچه را برای **هر** migration اعمال‌شده با `supabase migration repair <MIGRATION_TIMESTAMP> --status applied --remote` ثبت کنید تا بعد از آن `supabase migration list --remote` و `supabase db push --remote` یک‌دست شوند. این مرحله را حتماً با مالک تأیید کنید.
@@ -320,6 +324,17 @@ supabase functions list
 -- وجود RPC و امضای آن
 SELECT proname, pronargs FROM pg_proc WHERE proname='yehja_admin_update_coupon';  -- انتظار: yehja_admin_update_coupon | 3
 
+-- RPCهای AUDIT-02/03/04 (انتظار: هرکدام یک ردیف)
+SELECT proname, pronargs FROM pg_proc
+WHERE proname IN ('yehja_rate_check_and_incr', 'yehja_rate_outcome', 'yehja_ticket_append_reply', 'yehja_claim_abandoned_carts')
+ORDER BY proname;  -- انتظار: 4 ردیف (2|4|5|4 آرگومان)
+SELECT to_regclass('public.yehja_rate_limits');  -- انتظار: yehja_rate_limits (نه NULL)
+
+-- GRANT ها: فقط service_role (انتظار: 4 تابع، همگی service_role)
+SELECT p.proname, r.rolname FROM pg_proc p JOIN aclexplode(p.proacl) a ON true
+JOIN pg_roles r ON r.oid = a.grantee
+WHERE p.proname IN ('yehja_rate_check_and_incr', 'yehja_rate_outcome', 'yehja_ticket_append_reply', 'yehja_claim_abandoned_carts');
+
 -- policyهای عمومی روی کوپن‌ها حذف شده باشند
 SELECT tablename, policyname FROM pg_policies
 WHERE schemaname='public' AND tablename='yehja_coupons';  -- انتظار: ۰ ردیف
@@ -340,7 +355,10 @@ LIMIT 5;
 ```bash
 npm i --prefix /tmp/pg-tool embedded-postgres pg
 PG_TOOL=/tmp/pg-tool node supabase/tests/race_place_order_local.mjs   # انتظار: «RACE-PROOF: PASS»
-npm run test:admin-api                                                # انتظار: ۴۳ passed
+PG_TOOL=/tmp/pg-tool node supabase/tests/rate_limit_local.mjs          # انتظار: «RATE-LIMIT LOCAL-PG: PASS (S1–S8)»
+PG_TOOL=/tmp/pg-tool node supabase/tests/ticket_append_reply_local.mjs # انتظار: «TICKET-APPEND-REPLY LOCAL-PG: PASS (S1–S11)»
+PG_TOOL=/tmp/pg-tool node supabase/tests/abandoned_cart_claim_local.mjs # انتظار: «ABANDONED-CART-CLAIM LOCAL-PG: PASS (S1–S10)»
+npm run test:admin-api                                                # انتظار: ۲۶۱ passed | ۱ ignored
 ```
 
 چک‌های کلیدی که باید عبور کنند (هم‌زمانیِ مصرف کوپن):
@@ -363,6 +381,20 @@ npm run test:admin-api                                                # انتظ
 5. سفارش‌های تستی و کوپن تستی را پاک/غیرفعال کنید (دادهٔ دورریختنی).
 6. اگر در Staging اجرا نداشته‌اید، این بخش «نامعلوم» باقی می‌ماند و دلیل عدم اجرا در گزارش ثبت می‌شود.
 
+## ۶الف. اعتبارسنجی‌های پیش‌استقرار مشابه migrationهای ۷ تا ۹ (فقط خواندن)
+
+```sql
+-- وجود جدول سبدهای رهاشده و ستون‌های claim (پیش از migration ۹ باید هردو یا نباشند یا اضافه شوند)
+SELECT to_regclass('public.yehja_abandoned_carts');                  -- انتظار: جدول موجود یا NULL
+SELECT column_name FROM information_schema.columns
+WHERE table_schema='public' AND table_name='yehja_abandoned_carts'
+ORDER BY ordinal_position;                                            -- presence/absence of claimed_by/claim_expires_at مشخص می‌شود
+
+-- RPCهای جدید نباید قبل از deploy وجود داشته باشند (اگر داشته باشند، push با خطای «duplicate» متوقف می‌شود — تصمیم با مالک)
+SELECT proname FROM pg_proc
+WHERE proname IN ('yehja_rate_check_and_incr', 'yehja_rate_outcome', 'yehja_ticket_append_reply', 'yehja_claim_abandoned_carts');  -- انتظار: ۰ ردیف
+```
+
 ## ۹. Rollback / Forward-fix و محدودیت‌های Migration
 
 - Migrationها `CREATE OR REPLACE` هستند؛ **drop برگشتی خودکار ندارند**؛ فایل‌های down وجود ندارند.
@@ -372,6 +404,11 @@ npm run test:admin-api                                                # انتظ
   2. **اولویت ۲ — Restore کامل از backup**: در شکست شدید (مثلاً دادهٔ خراب گسترده)، کل دیتابیس را از backup ازپیش‌آماده بازگردانید. این یعنی: تابع/SQL به نسخهٔ قبل برمی‌گردد و **دادهٔ بین backup و لحظهٔ restore از بین می‌رود**. اجرای این گزینه فقط با تأیید کتبی مالک است.
   3. **به‌هیچ‌وجه** تابع `admin-api` را به نسخهٔ v28 برنگردانید درحالی‌که اسکیما/RPC جدید روی دیتابیس اعمال شده است: v28 بدون RPC جدید و بدون Migration به‌درستی کار نمی‌کند و ترکیبِ تابع قدیمی با SQL جدید ناسازگار است. برگرداندن جزئیِ تابع به‌عنوان «rollback مستقل» مجاز نیست.
   4. **هرگز SQL را «تکه‌تکه Revert» نکنید**؛ هرگز restore روی Production بدون تأیید مالک انجام نشود.
+  5. **rollback محدود migrationهای ۷ تا ۹** (فقط پس از اینکه تابع `admin-api` به نسخه‌ای جایگزین شد که از RPCهای جدید صدا نمی‌زند — هرگز روی ترکیب تابع-جدید + SQL-قدیم):
+     - migration ۷: `DROP FUNCTION public.yehja_rate_outcome(text, boolean, integer, integer); DROP FUNCTION public.yehja_rate_check_and_incr(text, integer, integer); DROP TABLE public.yehja_rate_limits;`
+     - migration ۸: `DROP FUNCTION public.yehja_ticket_append_reply(text, text, text, boolean, text);` — دادهٔ تیکت‌ها دست‌نخورده می‌ماند؛ فقط قابلیت اتمیک append از دست می‌رود.
+     - migration ۹: `DROP FUNCTION public.yehja_claim_abandoned_carts(text, integer, integer, text[]); ALTER TABLE public.yehja_abandoned_carts DROP COLUMN IF EXISTS claimed_by, DROP COLUMN IF EXISTS claim_expires_at;` — سبدها و کوپن‌های قبلاً ساخته‌شده دست‌نخورده می‌مانند.
+     - ترتیب اجباری در هر سه حالت: **اول تابع، بعد SQL**. برگرداندن SQL قبل از جایگزینی تابع = از دست رفتن قابلیت‌ها به شکل fail-closed (۵۰۳/۵۰۰/صفر پردازش) — انکار سرویسِ کنترل‌شده، نه فساد داده.
 
 ## ۱۰. معیارهای توقف / شکست (Stop & Failure Criteria)
 
@@ -389,12 +426,14 @@ npm run test:admin-api                                                # انتظ
 
 ## ۱۱. چک‌لیست قبل از استقرار مالک (Pre-deploy)
 
+- [ ] بخش ۶الف (وجود جدول/ستون‌های `yehja_abandoned_carts` و نبود RPCهای AUDIT-02/03/04) بررسی شد.
+- [ ] ترتیب «اول SQL، بعد deploy تابع» رعایت شد (بخش ۴ — یادداشت coupling)؛ در صورت deploy زودتر تابع، تصمیم توقف/ادامه در جلسهٔ مالک ثبت شد.
 - [ ] backup دیتابیس گرفته و بازگردانی آن روی نمونهٔ تستی/Staging اثبات شده (بخش ۳).
 - [ ] فایل‌های Storage (اگر objectی وجود دارد) جداگانه backup شده و **بازیابی آن‌ها روی Staging تست شده**؛ یا در گزارش ثبت شد که objectای وجود ندارد.
 - [ ] بخش ۶ (الف تا ج) بدون ردیف اجرا و تأیید شد.
 - [ ] بخش ۶ (د و هـ) مطابق انتظار است (policyهای عمومی باز؛ RPC غایب).
 - [ ] `supabase migration list --remote` یکدستی Local/Remote را تأیید کرد؛ در صورت ناسازگاری، `migration repair … --remote` با تصمیم مالک انجام شد.
-- [ ] `supabase db push --dry-run --remote` دقیقاً migrationهای بخش ۴ را به‌همان ترتیب نشان داد (در نسخهٔ فعلی «۶» migration).
+- [ ] `supabase db push --dry-run --remote` دقیقاً migrationهای بخش ۴ را به‌همین ترتیب نشان داد (در نسخهٔ فعلی «۹» migration؛ ۱۶+۳ جدید).
 - [ ] مسیر اجرا (A یا B) با دلیل انتخاب شد؛ اگر B، ثبت تاریخچه با `migration repair … --remote` برنامه‌ریزی شد.
 - [ ] `OWNER_PHONE` و سایر ENVها بدون تغییر باقی می‌مانند؛ هیچ secret جدیدی ساخته/حذف نمی‌شود.
 - [ ] `verify_jwt` تابع `admin-api` در داشبورد بررسی و تأیید شد (بدون تغییر).

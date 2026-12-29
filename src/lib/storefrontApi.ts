@@ -1,8 +1,9 @@
 import { supabase } from './supabase'
+import { ADMIN_API_URL } from './env'
 
 // فراخوانی‌های self-service فروشگاه (نیازمند ورود کاربر؛ بدون service role).
 // قیمت/تخفیف/ثبت هرگز این‌جا تصمیم گرفته نمی‌شوند — فقط درخواست ثبت/استعلام به Edge Function می‌رود.
-const FN_URL = 'https://mxoklchpsqhkzanaxcxt.supabase.co/functions/v1/admin-api'
+const FN_URL = ADMIN_API_URL
 
 async function call<T>(
   action: string,

@@ -1,10 +1,11 @@
 import { supabase } from './supabase'
 import { failureFromHttpResponse, localAuthFailureOutcome, networkFailureOutcome, placeOrderSuccessProblem } from './orderOutcome'
+import { ADMIN_API_URL } from './env'
 
 // ثبت سفارش فقط از طریق Edge Function (action=place_order) — تنها مسیر مجاز ثبت سفارش.
 // قیمت، موجودی، تخفیف و هزینهٔ ارسال فقط در سمت سرور (تراکنش yehja_place_order_transactional)
 // قطعی می‌شود؛ هیچ مبلغی از کلاینت مبنای حقیقت نیست.
-const FN_URL = 'https://mxoklchpsqhkzanaxcxt.supabase.co/functions/v1/admin-api'
+const FN_URL = ADMIN_API_URL
 
 export interface ServerOrderItem { id: string; title: string; qty: number; unitPrice: number }
 

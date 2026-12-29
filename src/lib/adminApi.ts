@@ -1,7 +1,8 @@
 import { supabase } from './supabase'
+import { ADMIN_API_URL } from './env'
 
 // Owner-only admin API (Supabase Edge Function) backed by the service role.
-const FN_URL = 'https://mxoklchpsqhkzanaxcxt.supabase.co/functions/v1/admin-api'
+const FN_URL = ADMIN_API_URL
 
 async function accessToken(): Promise<string | null> {
   const { data } = await supabase.auth.getSession()
