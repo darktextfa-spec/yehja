@@ -80,7 +80,7 @@ Migrationهای این شاخه **به همین ترتیب** اعمال می‌�
 | 7 | `20261229210000_coupon_check_rate_limit.sql` | جدول جدید `yehja_rate_limits` + دو تابع **AUDIT-02**: `yehja_rate_check_and_incr(text, integer, integer)` (پنجرهٔ ثابت + شمارش اتمیک زیر `FOR UPDATE`) و `yehja_rate_outcome(text, boolean, integer, integer)` (موفقیت fail_count را صفر می‌کند؛ شکست +۱؛ رسیدن به سقف ⇒ قفل زمانی). هر دو `SECURITY INVOKER`، `EXECUTE` فقط برای `service_role` | مستقل؛ هیچ وابستگی به migrationهای قبلی ندارد؛ داده‌ای حذف/بازنویسی نمی‌شود؛ `CREATE TABLE IF NOT EXISTS` |
 | 8 | `20261229211000_ticket_append_reply.sql` | RPC **AUDIT-03**: `yehja_ticket_append_reply(p_ticket_id text, p_body text, p_actor_user_id text, p_is_admin boolean, p_client_ref text DEFAULT NULL)` — افزودن پاسخ به آرایهٔ `data.replies` به‌صورت اتمیک زیر `SELECT … FOR UPDATE`؛ خطاهای `P0020` (تیکت یافت نشد / برای کاربر، وجود تیکت افشا نمی‌شود)، `P0021` (ردِ مالکیت — فقط برای مسیر ادمین‌نا‌معتبر؛ عملاً رخ نمی‌دهد چون ادمین مس مجاز است)، `P0022` (تیکت بسته)، `P0023` (دادهٔ `replies` خراب)؛ اعتبارسنجی `p_body` (۱..۵۰۰۰ نویسه پس از trim) و `p_client_ref` (الگوی `^[A-Za-z0-9_-]{1,64}$`) با `22023`؛ پاسخ تکراری همان `clientRef` ⇒ `deduplicated:true` بدون افزودن پاسخ؛ `status`: کاربر ⇒ `open`، ادمین ⇒ `answered`؛ `SECURITY INVOKER`، `search_path=''`، `EXECUTE` فقط `service_role` | بعد از migration شمارهٔ ۳ (همان جدول `yehja_tickets` را با `ticket_number`/`status` مصرف می‌کند)؛ هیچ داده‌ای حذف/بازنویسی نمی‌شود |
 | 9 | `20261229212000_abandoned_cart_claim.sql` | RPC **AUDIT-04**: `yehja_claim_abandoned_carts(p_worker text, p_limit integer, p_ttl_seconds integer, p_ids text[] DEFAULT NULL)` — claim اتمیک با `FOR UPDATE SKIP LOCKED` و TTL (`claimed_by`/`claim_expires_at` روی جدول)؛ واجد شرایط بودن (status=active، `item_count>0`، `notify_count<3`، `last_seen_at` قدیمی‌تر از ۲ ساعت، و `notified_at` حداقل ۷ روز قبل یا NULL) **داخل تابع** بررسی می‌شود؛ `CREATE TABLE IF NOT EXISTS public.yehja_abandoned_carts` فقط برای محیط تازه/محلی؛ `SECURITY INVOKER`، `search_path=''`، `EXECUTE` فقط `service_role` | مستقل؛ به جدول `yehja_abandoned_carts` تکیه می‌کند (روی مقصد زنده جدول موجود است — پیش‌بررسی ۶ آن را تأیید می‌کند)؛ داده‌ای حذف نمی‌شود؛ ستون‌های جدید `claimed_by`/`claim_expires_at` در صورت نبود افزوده می‌شوند |
-| 10 | `20261230100000_abandoned_cart_coupon_issue_unique.sql` | **AUDIT-04 نهایی**: partial UNIQUE INDEX روی `(data->>'issuedCartId')` فقط برای `issuedFor='abandoned_cart'` (+`issuedCartId` غیرNULL) | فقط فایل آمادهٔ بازبینی؛ **اجرا نشده**؛ به `yehja_coupons` هیچ ستون/تغییر داده‌ای نمی‌دهد؛ rollback = `DROP INDEX` |
+| 10 | `20261230100000_abandoned_cart_coupon_issue_unique.sql` | **AUDIT-04 نهایی**: partial UNIQUE INDEX روی `(data->>'issuedCartId')` فقط برای `issuedFor='abandoned_cart'` (+`issuedCartId` غیرNULL) | فقط فایل آمادهٔ بازبینی؛ **اجرا نشده**؛ به `yehja_coupons` هیچ ستون/تغییر داده‌ای نمی‌دهد؛ rollback = `DROP INDEX`؛ **پیش‌بررسی اجباری قبل از اعمال: کوئری تکراری `issuedCartId` در بخش ۶الف باید صفر ردیف بدهد؛ حتی یک ردیف ⇒ توقف اجرای migration** |
 
 **رفتار ارسال سبد رهاشده (AUDIT-04، دقیق و صریح):**
 
@@ -408,7 +408,19 @@ ORDER BY ordinal_position;                                            -- presenc
 -- RPCهای جدید نباید قبل از deploy وجود داشته باشند (اگر داشته باشند، push با خطای «duplicate» متوقف می‌شود — تصمیم با مالک)
 SELECT proname FROM pg_proc
 WHERE proname IN ('yehja_rate_check_and_incr', 'yehja_rate_outcome', 'yehja_ticket_append_reply', 'yehja_claim_abandoned_carts');  -- انتظار: ۰ ردیف
+
+-- پیش‌بررسی migration ۱۰ (partial UNIQUE INDEX روی issuedCartId): هیچ issuedCartId نباید تکراری باشد
+-- (کوپن‌های legacy بدون issuedCartId در data عمداً پوشش داده نمی‌شوند؛ این کوئری فقط صدورهای گره‌خورده را می‌شمارد)
+SELECT data->>'issuedCartId' AS cart_id,
+       COUNT(*) AS duplicate_count
+FROM public.yehja_coupons
+WHERE data->>'issuedFor' = 'abandoned_cart'
+  AND NULLIF(data->>'issuedCartId', '') IS NOT NULL
+GROUP BY data->>'issuedCartId'
+HAVING COUNT(*) > 1;   -- انتظار: ۰ ردیف
 ```
+
+**قاعدهٔ توقف migration ۱۰ (اجباری):** اگر کوئری بالا حتی یک ردیف برگرداند، اعمال migration ۱۰ باید **متوقف** شود و تکراری‌ها فقط به‌صورت دستی و با تصمیم مالک بررسی شوند (مثلاً «کدام کوپن کدام سبد صادر شده و آیا مصرف شده؟»). هیچ `DELETE`/`UPDATE` خودکاری نباید انجام شود؛ هیچ داده‌ای نباید حذف/بازنویسی شود؛ حتی اگر تکراری‌ها «بی‌خطر» به‌نظر برسند، index ساخته نمی‌شود تا تصمیم صریح ثبت شود. اگر صفر ردیف برگردد، اعمال migration ۱۰ از نظر داده‌ای بی‌خطر است (جز ساخت index، هیچ تغییری ایجاد نمی‌شود).
 
 ## ۹. Rollback / Forward-fix و محدودیت‌های Migration
 
