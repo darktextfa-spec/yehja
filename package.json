@@ -10,6 +10,7 @@
     "test": "deno test --allow-env --allow-net --allow-read supabase/tests/",
     "test:admin-api": "deno test --allow-env --allow-net supabase/tests/admin_api_place_order_test.ts",
     "test:coupon-audience": "node supabase/tests/quote_coupon_phone_audience_local.mjs",
+    "test:abandoned-coupon-unique": "node supabase/tests/abandoned_cart_coupon_unique_local.mjs",
     "check:env": "node scripts/check-public-env.mjs"
   },
   "dependencies": {

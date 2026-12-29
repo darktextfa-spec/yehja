@@ -524,13 +524,27 @@ async function sendKaveNegar(phone: string, message: string, event: string): Pro
   return outcome
 }
 
+// FNV-1a ۳۲بیتی — فقط برای ساخت شناسهٔ قطعیِ کوپن سبد رهاشده (بدون دادهٔ حساس)
+function fnv1aHex(input: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return (h >>> 0).toString(16).padStart(8, '0')
+}
+
 // ارسال یادآوری سبد رهاشده (ایمیل + پیامک) همراه با کوپن اختصاصی یک‌بارمصرف؛ نتیجهٔ هر مورد مستقل ثبت می‌شود
 // ---------- AUDIT-04: claim-then-send ----------
 // هیچ ارسال/کوپنی بدون claim اتمیک در دیتابیس انجام نمی‌شود. دو worker هرگز یک سبد را claim نمی‌کنند
 // (FOR UPDATE SKIP LOCKED در yehja_claim_abandoned_carts). claim با TTL (پیش‌فرض ۱۵ دقیقه) منقضی می‌شود،
 // پس crash worker → سبد خودبه‌خود قابل بازیابی است. پس از claim:
 //   ۱) اگر قبلاً (اجرای قبلیِ crashشده) کوپن ساخته و روی سبد ذخیره شده باشد همان استفاده می‌شود — کوپن تکراری ساخته نمی‌شود؛
-//   ۲) وگرنه کوپن ساخته و «پیش از ارسال» روی سبد ذخیره می‌شود (بازیابی crash بدون کوپن تکراری)؛
+//   ۲) وگرنه کوپن با شناسهٔ قطعی و گره cart↔coupon ساخته و «پیش از ارسال» روی سبد ذخیره می‌شود؛
+//      اگر crash بین ساخت کوپن و ذخیره رخ داد، اجرای مجدد کوپن قبلی را از روی issuedCartId پیدا و reuse می‌کند؛
+//      persist فقط با CAS روی claimed_by و با تأییدِ دقیقاً یک ردیفِ تغییرکرده انجام می‌شود؛
+//      صفر ردیف ⇒ claim از دست رفته ⇒ NO RELEASE، NO SEND، ثبت security_event؛
+//      و درست پیش از ارسال یک revalidation خواندنیِ مالکیت انجام می‌شود (NO SEND اگر claim از دست رفته)؛
 //   ۳) ارسال ایمیل/پیامک؛ سپس finalize با شرط مالکیت claim (claimed_by=<worker>) — compare-and-set؛
 //      اگر کارگر دیگری سبد را بازیابی کرده بود، این worker چیزی نمی‌نویسد و sent حساب نمی‌کند؛
 //   ۴) هر دو کانال شکست خوردند ⇒ notified_at هرگز تنظیم نمی‌شود؛ claim با CAS آزاد (claimed_by=<worker>) و notify_count+1؛
@@ -570,6 +584,21 @@ async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?
     }
     return true
   }
+  // persist کد کوپن روی سبد با CAS روی claimed_by + الزامِ دقیقاً یک ردیف — 'persisted' | 'zero_rows' | 'http_failed'
+  const persistCouponCode = async (cartId: string, code: string): Promise<'persisted' | 'zero_rows' | 'http_failed'> => {
+    const res = await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker), {
+      method: 'PATCH',
+      body: JSON.stringify({ coupon_code: code, updated_at: nowIso() }),
+      headers: { Prefer: 'return=representation' },
+    }).catch(() => null)
+    if (!res || !res.ok) return 'http_failed'
+    const rows = await res.json().catch(() => [])
+    return Array.isArray(rows) && rows.length === 1 ? 'persisted' : 'zero_rows'
+  }
+  // ثبت امنِ از دست رفتن claim پیش از ارسال — هرگز شامل PII نمی‌شود؛ claim کارگر دیگر دست‌نخورده می‌ماند
+  const logClaimLostBeforeSend = async (cartId: string, why: string): Promise<void> => {
+    try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'abandoned_cart_claim_lost_before_send', severity: 'high', details: 'cart ' + cartId + ' — ' + why + '; no email/SMS was sent; claim (if any) expires by TTL' }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+  }
   const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   let sent = 0
   let failed = 0
@@ -577,33 +606,86 @@ async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?
     const notifyCount = Number(cart.notify_count) || 0
     const cartId = String(cart.id)
     // ۱) کوپن: reuse کد ذخیره‌شده (بازیابی crash) یا ساخت و ذخیرهٔ آن پیش از ارسال
+    //    ارتباط پایدار cart↔coupon: شناسهٔ قطعیِ مشتق از cartId + data.issuedCartId (هردو قابل بازبینی)؛
+    //    بعد از crash، اجرا مجدد کوپن قبلی را می‌سازد/پیدا می‌کند و تکراری ایجاد نمی‌کند
+    //    (UNIQUE INDEX جزئی پیشنهادی آمادهٔ بازبینی در migration 20261230100000؛ بدون آن هم این مسیر idempotent-ish است).
     let code = typeof cart.coupon_code === 'string' && cart.coupon_code.trim() ? cart.coupon_code.trim() : null
-    if (!code) {
-      let newCode = 'BACK'
-      for (let i = 0; i < 6; i++) newCode += CODE_ALPHABET.charAt(Math.floor(Math.random() * CODE_ALPHABET.length))
-      code = newCode
-      const expiresAt = new Date(Date.now() + 7 * 86400e3).toISOString()
-      const couponRow = {
-        id: 'cpn-' + crypto.randomUUID().slice(0, 8),
-        code,
-        is_active: true,
-        data: {
-          id: 'cpn-' + code, code, type: 'percent', value: 10, title: 'هدیه بازگشت به سبد',
-          isActive: true, expiresAt, usedCount: 0, usageLimit: 1, minOrderAmount: 0, maxDiscountAmount: 0,
-          audience: 'phone', phones: [cart.phone], maxUsesPerPhone: 1, issuedFor: 'abandoned_cart',
-        },
-      }
-      const cRes = await rest('yehja_coupons', { method: 'POST', body: JSON.stringify(couponRow), headers: { Prefer: 'return=minimal' } })
-      if (!cRes.ok) { failed++; console.error('abandoned coupon create failed', await cRes.text().catch(() => '')); await releaseClaim(cartId, notifyCount); continue }
-      // ذخیرهٔ کد پیش از ارسال؛ اگر این PATCH کامیت نشود claim را آزاد می‌کنیم و ارسال نمی‌کنیم
-      const persistRes = await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker), {
-        method: 'PATCH',
-        body: JSON.stringify({ coupon_code: code, updated_at: nowIso() }),
-        headers: { Prefer: 'return=minimal' },
-      }).catch(() => null)
-      if (!persistRes || !persistRes.ok) { failed++; console.error('abandoned coupon_code persist failed', cartId); await releaseClaim(cartId, notifyCount); continue }
+    const findCartCoupon = async (): Promise<{ code: string } | null> => {
+      const r = await rest('yehja_coupons?select=id,code,data&data->>issuedFor=eq.abandoned_cart&data->>issuedCartId=eq.' + encodeURIComponent(cartId) + '&limit=1').catch(() => null)
+      if (!r || !r.ok) return null
+      const rows = await r.json().catch(() => [])
+      if (!Array.isArray(rows) || rows.length !== 1) return null
+      const row = rows[0] as { id?: unknown; code?: unknown; data?: unknown }
+      const d = row.data && typeof row.data === 'object' && !Array.isArray(row.data) ? row.data as Record<string, unknown> : {}
+      // دفاع در عمق: فقط اگر کوپن صریحاً به همین cart گره خورده باشد reuse می‌شود (هرگز کوپن cart دیگر)
+      if (String(d.issuedCartId ?? '') !== cartId || String(d.issuedFor ?? '') !== 'abandoned_cart') return null
+      const c = String(row.code ?? '').trim()
+      return c ? { code: c } : null
     }
-    // ۲) ارسال
+    const cartKey = fnv1aHex(cartId)
+    const cartSafe = cartId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60)
+    const deterministicCouponId = 'cpn-ac-' + cartSafe + '-' + cartKey
+    if (!code) {
+      const existing = await findCartCoupon()
+      if (existing) {
+        code = existing.code // بازیابی crash: همان کوپن قبلی؛ هرگز کد جدید ساخته نمی‌شود
+      } else {
+        let newCode = 'BACK'
+        for (let i = 0; i < 6; i++) newCode += CODE_ALPHABET.charAt(Math.floor(Math.random() * CODE_ALPHABET.length))
+        const expiresAt = new Date(Date.now() + 7 * 86400e3).toISOString()
+        const couponRow = {
+          id: deterministicCouponId,
+          code: newCode,
+          is_active: true,
+          data: {
+            id: 'cpn-' + newCode, code: newCode, type: 'percent', value: 10, title: 'هدیه بازگشت به سبد',
+            isActive: true, expiresAt, usedCount: 0, usageLimit: 1, minOrderAmount: 0, maxDiscountAmount: 0,
+            audience: 'phone', phones: [cart.phone], maxUsesPerPhone: 1, issuedFor: 'abandoned_cart', issuedCartId: cartId,
+          },
+        }
+        const cRes = await rest('yehja_coupons', { method: 'POST', body: JSON.stringify(couponRow), headers: { Prefer: 'return=minimal' } }).catch(() => null)
+        if (cRes && cRes.ok) {
+          code = newCode // کوپن با گره cart↔coupon ساخته شد
+        } else {
+          // تعارض احتمالی (شناسه تکراری) ⇒ یک‌بار دیگر reuse را تلاش کن؛ در غیر این صورت شکست کنترل‌شده
+          const conflict = cRes ? (cRes.status === 409 || (await cRes.text().catch(() => '')).includes('23505')) : false
+          const recovered = conflict ? await findCartCoupon() : null
+          if (recovered) {
+            code = recovered.code
+          } else {
+            failed++
+            console.error('abandoned coupon create failed', cRes ? cRes.status : 'network')
+            await releaseClaim(cartId, notifyCount)
+            continue
+          }
+        }
+      }
+      // ذخیرهٔ coupon_code روی سبد — CAS روی claimed_by؛ تعداد ردیف‌های تغییرکرده دقیقاً ۱ باشد
+      const persistStatus = await persistCouponCode(cartId, code)
+      if (persistStatus === 'zero_rows') {
+        // HTTP موفق با صفر ردیف ⇒ claim مالِ ما نیست؛ به هیچ ردیفی دست نمی‌زنیم؛ هیچ ارسالی هم نمی‌شود
+        failed++
+        console.error('abandoned coupon_code persist matched 0 rows — claim lost', cartId)
+        await logClaimLostBeforeSend(cartId, 'persist matched 0 rows')
+        continue
+      }
+      if (persistStatus === 'http_failed') {
+        failed++
+        console.error('abandoned coupon_code persist http failure', cartId)
+        await releaseClaim(cartId, notifyCount)
+        continue
+      }
+    }
+    // ۲) بازبینی نهاییِ مالکیت claim درست پیش از ارسال — اگر claim از دست رفته باشد هیچ ایمیل/SMS ارسال نمی‌شود
+    const ownRes = await rest('yehja_abandoned_carts?select=id&id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker) + '&limit=1').catch(() => null)
+    const ownRows = ownRes && ownRes.ok ? await ownRes.json().catch(() => []) : []
+    if (!Array.isArray(ownRows) || ownRows.length !== 1) {
+      failed++
+      console.error('abandoned claim lost before send', cartId)
+      await logClaimLostBeforeSend(cartId, 'claim revalidation before send failed')
+      continue
+    }
+    // ۳) ارسال
     const link = 'https://yehja.ir/checkout?restore=1'
     const sub = Number(cart.subtotal ?? 0) || 0
     const itemCount = Array.isArray(cart.items) ? (cart.items as unknown[]).length : 0

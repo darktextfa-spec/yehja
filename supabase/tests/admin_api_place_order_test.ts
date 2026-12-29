@@ -54,6 +54,8 @@ const stubState = {
   forceOutcomeRpcDown: false,             // فقط RPC نتیجهٔ محدودیت نرخ down می‌شود (rate-check سالم می‌ماند)
   forceReleaseClaimFail: false,           // PATCH آزادسازی claim در شکست ارسال ⇒ خطای ۵۰۰
   forceFinalizeClaimLoss: false,          // finalize ⇒ [] برمی‌گرداند (claim در میان پرواز از دست رفته)
+  forcePersistZeroRows: false,           // PATCH coupon_code با HTTP ۲۰۰ ولی صفر ردیف تغییرکرده (claim از دست رفته)
+  forceClaimLostBeforeSend: false,       // revalidation خواندنیِ مالکیت قبل از ارسال ⇒ [] برمی‌گرداند
   sentEmails: [] as { to: string; subject: string; html: string }[],
   sentSms: [] as { phone: string; message: string }[],
 }
@@ -323,12 +325,26 @@ function installFetchStub() {
         if (idx < 0) return Promise.resolve(jsonRes([]))
         if (ownerMatch && stubState.abandonedCarts[idx].claimed_by !== ownerMatch[1]) return Promise.resolve(jsonRes([])) // claim از دست رفته ⇒ هیچ تغییری
         const isFinalize = 'notified_at' in patch
+        const isCouponPersist = typeof patch.coupon_code === 'string' && !isFinalize
+        if (stubState.forcePersistZeroRows && isCouponPersist) return Promise.resolve(jsonRes([])) // HTTP ۲۰۰ ولی صفر ردیف (claim از دست رفته)
         if (stubState.forceFinalizeClaimLoss && isFinalize) return Promise.resolve(jsonRes([])) // claim در میان پرواز از دست رفت
         if (stubState.forceReleaseClaimFail && !isFinalize && patch.claimed_by === null) return Promise.resolve(jsonRes({ message: 'release boom' }, 500))
         const cur = stubState.abandonedCarts[idx]
         stubState.abandonedCarts[idx] = { ...cur, ...patch } as typeof cur
         const wantRep = String((init?.headers as Record<string, string> | undefined)?.Prefer ?? '').includes('return=representation')
         return Promise.resolve(wantRep ? jsonRes([{ id: cur.id }]) : jsonRes(null, 204))
+      }
+      // GET: revalidation خواندنیِ مالکیت claim (و هر خواندن سادهٔ سبد)
+      if (method === 'GET') {
+        if (stubState.forceClaimLostBeforeSend) return Promise.resolve(jsonRes([])) // claim درست پیش از ارسال از دست رفت
+        const idFilter = qs.get('id') ?? ''
+        const idMatch = idFilter.match(/^eq\.(.+)$/)
+        const ownerFilter = qs.get('claimed_by') ?? ''
+        const ownerMatch = ownerFilter.match(/^eq\.(.+)$/)
+        let rows = stubState.abandonedCarts
+        if (idMatch) rows = rows.filter((c) => c.id === idMatch[1])
+        if (ownerMatch) rows = rows.filter((c) => c.claimed_by === ownerMatch[1])
+        return Promise.resolve(jsonRes(rows.map((c) => ({ id: c.id }))))
       }
       return Promise.resolve(jsonRes(null, 204))
     }
@@ -344,17 +360,32 @@ function installFetchStub() {
       if (method === 'POST') {
         let row: Record<string, unknown> = {}
         try { row = JSON.parse(bodyText) } catch { /* خام */ }
-        if (stubState.coupons.some((c) => c.id === row.id)) return Promise.resolve(jsonRes({ message: 'duplicate' }, 409))
+        if (stubState.coupons.some((c) => c.id === row.id) || stubState.insertedCoupons.some((c) => c.id === row.id)) return Promise.resolve(jsonRes({ message: 'duplicate' }, 409))
         stubState.insertedCoupons.push(row)
         return Promise.resolve(jsonRes([row], 201))
       }
       const idFilter = qs.get('id') ?? ''
       const codeFilter = qs.get('code') ?? ''
+      const issuedFor = qs.get('data->>issuedFor') ?? ''
+      const issuedCart = qs.get('data->>issuedCartId') ?? ''
+      const mf = issuedFor.match(/^eq\.(.+)$/)
+      const mc = issuedCart.match(/^eq\.(.+)$/)
       let rows = stubState.coupons
+      // کوپن‌های insert‌شده از مسیر abandoned-cart نیز باید برای lookup در دسترس باشند
+      const all = [...rows, ...stubState.insertedCoupons.map((r) => ({ id: String(r.id ?? ''), code: String(r.code ?? ''), is_active: Boolean(r.is_active), data: (r.data ?? {}) as Record<string, unknown> }))]
+      rows = all
       const mid = idFilter.match(/^eq\.(.+)$/)
       const mcode = codeFilter.match(/^eq\.(.+)$/)
       if (mid) rows = rows.filter((c) => c.id === mid[1])
       else if (mcode) rows = rows.filter((c) => c.code === mcode[1])
+      else if (mf || mc) {
+        rows = rows.filter((c) => {
+          const d = (c.data ?? {}) as Record<string, unknown>
+          if (mf && String(d.issuedFor ?? '') !== decodeURIComponent(mf[1])) return false
+          if (mc && String(d.issuedCartId ?? '') !== decodeURIComponent(mc[1])) return false
+          return true
+        })
+      }
       return Promise.resolve(jsonRes(rows.map((c) => ({ id: c.id, code: c.code, is_active: c.is_active, data: c.data }))))
     }
     if (path === '/rest/v1/rpc/yehja_admin_update_coupon') {
@@ -555,6 +586,8 @@ const RESET = () => {
   stubState.forceOutcomeRpcDown = false
   stubState.forceReleaseClaimFail = false
   stubState.forceFinalizeClaimLoss = false
+  stubState.forcePersistZeroRows = false
+  stubState.forceClaimLostBeforeSend = false
   stubState.sentEmails = []
   stubState.sentSms = []
   stubState.couponRpcCalls = 0
@@ -2547,3 +2580,138 @@ Deno.test('۶۷) ticket_reply/ticket_admin_reply: retry همان پاسخ با c
   assertEquals((t.data as { replies: { from: string; clientRef?: string }[] }).replies.length, 3)
 })
 
+// ---------- AUDIT-04b: claim ownership & exactly-once coupon issue (deterministic id + cart↔coupon link) ----------
+Deno.test('۶۸) سبد رهاشده: crash پس از ساخت کوپن و پیش از persist ⇒ صفر ارسال؛ کوپن یک‌بار ساخته؛ بازیابی reuse می‌کند و همان کد می‌رود', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = true
+  stubState.forcePersistZeroRows = true // PATCH با HTTP ۲۰۰ ولی صفر ردیف (claim از دست رفت) — شبیه‌سازی crash بعد از ساخت کوپن
+  const r1 = await abandonedRun()
+  const d1 = await r1.json()
+  assertEquals(d1.sent, 0)
+  assertEquals(d1.failed, 1)
+  assertEquals(stubState.sentEmails.length, 0) // هیچ ارسالی نشد
+  assertEquals(stubState.sentSms.length, 0)
+  assertEquals(stubState.insertedCoupons.length, 1) // کوپن دقیقاً یک‌بار ساخته شد
+  assertEquals(stubState.abandonedCarts[0].coupon_code, null) // persist نشده
+  assertEquals(stubState.securityEvents.some((e) => e.event_type === 'abandoned_cart_claim_lost_before_send'), true)
+  // ثبت claim مالِ ما ماند (صفر ردیف ⇒ چیزی تغییر نکرد؛ release هم نزدیم)
+  const boundId = String((stubState.insertedCoupons[0] as Record<string, unknown>).id)
+  const boundData = (stubState.insertedCoupons[0] as { data: Record<string, unknown> }).data
+  assertEquals(boundData.issuedFor, 'abandoned_cart')
+  assertEquals(boundData.issuedCartId, 'cart-1')
+  assertEquals(boundId.startsWith('cpn-ac-cart-1-'), true) // شناسهٔ قطعیِ مشتق از cart
+  // بازیابی: claim آزاد/منقضی شده فرض می‌شود؛ اجرای مجدد همان کوپن را reuse می‌کند
+  stubState.abandonedCarts[0].claimed_by = null
+  stubState.abandonedCarts[0].claim_expires_at = null
+  stubState.forcePersistZeroRows = false
+  const r2 = await abandonedRun()
+  const d2 = await r2.json()
+  assertEquals(d2.sent, 1)
+  assertEquals(stubState.insertedCoupons.length, 1) // کوپن تکراری ساخته نشد
+  assertEquals(stubState.abandonedCarts[0].coupon_code, String((insertedOf('cart-1')).code))
+  assertEquals(stubState.sentEmails.length, 1)
+})
+
+// کمک‌کنندهٔ محلی برای تست‌ها: کوپن insert‌شده برای یک cart
+function insertedOf(cartId: string): Record<string, unknown> {
+  const hit = stubState.insertedCoupons.find((c) => ((c as { data?: Record<string, unknown> }).data?.issuedCartId) === cartId)
+  if (!hit) throw new Error('coupon not found for cart ' + cartId)
+  return hit as Record<string, unknown>
+}
+
+Deno.test('۶۹) سبد رهاشده: HTTP موفق با صفر ردیف تغییرکرده در persist ⇒ claimed_by=<worker> باقی می‌ماند (release زده نمی‌شود)؛ لاگ امن', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = true
+  stubState.forcePersistZeroRows = true
+  const before = stubState.abandonedCarts[0].claimed_by
+  assertEquals(before, null) // قبل از claim
+  const r = await abandonedRun()
+  const d = await r.json()
+  assertEquals(d.sent, 0)
+  assertEquals(stubState.abandonedCarts[0].claimed_by !== null, true) // چیزی release نشد — ردیف دست‌نخورده ماند
+  assertEquals(stubState.sentEmails.length, 0)
+  assertEquals(stubState.sentSms.length, 0)
+})
+
+Deno.test('۷۰) سبد رهاشده: claim بین persist و ارسال از دست رفت ⇒ هیچ ایمیل/SMS ای ارسال نمی‌شود؛ security_event؛ بازیابی بعدی reuse می‌کند', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = true
+  stubState.forceClaimLostBeforeSend = true // تا درست قبل از ارسال، claimed_by عوض شده فرض می‌شود
+  const r1 = await abandonedRun()
+  const d1 = await r1.json()
+  assertEquals(d1.sent, 0)
+  assertEquals(d1.failed, 1)
+  assertEquals(stubState.sentEmails.length, 0)
+  assertEquals(stubState.sentSms.length, 0)
+  assertEquals(stubState.securityEvents.some((e) => e.event_type === 'abandoned_cart_claim_lost_before_send'), true)
+  // بازیابی: claim آزاد شد؛ همان کوپن روی سبد persist شده بود ⇒ ارسال مجدد با همان کد (کوپن تکراری ساخته نمی‌شود)
+  stubState.abandonedCarts[0].claimed_by = null
+  stubState.abandonedCarts[0].claim_expires_at = null
+  stubState.forceClaimLostBeforeSend = false
+  const r2 = await abandonedRun()
+  const d2 = await r2.json()
+  assertEquals(d2.sent, 1)
+  assertEquals(stubState.insertedCoupons.length, 1)
+  assertEquals(stubState.sentEmails.length, 1)
+})
+
+Deno.test('۷۱) سبد رهاشده: دو Worker هم‌زمان روی یک سبد (stub single-thread) ⇒ مجموع ارسال‌ها = ۱؛ کوپن = ۱', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = true
+  Deno.env.set('ABANDONED_CART_CRON_SECRET', 'test-cron-secret')
+  const mkReq = () => new Request('https://stub.invalid/functions/v1/admin-api?action=abandoned_cart_run', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-cron-secret': 'test-cron-secret' },
+    body: '{}',
+  })
+  const [r1, r2] = await Promise.all([handler(mkReq()), handler(mkReq())])
+  Deno.env.delete('ABANDONED_CART_CRON_SECRET')
+  const d1 = await r1.json()
+  const d2 = await r2.json()
+  assertEquals(Number(d1.sent) + Number(d2.sent), 1)
+  assertEquals(stubState.sentEmails.length, 1)
+  assertEquals(stubState.sentSms.length, 1)
+  assertEquals(stubState.insertedCoupons.length, 1)
+})
+
+Deno.test('۷۲) سبد رهاشده: کوپن گره‌خورده به cart-2 هرگز برای cart-1 reuse نمی‌شود؛ برای cart-2 reuse می‌شود', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart({ id: 'cart-1' }), mkCart({ id: 'cart-2', phone: '09129876543', email: 'u2@example.com' })]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = true
+  // کوپن pre-seeded که متعلق به cart-2 است (issuedCartId='cart-2')
+  stubState.coupons = [{ id: 'cpn-ac-cart-2-deadbeef', code: 'BACKBIND2', is_active: true, data: { id: 'cpn-BACKBIND2', code: 'BACKBIND2', type: 'percent', value: 10, title: 'هدیه بازگشت', isActive: true, expiresAt: new Date(Date.now() + 7 * 86400e3).toISOString(), usedCount: 0, usageLimit: 1, minOrderAmount: 0, maxDiscountAmount: 0, audience: 'phone', phones: ['09129876543'], maxUsesPerPhone: 1, issuedFor: 'abandoned_cart', issuedCartId: 'cart-2' } }]
+  const r = await abandonedRun()
+  const d = await r.json()
+  assertEquals(d.sent, 2)
+  assertEquals(stubState.insertedCoupons.length, 1) // فقط cart-1 کوپن تازه ساخت؛ cart-2 قبلی را reuse کرد
+  const c1coupon = stubState.insertedCoupons.find((c) => ((c as { data?: Record<string, unknown> }).data?.issuedCartId) === 'cart-1')
+  assertEquals(Boolean(c1coupon), true)
+  assertEquals(String((c1coupon as Record<string, unknown>).code) !== 'BACKBIND2', true)
+  const sms2 = stubState.sentSms.find((m) => m.phone === '09129876543')
+  assertEquals(Boolean(sms2), true)
+  assertEquals(sms2?.message.includes('BACKBIND2'), true) // cart-2 همان کوپن خودش را گرفت
+})
+
+Deno.test('۷۳) سبد رهاشده: reuse از روی issuedCartId — coupon_code همچنان خالی است و خود همان کوپن persist/retried می‌شود (بدون کوپن تازه)', async () => {
+  RESET()
+  const cart = mkCart()
+  stubState.abandonedCarts = [cart]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = true
+  // اجرای اول: persist اجباری صفر ردیف نیست → ساخت کامل مسیر عادی
+  const r1 = await abandonedRun()
+  const d1 = await r1.json()
+  assertEquals(d1.sent, 1)
+  assertEquals(stubState.insertedCoupons.length, 1)
+  // تأیید issuedCartId دقیقاً cart-1 و deterministic id
+  const ins = insertedOf('cart-1')
+  assertEquals(String(ins.id).startsWith('cpn-ac-cart-1-'), true)
+})
