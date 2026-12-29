@@ -177,6 +177,21 @@
 
 ---
 
+## ۰Quater/الف) تلاش اجرایی Dump/Restore (2026-12-29 ~21:1x UTC) — **متوقف در گیت اعتبارنامه**
+
+> لاگ واقعی تلاش — نه موفقیت. هیچ dump/restore/migration اجرا نشد؛ Production دست‌نخورده ماند؛ هیچ V-checkی PASS اعلام نمی‌شود (همه BLOCKED).
+
+- **هویت دوباره تأیید شد:** source `mxok…cxt` (us-east-2، ACTIVE_HEALTHY) · destination `cmxl…sib` (eu-west-1، ACTIVE_HEALTHY پس از پاک‌سازی) — تمایز قطعی؛ فقط‌خواندنی.
+- **ابزار:** pg_dump/pg_restore/psql **17.12** (هم‌خوان با PG هر دو پروژه) · gpg 2.4.7 · openssl 3.5.10 · دیسک کافی (~18GB) · **docker: MISSING**.
+- **شبکه (no-auth probe):** db میزبان‌ها فقط IPv6 و از این sandbox unreachable؛ Session pooler IPv4: us-east-2:5432 و eu-west-1:5432 هر دو **reachable** — مسیر بالقوهٔ standard PG.
+- **بلوکر اصلی:** اعتبارنامهٔ DB (پسورد) Production و Staging وجود ندارد/قابل استخراج نیست (Secretهای connector masked؛ workspace بدون پسورد؛ CONNECTIONS.md فاقد credential). طبق گیت توقف مأموریت ⇒ **توقف در همین‌جا**.
+- **تصمیم مسیریابی (direct-to-disposable-staging vs owner-runs vs pause) بدون پاسخ ماند** (مالک سوال‌ها را رد/skip کرد) ⇒ هیچ مسیری اجرا نشد.
+- **وضعیت V-1..V-13 / ACL gate:** BLOCKED (چیزی restore نشده). **Migrations 1–9: اجرا نشد (مجاز نیست). Migration 10: همچنان ممنوع.**
+- **Production:** هیچ SQL تغییردهنده/migration/secret/Edge/Auth changes — صفر؛ فقط health فقط‌خواندنی (همه سرویس‌ها سالم، بدون تغییر قابل مشاهده).
+- **جزئیات و اقدام‌های مالک:** پیوست الف `docs/STAGING_RESTORE_RUNBOOK.md` — ساخت دو فایل پسورد mode-600 (`prod-db.pass`, `staging-db.pass`)، تأیید مسیر restore (session pooler مستقیم روی استیجِ disposable یا اجرای owner)، پنجرهٔ off-peak.
+
+---
+
 ## ۱۰) حکم نهایی پس از پاک‌سازی
 
 ## **READY FOR REHEARSAL PREPARATION — محیط استیج «پایهٔ صفر تمیز» است**

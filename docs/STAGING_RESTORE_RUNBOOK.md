@@ -332,3 +332,36 @@ npx supabase --version
 ---
 
 **وضعیت: هیچ‌کدام اجرا نشده؛ G2/G3 BLOCKED؛ Migration ۱۰ ممنوع؛ این سند فقط دستورالعمل است و هیچ عملیات واقعی تولید نمی‌کند.**
+
+---
+
+## پیوست الف — لاگ تلاش اجرایی Dump/Restore (2026-12-29 21:1x UTC) — **متوقف شد در گیت اعتبارنامه**
+
+> نوع: لاگ واقعیِ تلاشِ اجرایی — نه موفقیت. هیچ dump/restore انجام نشد؛ هیچ داده‌ای از Production خارج نشد؛ Production دست‌نخورده باقی ماند.
+
+### هویت (دوباره‌تأیید 2026-12-29 ~21:0x UTC)
+- Production source: `mxoklchpsqhkzanaxcxt` — us-east-2 — ACTIVE_HEALTHY (فقط‌خواندنی) — ref کامل ثبت شد و ماسک‌ها برای مستندات رعایت می‌شود.
+- Staging destination: `cmxlepeywtauyvvcksib` — eu-west-1 — ACTIVE_HEALTHY — پس از پاک‌سازی disposable (۰ شیء/تاریخچهٔ اپلیکیشن).
+
+### ابزار و نسخه‌ها
+- pg_dump / pg_restore / psql: **17.12 (Debian 17.12-0+deb13u1)** — هم‌خوان با PG اصلی هر دو پروژه (17.12 GA) ✔
+- gpg 2.4.7 ✔ · openssl 3.5.10 ✔ · فضای دیسک /home/user: ~18GB آزاد · /tmp: ~989MB · **docker: MISSING** (scratch ایزولهٔ Runbook قابل اجرا نیست)
+
+### شبکه (فقط probe؛ بدون هیچ احراز هویتی)
+- `db.mxoklchpsqhkzanaxcxt.supabase.co` و `db.cmxlepeywtauyvvcksib.supabase.co` ⇒ **فقط IPv6**؛ از این sandbox: `Network is unreachable` ⇒ اتصال مستقیم dump غیرممکن.
+- Session pooler (aws-0-us-east-2.pooler.supabase.com:5432 / aws-0-eu-west-1.pooler.supabase.com:5432) ⇒ tcp/5432 **reachable** (IPv4) — مسیر بالقوهٔ standard PostgreSQL برای pg_dump/pg_restore در Session mode.
+
+### گیت‌های پیش از Dump — نتیجه
+- هویت دو پروژه ✔ · سازگاری نسخه‌ها ✔ · کانال انتقال: جلسهٔ pooler در دسترس است ✔ (با پسورد) · **اعتبارنامهٔ دیتابیس Production: موجود نیست** ✘ — `list_secrets` مقادیر را mask/hash می‌کند (قابل استخراج نیست)؛ هیچ `.env`/پسورد/URL در workspace نیست (بررسی‌شده)؛ `CONNECTIONS.md` هیچ credential ای ندارد.
+- طبق گیت توقف مأموریت («اگر امکان dump بدون تغییر Production قابل اثبات نیست، متوقف شو»): **توقف**. هیچ دستور dump/restore اجرا نشد.
+- مالک سوالات مسیریابی را بدون پاسخ گذاشت (رد شد/skip) ⇒ هیچ مسیری (direct-to-disposable-staging یا owner-runs) تأیید نشد و **داکر absent** است ⇒ هیچ restoreای شروع نشد.
+
+### آنچه انجام نشد (و نباید به‌عنوان «انجام‌شده» ادعا شود)
+Dump · انتقال · restore · V-1..V-13 · ACL gate · migrationهای 1–9 · هر تنظیم auth/secret/Edge · هر تغییر Production — **صفر اجرا شد.**
+
+### اقدام‌های دقیق مالک برای ادامه (به‌ترتیب)
+1. Providing پایگاه‌رمز: دو فایل mode-600 خارج از git بساز — `/home/user/uploads/prod-db.pass` و `/home/user/uploads/staging-db.pass` (فقط پسورد DB؛ نه service_role). من آن‌ها را فقط به‌عنوان `PGPASSWORD` برای pg_dump/pg_restore استفاده می‌کنم، هرگز echo/commit نمی‌کنم، بعد از تأیید restore با shred حذف می‌کنم.
+2. تأیید صریح مسیر restore: مستقیم روی استیجِ disposable از طریق session pooler (`aws-0-eu-west-1.pooler.supabase.com:5432`) — یا اجرای dump/restore توسط خود مالک (من فقط راستی‌آزمایی می‌کنم).
+3. پنجرهٔ off-peak (Asia/Tehran) برای dump از prod.
+4. تأیید مقصد پس از انجام کار: من post-restore با metadata (list_migrations/health/inventory SQL فقط‌خواندنی روی استیج) شواهد می‌گیرم و فقط پس از PASS کامل V-1..V-13 و ACL gate، migrations ۱ تا ۹ مجاز می‌شوند — Migration ۱۰ همچنان ممنوع تا اثبات مستقل `issuedCartId = 0` روی هر دو محیط.
+5. Production پس از هر مرحله فقط read-only راستی‌آزمایی می‌شود.
