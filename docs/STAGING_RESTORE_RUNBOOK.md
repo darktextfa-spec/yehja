@@ -1,225 +1,334 @@
 # Runbook Staging — بازیابی Backup و اثبات Restore (یه جا) — دستورالعمل اجرایی فقط برای مالک
 
-> **هیچ‌کدام از دستورها در این ریپو/برای این مأموریت اجرا نشده‌اند.** هر دستور «OWNER-GATED» است؛ ترتیب را عوض نکنید؛ هر گام را فقط پس از ثبت شواهد گام قبلی اجرا کنید.
-> مرجع تصمیم و rationale: `G2_G3_BLOCKER_RESOLUTION_PLAN.md` (+ ضمیمهٔ A). این سند همان «پلن» را به **دستورالعمل قابل اجرا** تبدیل می‌کند و تعارضی با آن ندارد.
-> Refها فقط ماسک‌شده: پروداکشن `mxok…cxt` · مقصد استیج (نمونه): `<stage-ref>` · پسوردها/کلیدها **هرگز** در این سند نوشته نمی‌شوند و هرگز نباید commit شوند.
-> تاریخ نگارش: 2026-12-29 · وضعیت گیت‌ها در نگارش: **G2 BLOCKED · G3 BLOCKED · migration ۱۰ = شورون هیچ تا تأیید صریح پیش‌شرط‌هایش**.
+> **هیچ‌کدام از دستورها در این سند اجرا نشده‌اند.** هر دستور «OWNER-GATED» است؛ ترتیب را عوض نکنید؛ هر گام فقط پس از ثبت شواهد گام قبلی اجرا می‌شود.
+> مرجع تصمیم: `G2_G3_BLOCKER_RESOLUTION_PLAN.md` (+ ضمیمهٔ A). این سند نسخهٔ **بازبینی‌شدهٔ فنی** است (2026-12-29، نسخهٔ 2 — اصلاحات A..G مأموریت FINAL TECHNICAL CORRECTION).
+> refها فقط ماسک‌شده: پروداکشن `mxok…cxt` · مقصد استیج (نمونه): `<stage-ref>` · پسورد/کلید/secret **هرگز** در این سند نوشته نمی‌شوند و نباید commit شوند.
+> **G2 و G3 تا تولید شواهد واقعی اجرا همچنان BLOCKED هستند؛ Migration ۱۰ تا تأیید صریح پیش‌شرط‌های خودش ممنوع است؛ این سند هیچ مجوز ضمنی برای هیچ کاری صادر نمی‌کند.**
 
 ---
 
 ## ۰. کنترل‌های پیش‌Restore (چک‌لیست اجباری — پیش از هر دستور)
 
-**هر مورد باید «✔ مستند» یا «توقف مأموریت» شود؛ «فرض می‌کنم» مجاز نیست.**
+**هر مورد باید «✔ مستند» یا «توقف» شود؛ «فرض می‌کنم» مجاز نیست.**
 
-- [ ] **C-01 مقصد مستقل و هویتش تأیید شده**: ref استیج ≠ ref پروداکشن؛ اپراتور آن را در داشبورد (عنوان/Region/ref در URL) تأیید می‌کند و `SELECT current_database(), inet_server_addr(), version();` را **فقط به‌عنوان مشاهده** ثبت می‌کند (IP شناسهٔ پروژه نیست؛ عنوان داشبورد + ref شناسهٔ واقعی است).
-- [ ] **C-02 هیچ کلید/credential پروداکشن در استیج استفاده نمی‌شود**: `SUPABASE_URL`/publishable/service_role استیج **جدا و جدید**؛ پسورد دیتابیس استیج **جدا**؛ secret‌های `admin-api` استیج **mock/جعلی**؛ هیچ secret واقعی (Onboard/Snappay/Digipay/پیامک/ایمیل) در استیج.
-- [ ] **C-03 تمام خروجی‌های بیرونی مسدود و قابل اثبات**: هیچ `cron.job` فعال؛ هیچ webhook/pg_net payload؛ هیچ endpoint پیامک/ایمیل/PSP واقعی؛ اثبات: خروجی `SELECT count(*) FROM cron.job;` (=۰) و عدم وجود scheduler خارجی؛ تست ارسال روی **sandbox فقط** انجام می‌شود.
-- [ ] **C-04 extensions دارای side-effect خنثی می‌شوند** (§۳-۸) قبل از اولین تست.
-- [ ] **C-05 dump رمزگذاری‌شده و خارج از Git/SPA/CDN/داشبورد** است: `gpg -c` حداقل؛ SHA256 ثبت؛ فقط روی دیسک رمزشدهٔ مالک؛ به‌هیچ‌وجه در ریپو، build artifacts، object storage عمومی یا ایمیل.
-- [ ] **C-06 دسترسی محدود**: فقط مالک + اپراتور با حساب اختصاصی استیج؛ service_role استیج جایی چاپ/commit نمی‌شود؛ لاگ هر گام بدون مقادیر secret.
-- [ ] **C-07 حداقل‌سازی PII**: انتقال فقط برای بستن G2/G3 ضروری است؛ هیچ dump/restore «برای بکاپ رهبری/تحلیل محصول» انجام نمی‌شود؛ هرچه برای G3 نباشد منتقل/نگه‌داری نمی‌شود.
-- [ ] **C-08 زمان و روش scrub/حذف بعد از gateها** ثبت شده (تاریخ + روش: scrub با UPDATE ساختگی‌های سریال، یا حذف کل پروژهٔ استیج).
-- [ ] **C-09 MFA روی حساب Owner سازمان روشن است**؛ بدون آن هیچ مرحله‌ای شروع نمی‌شود.
-- [ ] **C-10 مجوز کتبی مالک برای پنجرهٔ backup + restore + خنثی‌سازی** ثبت شده (پیام/ایمیل/تیکت داخلی؛ ارجاع در گزارش بستن گیت).
-
----
-
-## ۱. پیش‌نیاز ابزاری — نسخه‌ها و سازگاری (غیرقابل چشم‌پوشی)
-
-1. **PostgreSQL client tools نسخه ≥ 17**: پروداکشن روی **PG 17.12** اجرا می‌شود. `pg_dump` ≤ 16 با خطای `aborting because of server version mismatch` شکست می‌خورد.
-   - مطمئن‌ترین راه: Docker تصویر رسمی `postgres:17` — اجرا از داخل آن با `--network host` یا از طریق connection string مستقیم؛ یا نصب `postgresql-client-17` روی سیستم عملگر.
-   - پیش از هر چیز: `pg_dump --version` و `pg_restore --version` و `psql --version` — هر سه باید ≥ 17.
-2. **اتصال مستقیم** (`db.<ref>.supabase.co:5432`) با **پسورد دیتابیس** — **نه** `service_role`؛ **نه** Transaction pooler (۶۵۴۳)؛ Session pooler فقط در نبود direct.
-3. **فضای دیسک** ≥ ۲× حجم تخمینی dump + محاسبات restore؛ مسیر روی دیسک محلی رمزشده.
-4. **CLI**: `npx supabase --version` باید گزارش شود (مرجع این سند: **3.8.0**؛ دستورات این سند با v3 نوشته شده‌اند: `--remote`، `migration list`، `--dry-run`). در v3 تأییدهای تعاملی پیش‌فرض **No** است؛ در اجرای غیرتعاملی فقط با `--yes` صریح — **در این runbook هیچ دستور تغییردهنده‌ای بدون تأیید مالک اجرا نمی‌شود**.
-5. **هماهنگی زمانی**: پنجرهٔ restore در ساعت کم‌ترافیک؛ پروداکشن در این پنجره **فقط خواندنی** است (pg_dump قفل نمی‌گیرد؛ ولی فشار I/O می‌آورد؛ با مالک هماهنگ شود).
+- [ ] **C-01 مقصد مستقل و هویتش تأیید شده**: ref استیج ≠ ref پروداکشن؛ اپراتور آن را در داشبورد تأیید می‌کند (عنوان + Region + ref در URL) و `SELECT current_database(), inet_server_addr(), version();` را صرفاً **مشاهده** ثبت می‌کند (IP شناسهٔ پروژه نیست؛ داشبورد + ref شناسهٔ واقعی است).
+- [ ] **C-02 هیچ کلید/credential پروداکشن در استیج استفاده نمی‌شود**: `SUPABASE_URL`/publishable/service_role استیج **جدا و جدید**؛ پسورد DB استیج **جدا**؛ secretهای `admin-api` استیج **mock**؛ هیچ secret واقعی (Snappay/Digipay/پیامک/ایمیل) در استیج.
+- [ ] **C-03 تمام خروجی‌های بیرونی مسدود و قابل اثبات**: `cron.job` خالی (یا N/A تأییدشده)؛ هیچ صف/webhook/scheduler خارجی به استیج اشاره نمی‌کند؛ هیچ endpoint پیامک/ایمیل/PSP واقعی با کلید واقعی در استیج نیست؛ تست فقط روی **sandbox**.
+- [ ] **C-04 side-effectهای extensions فهرست و خنثی می‌شوند** (بخش ۳-۵) **قبل از هر تست**.
+- [ ] **C-05 dump رمزگذاری‌شده و خارج از Git/SPA/CDN** است؛ SHA256 هر دو فایل (plaintext و encrypted) ثبت؛ فقط دیسک رمزشدهٔ مالک؛ روش و زمان پاک‌سازی plaintext (بخش ۱-۴) مستند.
+- [ ] **C-06 دسترسی محدود**: فقط مالک + اپراتور با حساب اختصاصی استیج؛ service_role استیج چاپ/commit نمی‌شود؛ لاگ بدون مقادیر secret.
+- [ ] **C-07 حداقل‌سازی PII**: انتقال فقط برای بستن G2/G3 ضروری؛ هرچه برای G3 نباشد منتقل/نگه‌داری نمی‌شود.
+- [ ] **C-08 زمان و روش scrub/حذف پس از gateها ثبت شده** (scrub با UPDATE سریالی ساختگی، یا حذف کل پروژهٔ استیج؛ تاریخ + مسئول).
+- [ ] **C-09 MFA روی حساب Owner سازمان روشن است.** بدون آن شروع نکنید.
+- [ ] **C-10 مجوز کتبی مالک برای backup + restore + خنثی‌سازی** ثبت شده؛ در گزارش بستن گیت ارجاع داده می‌شود.
 
 ---
 
-## ۲. پوشش کامل dump — دقیقاً چه چیزی می‌آید و چه چیزی نمی‌آید
+## ۱. پیش‌نیاز ابزاری و رویهٔ Backup
 
-### ۲-۱. اسکیماها و محتوای آن‌ها
-| اسکیما | چه چیزی در آن است | شمول dump | اقدام روی استیج |
-|---|---|---|---|
-| `public` | همهٔ جداول برنامه (`yehja_*`)، توابع، triggers، RLS، policies، extensions که در public آمده‌اند | **DDL + data** (custom format) | بازیابی کامل — اسکیمای خالی است |
-| `auth` | کاربران (hashed passwords، phone/email)، sessions، identities، hooks تنظیماتی نیست؛ `auth.schema_migrations` | **فقط data** با exclusions (§۳-۴) | درج در اسکیمای موجود قالب |
-| `storage` | متادیتای `storage.objects`/`buckets` + `storage.migrations` | data-only **اختیاری**؛ تقریباً خالی در این پروژه | فقط bucketها بازسازی شوند (§۶) |
-| `vault` | secrets رمزنگاری‌شده | ردیف‌ها می‌آیند ولی **بدون root key غیرقابل‌خواندن** | رد ignore؛ secrets استیج را جدا mock کنید |
-| `supabase_migrations` | تاریخچهٔ اعمال (۱۶ base + deltas بعداً) | DDL+data یا data-only (جدول از قبل هست) | برای یک‌دستی `migration list` ضروری |
-| `cron` (اگر وجود دارد) | jobهای زمان‌بندی | **مستثنی** | ساخت/حذف دستی پس از خنثی‌سازی (§۳-۸) |
-| `realtime`/`graphql`/custom | تنظیمات realtime | عدم نیاز (تنظیمات در داشبورد است) | بازسازی دستی در صورت نیاز |
+### ۱-۱. نسخهٔ ابزار (غیرقابل چشم‌پوشی)
+پروداکشن **PostgreSQL 17.12** است.
 
-### ۲-۲. چه چیزی هرگز با dump نمی‌آید
-- **Roles کلاستری** (pg_dump هیچ‌گاه role تعریف نمی‌کند)؛ Supabase-managed roles (`anon`, `authenticated`, `service_role`, `supabase_auth_admin`, `supabase_storage_admin`, `supabase_realtime_admin`, `supabase_replication_admin`, `supabase_read_only_user`, `dashboard_user`, `supabase_admin`, `postgres`) **هر دو پروژه از قبل دارند** — دست نزنید؛ **هرگز** `CREATE/DROP/ALTER` روی آن‌ها نزنید؛ dump منطقی ACLها را با نام roleها ذخیره می‌کند و چون نام‌ها یکسان‌اند، GRANTها روی استیج درست اعمال می‌شوند.
-- **Custom roles**: اگر پروداکشن role سفارشی دارد (باید با `SELECT rolname FROM pg_roles WHERE rolname NOT LIKE 'pg\_%' AND rolname NOT LIKE 'supabase%'` فهرست و مستند شود)، باید به‌صورت دستی روی استیج ساخته شوند (فقط با مجوز مالک؛ معمولاً هیچ).
-- **پسورد roleها**: ناشناخته/غیرضروری — از `--role-only` فقط برای بازسازی **custom** roles استفاده کنید و خروجی را **هرگز commit نکنید**.
-- **Auth settings** (Site URL، redirects، SMTP، hooks، MFA policy، JWT expiry، captcha): در DB نیست — از داشبورد به‌صورت دستی در استیج بازسازی کنید؛ هیچ secret آن‌ها در این ریپو نمی‌آید.
-- **Storage object bytes** (خود فایل‌ها): dump فقط متادیتا را دارد؛ اگر objectی هست، انتقال جدا با API/rclone (§۶-۳).
-- **Vault root key**: همراه restore فیزیکی می‌آید؛ با مسیر منطقی **هرگز** — یعنی secrets در استیج بی‌معنا هستند؛ mock کنید.
-- **Realtime publication/replication slots**: به‌صورت صحیح منتقل نمی‌شوند؛ اگر realtime لازم است، در استیج بازسازی دستی کنید.
-
----
-
-## ۳. راه صحیح dump → restore (نسخهٔ فنی سخت‌شده)
-
-**اصل طلایی: اول روی یک کانتینر/محیط scratch کاملاً خالی بازیابی کنید، صحت آن را اثبات کنید، و تازه سپس همان نتیجه را به استیج Supabase منتقل کنید. ریستور مفصل مستقیم روی استیج ممنوع است.**
-
-### ۳-۱. dump از پروداکشن (فقط خواندن؛ OWNER-GATED؛ پنجرهٔ off-peak)
 ```bash
-# OWNER-GATED — اجرا نشده. pg_dump ≥ 17.
+pg_dump --version    # باید ≥ 17 گزارش کند
+pg_restore --version # باید ≥ 17
+psql --version       # باید ≥ 17
+```
+- `pg_dump` ≤ 16 با خطای `aborting because of server version mismatch` شکست می‌خورد — **اجرا نکنید**.
+- مطمئن‌ترین راه: Docker تصویر رسمی `postgres:17`؛ یا `postgresql-client-17` نصب‌شده. Docker در scratch (بخش ۲) فقط برای بازیابی است، نه برای dump پروداکشن از داخل container (dump از Direct connection میزبان اپراتور گرفته می‌شود).
+- اتصال: فقط **Direct connection** (`db.<ref>.supabase.co:5432`) یا حداکثر **Session pooler**؛ **نه** Transaction pooler؛ **پسورد دیتابیس**، **نه** service_role.
+- فضای دیسک: ≥ ۲× حجم تخمینی dump + فضای scratch (+ همان pack دوباره).
+
+### ۱-۲. dump از پروداکشن (فقط خواندن؛ OWNER-GATED؛ off-peak)
+مقصد: فایل plaintext روی دیسک رمزشدهٔ مالک — فقط گذرا (حذف طبق ۱-۴).
+
+```bash
+# مقصد: فایل محلی رمزشدهٔ مالک · پیش‌شرط: C-01..C-10 و §۱-۱ · اثر: فایل plaintext فقط روی دیسک رمزشده · معیار: exit=0 و SHA256 ثبت · توقف: هر خطا
 export PROD_DIRECT_URL='postgresql://postgres:<PROD_DB_PASSWORD>@db.<mxok…cxt>.supabase.co:5432/postgres'
 DATE=$(date +%F-%H%M)
 pg_dump "$PROD_DIRECT_URL" --format=custom --no-owner --no-privileges \
         --file="yehja-prod-$DATE.dump"
 sha256sum "yehja-prod-$DATE.dump" > "SHA256SUMS-$DATE.txt"
-gpg --yes --cipher-algo AES256 --symmetric "yehja-prod-$DATE.dump"   # یا --recipient برای کلید pub
 ```
-- **مهم:** dump شامل همهٔ اسکیماهاست (نیازی به فهرست نیست)؛ `cron` و `pg_net` داده‌های صفشان را می‌گیرند — **حذفشان بعد از restore اجباری است (§۳-۸)**؛ گزینهٔ تمیزتر: داشبورد → Database → Extensions بررسی کنید و اگر `cron` استفاده می‌شود، **ابتدا jobها را در پروداکشن دست نخورده رها کنید و در dump واقعاً نادیده نگیرید** — چون pg_dump امکان نادیده‌گرفتن یک‌جدول را تمیز می‌دهد ولی اثبات‌پذیری را سخت می‌کند؛ خنثی‌سازی پس از restore قطعی است.
-- `pg_dump` قفل نوشتنی نمی‌گیرد؛ ولی I/O و حافظه می‌گیرد؛ off-peak.
-- اگر پروداکشن بسیار بزرگ است (چند GB+)، به جای `--format=custom` از dump مستقیم با `--jobs` برای restore روی scratch استفاده کنید؛ restore به استیج هم `--jobs=4`.
+- `--no-owner --no-privileges` **عمداً** است: ACL/ownership پروداکشن **انتقال نمی‌شود** (بخش ۲-۳ و گیت ACL در §۳-۶-V13). به‌جای آن، پس از restore، گیت ACL فقط حقوقِ **موردنیازِ** برنامه را بررسی/اعمال می‌کند. **هرگز dump بدون `--no-privileges` برای استیج نگیرید** (دریف ACL پروداکشن + GRANTهای ناخواسته).
+- `pg_dump` قفل نوشتنی نمی‌گیرد؛ ولی I/O می‌گیرد — off-peak با مالک هماهنگ شود.
+- اگر چند GB است: بعد از dump، integrity با `pg_restore --list` (بخش ۱-۵) بررسی شود؛ تفاوتی در خود dump ایجاد نمی‌کند.
 
-### ۳-۲. بازیابی روی scratch (اثبات صحت — هرگز روی پروداکشن)
+### ۱-۳. رمزگذاری dump — رویهٔ کامل (مقصد: فایل `.gpg`؛ پیش‌شرط: dump سالم؛ اثر: فایل رمزشده؛ توقف: هر خطا)
+**قاعدهٔ طلایی: plaintext تا اثبات کامل رمزگذاری و اعتبارسنجی فایل `.gpg` حذف نمی‌شود.**
+
+روش پیشنهادی (بدون passphrase) — با کلید عمومی GPG مالک:
 ```bash
-# OWNER-GATED — روی یک PostgreSQL 17 داخلی/داکر، بدون هیچ ارتباطی با پروداکشن.
-docker run -d --name yehja-scratch -e POSTGRES_PASSWORD=scratch-only -p 55444:5432 postgres:17
-docker exec -i yehja-scratch pg_restore -U postgres --no-owner --no-privileges --jobs=4 \
-       -d postgres < "yehja-prod-$DATE.dump"
+# مقصد: <file>.gpg · اثر: فایل رمزشده · بدون نمایش passphrase
+gpg --batch --yes --encrypt --recipient <OWNER_GPG_KEY_ID> "yehja-prod-$DATE.dump"
 ```
-- روی scratch: **هیچ** سرویس/شبکهٔ بیرونی نباید تعریف شود؛ این مرحله فقط صحت dump را اثبات می‌کند و پایگاه evidence است.
-- اگر scratch خطا داد (مثلاً object از extension نبود): **توقف**؛ گزارش؛ repair از مسیر مالک.
-
-### ۳-۳. ساخت «بستهٔ استیج» از scratch (دو فایل جدا + exclusions)
+روش جایگزین (متقارن) — passphrase **هرگز** inline/تاریخچه/چت/ریپو:
 ```bash
-# OWNER-GATED — روی scratch:
-pg_dump "$SCRATCH_URL" --format=custom --schema=public  --file=public-$DATE.dump
-# دادهٔ auth بغیر از bookkeepingهای قالب تازه:
-pg_dump "$SCRATCH_URL" --format=custom --schema=auth --data-only \
+# passphrase فقط از طریق pinentry تعاملی یا فایل mode-600 خارج از ریپو وارد می‌شود:
+gpg --batch --yes --symmetric --cipher-algo AES256 \
+    --passphrase-file /secure/off-repo/gpg-pass.txt "yehja-prod-$DATE.dump"
+```
+- **هرگز:** `gpg --passphrase 'text'` (shell history)، `export GPG_PASSPHRASE=…` در shell اشتراکی، قراردادن passphrase در `.env` ریپو.
+- ثبت **دو** hash جدا:
+```bash
+sha256sum "yehja-prod-$DATE.dump"      > "SHA256SUMS-$DATE.txt"       # plaintext
+sha256sum "yehja-prod-$DATE.dump.gpg"  > "SHA256SUMS-$DATE.gpg.txt"   # encrypted
+```
+
+### ۱-۴. اعتبارسنجی فایل رمزشده و حذف plaintext (مقصد: حذف ایمن؛ توقف: هر ناهماهنگی)
+```bash
+# روی همان دیسک رمزشده — فایل verify نباید فضای دیگری بگیرد:
+gpg --batch --yes --decrypt "yehja-prod-$DATE.dump.gpg" > "yehja-prod-$DATE.verify"
+[ "$(sha256sum "yehja-prod-$DATE.verify" | cut -d' ' -f1)" = "$(sha256sum "yehja-prod-$DATE.dump" | cut -d' ' -f1)" ] \
+  && echo "VERIFY-OK" || { echo "VERIFY-FAIL — فایل plaintext و verify را دست نزن؛ توقف"; exit 1; }
+shred -u "yehja-prod-$DATE.dump" "yehja-prod-$DATE.verify"
+```
+- اگر `VERIFY-FAIL`: **توقف قطعی**؛ فایل‌ها نگه‌داشته می‌شوند؛ خرابی/کلید اشتباه بررسی؛ فقط مالک تصمیم می‌گیرد.
+- `shred` روی SSD/NVMe تضمین مطلق ندارد؛ کنترل اصلی همان **رمزگذاری دیسک + mode 600/700** است — پس plaintext فقط روی همان دیسک رمزشده ساخته و حذف می‌شود.
+- مسیر نگهداری: فقط همین دامنه؛ هرگز در `/tmp` بدون رمزگذاری، هرگز در ریپو/build/CDN/ایمیل؛ دسترسی فقط مالک؛ نام فایل بدون محتوای حساس (تاریخ کافی است).
+
+### ۱-۵. بررسی کامل‌بودن dump (بدون اتصال؛ روی فایل)
+```bash
+pg_restore --list "yehja-prod-$DATE.dump" > dump-manifest-$DATE.txt
+wc -l dump-manifest-$DATE.txt
+grep -cE ' TABLE( DATA)? ' dump-manifest-$DATE.txt
+grep -E ' EXTENSION' dump-manifest-$DATE.txt          # وابستگی‌های واقعی dump — ورودی بخش ۲-۲
+grep -E ' (FUNCTION|TRIGGER|POLICY|RULE) ' dump-manifest-$DATE.txt | wc -l
+```
+- manifest فقط شامل نام objectهاست (بدون داده) و با احتیاط قابل الصاق به گزارش است؛ با این حال آن را هم محتوای حساس بدانی.
+
+---
+
+## ۲. Scratch — بازیابی اثباتی کاملاً ایزوله
+
+**اصل: اول روی scratch بازیابی کنید؛ صحت را اثبات کنید؛ سپس pack را به استیج منتقل کنید. بازیابی مستقیم (یا «--jobs روی stdin») ممنوع است.**
+
+### ۲-۱. ایزوله‌سازی عملی و قابل اثبات
+```bash
+# مقصد: scratch داخلی · پیش‌شرط: dump verify‌شده · اثر: کانتینر بدون شبکه/پورت
+# scratch بی‌پورت/بی‌شبکه؛ بدون پسورد؛ دسترسی فقط از طریق docker exec:
+docker run -d --name yehja-scratch --network none --memory 4g \
+       -e POSTGRES_HOST_AUTH_METHOD=trust \
+       -v "$(pwd)/secure/$DATE:/restore:ro" postgres:17
+docker port yehja-scratch        # باید هیچ خروجی‌ای نداشته باشد (هیچ پورت publish نشده)
+docker exec yehja-scratch pg_restore --version
+```
+- `--network none` ⇒ scratch **هیچ ارتباط بیرونی ندارد**؛ حتی DNS. side-effect از scratch غیرممکن است.
+- `-v <DIR>:/restore:ro` ⇒ فایل dump به‌صورت **فایلِ قابل‌دسترس** داخل container است؛ `pg_restore --jobs=N` نیازمند seekable file است — **stdin را هرگز با موازی‌سازی ترکیب نکنید** (قبلاً حذف شد).
+- همهٔ عمل‌ها با `docker exec` انجام می‌شوند (psql/pg_restore) — هیچ پورتی publish نمی‌شود؛ هیچ رابط شبکه‌ای میزبان درگیر نیست.
+- scratch حاوی **کل** DB پروداکشن است (incl. دادهٔ مشتریان) ⇒ مثل پروداکشن محرمانه؛ روی همان دیسک رمزشده؛ پس از ساخت pack: `docker rm -f yehja-scratch` و حذف/shred فایل‌های موقت (§۲-۴).
+
+### ۲-۲. وابستگی‌های واقعی dump و سازگاری scratch (مهم — قبل از restore)
+وابستگی‌ها از خود dump خوانده می‌شوند (بخش ۱-۵) — **نه** با اتصال به پروداکشن:
+```bash
+grep -E ' EXTENSION' dump-manifest-$DATE.txt | awk '{print $NF}' | sort -u
+```
+- **app/contrib (در تصویر استاندارد postgres:17 موجودند)**: `plpgsql` (built-in)، `pgcrypto`، `uuid-ossp`، `pg_trgm`، `unaccent`، معمولاً `pg_stat_statements` (contrib).
+- **Supabase-managed (در postgres:17 خام نیستند)**: `pg_net`، `pg_cron`، `pgsodium`، `pgjwt`، `wrappers`، `pg_graphql`، `pg_net` نسخهٔ جدیدتر… — این‌ها **هدف scratch را تغییر نمی‌دهند**؛ صرفاً اشیاء آن‌ها restore خطا می‌دهند.
+- **راهکار scratch**: فقط پیش‌ساخت app extensions:
+  ```bash
+  docker exec yehja-scratch psql -U postgres -v ON_ERROR_STOP=1 \
+     -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pg_trgm;'
+  ```
+  و سپس restore با **triage خطا** (نه `--exit-on-error`):
+  ```bash
+  docker exec -w /restore yehja-scratch pg_restore -U postgres --no-owner --no-privileges --jobs=4 \
+         -d postgres yehja-prod-$DATE.dump > scratch_restore.log 2> scratch_restore.err || true
+  grep -vE '(net|cron|vault|pgsodium|pg_net|pg_graphql|wrappers)\.' scratch_restore.err > scratch_errors_unexplained.log
+  wc -l scratch_errors_unexplained.log   # باید ۰ باشد
+  ```
+- **قواعد triage (قطعی):**
+  - خطا فقط روی objectهای متعلق به managed extensions (`net.*`، `cron.*`، `vault.*`، `pgsodium.*` …) ⇒ **PASS-WITH-NOTES**؛ فهرست در گزارش درج؛ چون این objectها هرگز به استیج منتقل نمی‌شوند (§۲-۳).
+  - **هر خطا روی `public.*` یا `auth.*` یا `supabase_migrations.*` ⇒ FAIL — توقف؛ dump/محیط مشکوک؛ هیچ packی ساخته نمی‌شود تا ریشه‌یابی شود.**
+- **جداسازی پس از اثبات scratch:** اگر scratch موفق باشد، خطاهای managed-extension نباید مانع بسته‌بندی شوند؛ اگر scratch شکست خورد به‌علت نبود extension مدیریتی، **آن را خرابی dump فرض نکنید** — آن objectها intentionally منتقل نمی‌شوند.
+
+### ۲-۳. ساخت «بستهٔ استیج» (فقط آنچه باید بیاید؛ بقیه هرگز)
+**منتقل نمی‌شوند به‌طور مطلق:** schema `cron` و داده‌هایش، schema `net` (صف pg_net)، schema `vault` و root key، realtime publication/slots، storage **bytes** (فقط metadata در صورت وجود — اختیاری)، roles، Auth settings (داشبورد)، هرچیزی با secret واقعی.
+**منتقل می‌شوند:** `public` (DDL+data)، دادهٔ `auth` (با exclusions)، دادهٔ `supabase_migrations`.
+```bash
+# مقصد: pack در همان پوشهٔ رمزشده · پیش‌شرط: scratch triage PASS · اثر: ۳ فایل + hash · توقف: خطا در هر گام
+docker exec yehja-scratch pg_dump -U postgres --format=custom --schema=public  --file=/restore/public-$DATE.dump
+docker exec yehja-scratch pg_dump -U postgres --format=custom --schema=auth --data-only \
         --exclude-table-data=auth.schema_migrations \
         --exclude-table-data=auth.refresh_tokens \
-        --file=auth-data-$DATE.dump          # refresh_tokens را برای امنیت دستور می‌دهیم حذف شوند
-# تاریخچهٔ migration (DDL لازم نیست — جدول در پروژهٔ تازه هست):
-pg_dump "$SCRATCH_URL" --format=custom --schema=supabase_migrations --data-only --file=migrations-data-$DATE.dump
+        --file=/restore/auth-data-$DATE.dump
+docker exec yehja-scratch pg_dump -U postgres --format=custom --schema=supabase_migrations --data-only \
+        --file=/restore/migrations-data-$DATE.dump
 sha256sum public-$DATE.dump auth-data-$DATE.dump migrations-data-$DATE.dump > SHA256SUMS-PACK-$DATE.txt
 ```
-- **چرا این تفکیک؟** پروژهٔ تازهٔ Supabase از قبل `auth`/`storage`/`supabase_migrations` را دارد؛ بازیابی DDLهای آن‌ها خطا/تکرار می‌دهد. public خالی است → DDL+data سالم بازیابی می‌شود.
-- اگر پروژهٔ مقصد از **Restore to a New Project** (مسیر C1) استفاده شود، این تفکیک حذف می‌شود و کل DB فیزیکی بازیابی می‌شود — ولی side-effectهای §۳-۸ و PII کامل را همراه دارد (تصمیم مالک).
+- `auth.refresh_tokens` عمداً **حذف** می‌شود (کاربران استیج دوباره login می‌کنند — امن‌تر).
+- `auth.schema_migrations` حذف می‌شود (قالب پروژهٔ تازه نسخه‌های خودش را دارد؛ کپی ⇒ تداخل بی‌حاصل).
+- چرا این تفکیک: پروژهٔ تازهٔ Supabase از قبل `auth`/`supabase_migrations` را با قالب دارد؛ restore DDL آن‌ها تداخل دارد؛ `public` خالی است → سالم بازیابی می‌شود.
 
-### ۳-۴. ریستور روی استیج Supabase (OWNER-GATED؛ به ترتیب؛ هر گام با تأیید قبلی)
+### ۲-۴. پاک‌سازی scratch و فایل‌های موقت (اجباری؛ پس از ساخت pack)
 ```bash
-# 1) extensions موردنیاز از قبل ساخته شوند (نام‌ها از scratch/pg_extension):
-psql "$STAGE_DIRECT_URL" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\"; …"
-# 2) public — DDL+data (خالی ⇒ بدون تداخل):
-pg_restore --no-owner --no-privileges --jobs=4 -d "$STAGE_DIRECT_URL" "public-$DATE.dump"
-# 3) auth — فقط داده (حذف refresh tokens):
-pg_restore --no-owner --no-privileges --data-only --disable-triggers -d "$STAGE_DIRECT_URL" "auth-data-$DATE.dump"
-# 4) تاریخچهٔ migration:
-pg_restore --no-owner --no-privileges --data-only -d "$STAGE_DIRECT_URL" "migrations-data-$DATE.dump"
+docker rm -f yehja-scratch
+# فایل‌های verify/manifest محرمانه‌اند؛ روی همان دیسک رمزشده حذف شوند:
+shred -u scratch_restore.log scratch_restore.err scratch_errors_unexplained.log dump-manifest-$DATE.txt 2>/dev/null || rm -f scratch_restore.log scratch_restore.err scratch_errors_unexplained.log dump-manifest-$DATE.txt
 ```
-- `--disable-triggers` فقط برای data-only مرحله؛ بعد از restore، triggerها دوباره فعال می‌مانند (triggerها روی session کار می‌کنند؛ پس از خروج session فعال می‌شوند).
-- اگر خطای `duplicate key` روی `auth.*` رخ داد: جدول قالب استیج ردیف‌هایی داشته — فقط همان exclusions را تقویت کنید (نه پاک‌کردن دستی دادهٔ کاربر)؛ چون استیج تازه است، انتظار نمی‌رود.
+- scratch دادهٔ واقعی دارد ⇒ **اصلاً** دیگر بالا نمی‌آید؛ اگر لازم شد دوباره restore از pack انجام می‌شود؛ باز هم از dump اصلی (که encrypted است).
 
-### ۳-۵. خنثی‌سازی side-effectها (بلافاصله و اجباری — فقط استیج)
+---
+
+## ۳. ریستور روی استیج Supabase
+
+### ۳-۱. پیش‌ساخت extensions app در استیج (مقصد: خودِ پروژهٔ استیج؛ OWNER-GATED)
+```bash
+# پیش‌شرط: V-چک‌های scratch PASS · اثر: وجود extensions ضروری · معیار: همه ساخته می‌شوند · توقف: هر خطا
+psql "$STAGE_DIRECT_URL" -v ON_ERROR_STOP=1 <<'SQL'
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+SQL
+```
+- هیچ extension مدیریتی (`pg_net`، `pg_cron`، `pgsodium`، `wrappers`، `pg_graphql`) در استیج ساخته **نمی‌شود** مگر با تصمیم صریح مالک پس از بررسی side-effects — و حتی آن‌وقت با خنثی‌سازی بخش ۳-۵.
+
+### ۳-۲. بازیابی public (DDL+data؛ OWNER-GATED)
+```bash
+pg_restore --no-owner --no-privileges --jobs=4 -d "$STAGE_DIRECT_URL" "$PACK_DIR/public-$DATE.dump"
+```
+- **مقصد:** DB استیج · **اثر:** schema+data اپلیکیشن · **معیار:** exit=0 و بدون خطای `public.`/`auth.` · **توقف:** هر خطا روی `public.*`/`auth.*`/`supabase_migrations.*`.
+
+### ۳-۳. بازیابی auth (فقط data؛ OWNER-GATED) و تاریخچهٔ migration
+```bash
+pg_restore --no-owner --no-privileges --data-only --disable-triggers -d "$STAGE_DIRECT_URL" "$PACK_DIR/auth-data-$DATE.dump"
+pg_restore --no-owner --no-privileges --data-only -d "$STAGE_DIRECT_URL" "$PACK_DIR/migrations-data-$DATE.dump"
+```
+- خطای duplicate-key روی جدول‌های bookkeeping ⇒ **توقف**؛ exclusions را تقویت کنید (هرگز دادهٔ کاربر را دستی پاک نکنید).
+
+### ۳-۴. ACL — صریحاً: چه چیزی منتقل نمی‌شود و چه چیزی بررسی/اعمال می‌شود
+**Dump به‌عمد بدون ACL گرفته شده است.** بنابراین:
+1. **هیچ GRANT/REVOKE پروداکشن کپی نمی‌شود.**
+2. استیج روی **default privilege**های پروژهٔ تازهٔ Supabase می‌ماند؛ correctness برنامه با گیت **V-13** (§۳-۶) اثبات/رفع می‌شود.
+3. اگر V-13 شکست بخورد، فقط **حداقل GRANTهای لازمِ مستند** اعمال می‌شوند (هرگز همهٔ GRANTهای پروداکشن):
 ```sql
--- OWNER-GATED (فقط استیج؛ صفر روی پروداکشن)
-SELECT jobid, jobname, schedule, command FROM cron.job;                 -- بازرسی
-SELECT cron.unschedule(jobid) FROM cron.job;                            -- قطع همه (استیج!)
-SELECT url FROM public.pg_net_http_request_queue;                        -- اگر وجود دارد: بازرسی
-TRUNCATE TABLE …                                                        -- صف pg_net (فقط استیج)
--- webhookها / database webhooks در داشبورد: همه غیرفعال؛ endpoints به http://127.0.0.1:9 (discard) یا حذف
+-- فقط پس از تأیید مالک و فقط روی استیج؛ هر دستور با کامنت «why»:
+GRANT SELECT ON public.yehja_products, public.yehja_categories TO anon, authenticated;   -- catalog عمومی
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;                                 -- مسیر admin-api
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;             -- جداول آینده
 ```
-- هر integration خارجی (کاوه‌نگار/Resend/…) با کلید mock جایگزین شود؛ **حتی اگر کلید واقعی هم ست شود، هیچ schedulerی نباید آن را صدا کند.**
+- **Gate مستقل ACL (V-13) — جایگزین کپی ACL:**
+```sql
+-- همه read-only؛ خروجی: متن بررسی، نه دادهٔ کاربر
+SELECT has_table_privilege('anon','public.yehja_products','SELECT') AS anon_products_select,
+       has_table_privilege('anon','public.yehja_categories','SELECT') AS anon_categories_select,
+       has_table_privilege('service_role','public.yehja_orders','SELECT,INSERT,UPDATE,DELETE') AS sr_orders_dml,
+       has_table_privilege('service_role','public.yehja_coupons','SELECT,UPDATE') AS sr_coupons_du,
+       has_table_privilege('service_role','public.yehja_rate_limits','SELECT,INSERT,UPDATE') AS sr_ratelimits,
+       has_table_privilege('PUBLIC','public.yehja_orders','INSERT,UPDATE,DELETE') AS public_orders_write;  -- انتظار: f
+```
+- **معیار PASS V-13**: چهار مورد اول `t`؛ `public_orders_write=f`؛ و **هیچ** GRANT به `PUBLIC` روی جداول `yehja_*` نباشد (`information_schema.role_table_grants WHERE grantee='PUBLIC'` = ۰ ردیف برای `yehja_%`). هر انحراف ⇒ restore پذیرفته نمی‌شود.
+- RLS و ACL مستقل‌اند: GRANT بدون policy ⇒ ۰ ردیف (deny-by-RLS)؛ policy بدون GRANT ⇒ خطای permission؛ هر دو باید green باشند.
 
-### ۳-۶. اثبات بازیابی — پارامترهای اجباری (همه باید PASS)
-**تفاوت «هش برابر اسکیما» با «اثبات restore»:** هش فقط DDL را مقایسه می‌کند؛ **داده/روابط/auth/تاریخچه/RLS را اثبات نمی‌کند**. پس هر دو لازم‌اند:
+### ۳-۵. side-effects پس از restore — کشف ساختاری و خنثی‌سازی fail-closed (فقط استیج)
+**هرگز** جدول/schema حدس نزنید؛ اول ساختار واقعی را فهرست کنید:
+```sql
+-- کشف (read-only؛ خروجی فقط نام‌ها):
+SELECT nspname FROM pg_namespace WHERE nspname IN ('net','cron','vault','realtime','storage','auth');
+SELECT extname, extversion FROM pg_extension ORDER BY 1;
+-- اگر schema cron هست:
+SELECT count(*) AS cron_jobs FROM cron.job;
+-- اگر schema net هست و جدول صف وجود دارد (نام دقیق از اطلاعات همین‌جا معین می‌شود؛ نسخهٔ pg_net تعیین‌کننده است: pg_net ≥0.6 → net.http_request_queue):
+SELECT count(*) FROM net.http_request_queue;   -- فقط اگر وجود داشت؛ در غیر این صورت: N/A ثبت شود
+-- هر چیزی در public که به pg_net ارجاع می‌دهد:
+SELECT n.nspname, p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE p.prosrc ILIKE '%net.http%' OR p.prosrc ILIKE '%pg_net%';
+SELECT tgname, tgrelid::regclass AS t FROM pg_trigger WHERE NOT tgisinternal;
+```
+- **اولین خط دفاعی**: بستهٔ استیج (§۲-۳) شامل `net`/`cron`/`vault` نیست ⇒ **در استیج چنین اشیائی وجود ندارد**؛ `cron.job` و `net.*` فقط در صورت وجود schema گزارش می‌شوند (حالت «N/A تأییدشده»).
+- اگر تابع/تریگری در `public` ارجاع به `net.http%` داشت ⇒ **STOP؛ مسیر خارج‌شونده نباید هیچ‌وقت اجرا شود؛ گزارش؛ هیچ deploy/traffic؛ خنثی‌سازی فقط با دستور مستقل مالک.**
+- webhookها/FK‌های خارجی: در DB نیستند؛ در داشبورد استیج صفر یا غیرفعال؛ تست با sandbox فقط.
+- هرگز `TRUNCATE …` placeholder در runbook نماند؛ هر پاک‌سازی فقط پس از نام‌گذاری دقیق جدول (از همین کوئری‌ها) و با تأیید مالک، در استیج/اسکرچ.
+- **Fail-closed نهایی**: تا V-11/V-12/V-13 pass نشده، هیچ env/URL استیج جایی استفاده نمی‌شود.
 
-| # | چک | روش | معیار |
+### ۳-۶. اثبات بازیابی — معیارها (V-1..V-13)؛ محل اجرا و معیار مستقل
+**هش اسکیما (V-3) فقط اطلاعات است؛ اثبات restore نیست.** معیارها دو زنجیره‌اند: `scratch == dump-restore` و سپس `staging == scratch` (برای داده/DDL).
+
+| # | اجرا روی | چک | معیار مستقل |
 |---|---|---|---|
-| V-1 | row counts هر `yehja_*` در scratch == dump | `SELECT count(*)` دو سمت (اپراتور؛ مقادیر نمایش نمی‌دهد) | ۱۰۰٪ برابر |
-| V-2 | `auth.users` count == | همین | برابر |
-| V-3 | checksum schema-only برابر | `pg_dump --schema-only` دو سمت → نرمال‌سازی (sed حذف خط‌های timestamp/comment) → `sha256sum` | برابر یا تفاوت مستند (0 object) |
-| V-4 | extensions | `SELECT extname FROM pg_extension ORDER BY 1` | مجموعه برابر |
-| V-5 | RLS فعال | `SELECT relname, relrowsecurity FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'` | برای همهٔ `yehja_*` برابر |
-| V-6 | policies count/names | `pg_policies` دو سمت | برابر |
-| V-7 | functions count | `pg_proc` دو سمت | برابر (پس از deltas، +۱۰ تابع/RPC) |
-| V-8 | FK/check constraints | `pg_constraint` دو سمت (count by contype) | برابر |
-| V-9 | sequences atval | `SELECT last_value FROM pg_sequences` on ۵ جدول کلیدی | برابر (یا بالاتر در استیج — مستند) |
-| V-10 | migration history | `SELECT version, name FROM supabase_migrations.schema_migrations ORDER BY version` | ۱۶ base ثبت‌شده؛ deltas «pending» تا push |
-| V-11 | صفر اتصال خارجی | `cron.job` خالی؛ هیچ pg_net queued؛ و تست smoke با sandbox | ۰ |
-| V-12 | RLS behavior | با anon key استیج: coupons/misc/reviews ⇒ denial؛ products/categories ⇒ ok | دقیقاً همان |
+| V-1 | SCRATCH و STAGE | `SELECT count(*)` هر `yehja_*` | staging == scratch برای ۱۰۰٪ جداول (اپراتور اعداد را مقایسه می‌کند؛ نمایش نمی‌دهد) |
+| V-2 | SCRATCH و STAGE | `SELECT count(*) FROM auth.users` | برابر در هر دو |
+| V-3 | SCRATCH | `pg_dump --schema-only` → نرمال‌سازی sed → sha256 | راجب «ثبات ساختاری» — **فقط اطلاعات؛ معیار PASS نیست** |
+| V-4 | SCRATCH و STAGE | فهرست app extensions: `SELECT extname FROM pg_extension WHERE extname NOT IN (Supabase-managed list) ORDER BY 1` | **برابری مجموعه**؛ managedها فقط ثبت می‌شوند و نبودشان در استیج شکست نیست |
+| V-5 | SCRATCH و STAGE | `relrowsecurity` برای همهٔ `yehja_*` | staging == scratch برای هر جدول (توقع ثابت نداریم — به migration 4 بستگی دارد) |
+| V-6 | SCRATCH و STAGE + STAGE (پس از #4) | `SELECT tablename, policyname FROM pg_policies WHERE schemaname='public' ORDER BY 1,2` | قبل از #4: staging == scratch؛ **پس از #4**: ۰ policy روی `yehja_coupons`/`yehja_misc`/`yehja_reviews` |
+| V-7 | SCRATCH و STAGE + STAGE (پس از deltas) | `SELECT proname, pronargs FROM pg_proc WHERE pronamespace='public'::regnamespace ORDER BY 1,2` | staging == scratch (لیست کامل، نه شمار ثابت)؛ پس از اعمال deltas: باید همان لیست + توابع جدیدِ migration باشد |
+| V-8 | SCRATCH و STAGE | `SELECT contype, count(*) FROM pg_constraint c JOIN pg_class r ON r.oid=c.conrelid WHERE r.relnamespace='public'::regnamespace GROUP BY 1` | شمارگان per contype برابر (p/u/f/c/x) |
+| V-9 | SCRATCH و STAGE | `SELECT schemaname, sequencename, last_value FROM pg_sequences WHERE schemaname='public' ORDER BY 1,2` | last_value برابر scratch↔staging برای همه |
+| V-10 | SCRATCH و STAGE | `SELECT version FROM supabase_migrations.schema_migrations ORDER BY 1` | مجموعه و تعداد برابر با manifest dump (۱۶ base) و scratch |
+| V-11 | STAGE | side-effects (§۳-۵): `cron.job` count؛ `net.*` در صورت وجود؛ webhooks داشبورد | **صفر** یا «N/A تأییدشده» با مدرک |
+| V-12 | STAGE (دو فاز) | رفتار RLS با anon key: `yehja_products`/`yehja_categories` ⇒ 200+ردیف؛ `yehja_coupons`/`yehja_misc`/`yehja_reviews` **پس از #4** ⇒ 200 با **۰ ردیف** (deny-by-RLS؛ نه auth error)؛ `yehja_orders` ⇒ انتظار 200 با ۰ ردیف (هیچ policy عمومی شناخته‌شده‌ای برای آن ثبت نشده) — **هر ردیفی غیر از ۰ ⇒ FAIL/BLOCKED و توقف؛ حدس زده نمی‌شود** | **پیش از #4**: فقط ثبت وضعیت (policies قدیمی)؛ هر resource نامشخص ⇒ **BLOCKED** (حدس ممنوع) |
+| V-13 | STAGE | گیت ACL (§۳-۴): `has_table_privilege` ×۶ + `role_table_grants grantee='PUBLIC'` | معیارها در §۳-۴؛ همه باید pass |
 
-### ۳-۷. تکمیل — تاریخچه و dry-run (فقط استیج؛ پس از V-1..12 PASS)
+- مرحلهٔ D توالی A–I (§۴) فقط پس از PASS همهٔ Vها + امضای مالک بسته می‌شود.
+
+### ۳-۷. تکمیل — تاریخچه و dry-run (فقط استیج؛ پس از V-1..V-13)
 ```bash
 # OWNER-GATED
-supabase link --project-ref <stage-ref>          # فقط استیج
-supabase migration list                            # انتظار: 16 applied
-supabase db push --dry-run                         # انتظار: 10 در صف (1..10)
+supabase link --project-ref <stage-ref>
+supabase migration list                # انتظار: ۱۶ base = applied (+ deltas pending)
+supabase db push --dry-run             # انتظار: ۱۰ در صف، به‌ترتیب؛ هیچ تغییری روی DB نیست
 ```
-- اگر `supabase migration list` deltas را «applied» نشان داد ولی در واقع اعمال نشده‌اند ⇒ `supabase migration repair --status reverted <version>` **فقط با تأیید مالک**؛ اگر baseها «pending» بودند ولی واقعاً اعمال شده‌اند ⇒ `repair --status applied` برای همان ۱۶ **فقط پس از V-3 PASS** (با تأیید مالک).
-
-### ۳-۸. چک‌لیست خنثی‌سازی cron/webhook/pg_net — اجباری و قابل اثبات
-- [ ] `cron.job` = ۰ ردیف (گر جدول وجود دارد؛ در غیر این صورت: «N/A تایید شد»).
-- [ ] هیچ `pg_net` pending وجود ندارد (`SELECT count(*) FROM net.http_request_queue;` اگر schema `net` وجود دارد) یا صف پاک شده.
-- [ ] Database webhooks در داشبورد استیج صفر یا غیرفعال‌اند.
-- [ ] هیچ edge functionی در استیج سرویس‌های بیرونی را با کلید واقعی صدا نمی‌زند (فقط mock/sandbox).
-- [ ] هیچ سیستم خارجی (scheduler/CRON/queue) به URL استیج اشاره نمی‌کند مگر عمداً و با mock.
-- [ ] `.env`/secrets استیج فقط کلیدهای mock دارد؛ هیچ `SNAPPAY_CLIENT_SECRET`/API پیامک واقعی.
+- «deltas shown as applied» ⇒ **فقط با `--yes`/تأیید مالک**: `supabase migration repair --status reverted <version>`.
+- «base shown pending» ولی restore تأیید شده (V-10) ⇒ **فقط با تأیید مالک**: `repair --status applied` برای همان ۱۶.
+- MIX (CLI push + اجرای دستی همزمان) ممنوع.
 
 ---
 
-## ۴. توالی بسته‌شدن گیت‌ها (بدون ابهام — A تا I)
+## ۴. توالی بسته‌شدن گیت‌ها (A تا I — بدون تغییر)
 
-- **A. تأیید مقصد و مجوزها**: مقصد استیج (§۷٫۱ پلن) + مجوز کتبی مالک (backup window، restore، خنثی‌سازی) + MFA (C-09/C-10). **بدون A شروع نکنید.**
-- **B. Backup و ثبت**: dump → SHA256 → encrypt → ثبت hash + زمان + اندازه در گزارش بستن گیت (نام فایل بدون محتوا). **تنها مالک/اپراتور او.**
-- **C. Restore + خنثی‌سازی**: scratch restore (§۳-۲) → pack (§۳-۳) → restore روی استیج (§۳-۴) → **خنثی‌سازی side-effects (§۳-۵/۳-۸) — پیش از هر تست.**
-- **D. اثبات بازیابی**: V-1..V-12 ثبت‌شده + **امضای مالک** («backup قابل بازیابی اثبات شد»).
-- **E. تاریخچهٔ migration + dry-run**: §۳-۷ — یک‌دستی ۱۶ applied؛ dry-run = ۱۰ در صف؛ drift حل شود **فقط با repair با تأیید مالک**.
-- **F. Precheckهای G3 فقط روی استیج** (read-only؛ مطابق Runbook §6/§6الف): A (idempotency duplicates)، B-1..B-6 (coupons)، C (tickets status)، D (pg_policies)، E (pg_proc برای #5)، F (abandoned_carts/RPC absence) — خروجی‌ها با timestamp ثبت می‌شوند.
-- **G. گیت STOP**: کوئری `issuedCartId` (۶الف) باید **دقیقاً ۰ ردیف** باشد؛ هر ردیف ⇒ **migration ۱۰ ممنوع** + گزارش مالک + هیچ DELETE/UPDATE؛ همین معیار برای «تیکت status نامعتبر» و «idempotency duplicates» هم تکرار می‌شود (اگر >۰ هرگز ادامه ندهید).
-- **H. فقط پس از PASS**: آماده‌سازی اعمال **۱ تا ۹** روی **استیج** (ترتیب Runbook §4)؛ هر migration به‌ترتیب و با `--dry-run` پیش از push واقعی؛ بدون ادغام. **migration ۱۰ هنوز ممنوع است.**
-- **I. تست نهایی استیج + گزارش بستن گیت‌ها**: smoke (`place_order` + `cancel_order` تستی؛ `coupon_check` تعاملی؛ `ticket_append_reply` round-trip؛ `abandoned_cart_run` با mock provider) → سپس **گزارش بستن گیت‌ها** با شواهد؛ **سپس و فقط سپس** تصمیم دربارهٔ migration ۱۰، پروداکشن، merge — هرکدام با دستور مستقل مالک.
+- **A. تأیید مقصد و مجوزها** (C-01..C-10؛ MFA؛ مجوز کتبی). **بدون A شروع ممنوع.**
+- **B. Backup + ثبت** (dump → verify → encrypt → hashes طبق §۱؛ هیچ plaintext باقی نماند).
+- **C. Restore + خنثی‌سازی**: scratch (§۲) → pack → restore استیج (§۳-۱..۳-۴) → **side-effects خنثی (§۳-۵) پیش از هر تست**.
+- **D. اثبات بازیابی**: V-1..V-13 (§۳-۶) + امضای مالک («backup قابل بازیابی اثبات شد»).
+- **E. تاریخچه + dry-run** (§۳-۷).
+- **F. precheckهای G3 روی استیج**: A، B-1..B-6، C، D، E، F (مطابق Runbook §6/§6الف؛ read-only)؛ خروجی با timestamp.
+- **G. گیت STOP**: `issuedCartId` (۶الف) باید دقیقاً **۰ ردیف**؛ همچنین تیکت status نامعتبر = ۰ و idempotency duplicates = ۰؛ هر انحراف ⇒ **توقف و مالک**.
+- **H. فقط پس از PASS:** آماده‌سازی اعمال **۱ تا ۹** روی استیج (به‌ترتیب)؛ هرکدام با `--dry-run` پیش از push؛ **migration ۱۰ ممنوع**.
+- **I. تست نهایی + گزارش بستن گیت‌ها**؛ سپس تصمیم‌های جداگانهٔ مالک (migration ۱۰، پروداکشن، merge).
 
-**Migration ۱۰ دقیقاً تا تأیید صریح این پیش‌شرط‌ها ممنوع است:** (F,G=۰ ردیف) + تکمیل I + تأیید کتبی مالک. هیچ توافق اعلامی (deterministic id در کد) جایگزین این نیست.
+**Migration ۱۰ تا تأیید صریح همهٔ پیش‌شرط‌هایش (F,G=۰ + I + دستور کتبی مالک) ممنوع. G2/G3 تا شواهد واقعی اجرا همچنان BLOCKED.**
 
 ---
 
-## ۵. ماتریس اختیارات (دقیقاً چه کسی چه کاری را)
+## ۵. ماتریس اختیارات (بدون تغییرٔ اساسی — اصلاح مرجع)
 
-| دسته | مثال اقدامات | مجری | نیازمند مجوز جدا |
+| دسته | اقدامات | مجری | مجوز جدا؟ |
 |---|---|---|---|
-| **مالک — فقط خودش** | تعیین مقصد؛ فعال‌سازی/ساخت پروژه؛ پنجرهٔ backup؛ `pg_dump` پروداکشن (یا حضور و نظارت)؛ تأیید خنثی‌سازی؛ restore نهایی؟ (§۵ «اپراتور با حضور مالک»)؛ امضای گزارش؛ هر تغییر billing/secrets/auth settings | مالک | همه (صریح) |
-| **اپراتور با حضور + مجوز مالک** | اجرای scratch restore؛ انتقال pack به استیج؛ §۳-۵ خنثی‌سازی؛ §۳-۷ repairهای لازم | اپراتور + مالک حاضر | yes, per-step |
-| **مالک — تصمیم مستقل هرکدام** | scrub/mask داده یا حذف کامل استیج؛ اعمال ۱..۹ روی استیج؛ deploy تابع استیج؛ migration ۱۰؛ merge PR؛ هر کار روی پروداکشن | مالک | **حتماً و فقط با دستور مستقل** |
-| **این مأموریت/هر عامل خودکار — مطلقاً ممنوع** | هر SQL روی هر پروژه؛ هر backup/restore واقعی؛ ساخت/فعال/حذف/pause پروژه؛ deploy؛ migration execution؛ تغییر secret؛ تغییر main/merge؛ force-push/rebase/reset؛ هر print/commit secret | — | ممنوع — هیچ مجوزی از این خوانده نمی‌شود |
+| مالک — فقط خودش | مقصد؛ فعال‌سازی/ساخت؛ پنجرهٔ backup؛ `pg_dump` پروداکشن (یا حضور/نظارت)؛ تأیید خنثی‌سازی؛ امضای D؛ هر billing/secrets/auth settings | مالک | همه — صریح |
+| اپراتور + حضور/مجوز مالک | scratch (§۲)؛ pack→staging (§۳)؛ ACL fix در صورت V-13 fail (§۳-۴)؛ repair (§۳-۷) | اپراتور + مالک | yes, per-step |
+| مالک — تصمیم مستقل | scrub/حذف استیج؛ اعمال ۱..۹ استیج؛ deploy تابع استیج؛ migration ۱۰؛ merge؛ هر چیز پروداکشن | مالک | **دستور مستقل** |
+| این مأموریت — مطلقاً ممنوع | هر SQL روی هر پروژه؛ هر backup/restore واقعی؛ ساخت/فعال/حذف پروژه؛ deploy؛ migration؛ تغییر secret/main؛ force-push؛ print secret؛ **هر استفاده/چاپ PAT یا credential** | — | ممنوع |
 
-**نکتهٔ قرمز:** هیچ‌کدام از اجرای بالا به‌صورت **ضمنیی** از این سند برداشت نمی‌شود؛ هر گام نیازمند تایید لحظه‌ای مالک است.
+**هیچ مجوزی از این سند به‌صورت ضمنی برداشت نمی‌شود؛ هر گام تایید لحظه‌ای جداگانه می‌خواهد.**
 
 ---
 
 ## ۶. استثناها و نکات عملیاتی
 
-1. **Storage**: اگر bucket/object وجود داشت (فرض این سند: احتمالاً ۰ — `src/` بدون `.from('storage')` است)، انتقال جدا با `rclone sync --progress` از طریق S3-compatible هر دو پروژه؛ ثبت counts در V. اگر وجود ندارد: همین را در گزارش ثبت کنید (۰/۰).
-2. **Auth hooks/SMTP/redirect URLs**: در DB نیستند؛ در داشبورد استیج بازسازی کنید؛ هرگز مقادیر واقعی پروداکشن در مستندات نمی‌آیند.
-3. **Vault**: جایگزینی با mock؛ هیچ root keyای منتقل/کپی/ثبت نمی‌شود.
-4. **Realtime**: اگر استفاده می‌شود، publicationها/slotها را در استیج بازسازی کنید؛ اگر نه، N/A ثبت شود.
-5. **OOM در scratch**: اگر DB بزرگ است، `pg_dump --format=custom` با `--jobs=4` و container با رم کافی؛ اگر scratch خراب شد: تصحیح و تکرار؛ **پروداکشن هرگز دوباره dump نمی‌شود مگر خطای واضح** ( هر dump اضافه = فشار اضافه).
-6. **dump رمزگذاری‌شده**: هرگز در ریپو/ایمیل/چت؛ فقط مسیر آفلاین رمزشده.
+1. **Storage**: `src/` هیچ `.from('storage')` ندارد ⇒ احتمالاً ۰ object؛ در صورت وجود: کپی با `rclone sync` فقط پس از تأیید؛ counts در گزارش.
+2. **Auth hooks/SMTP/redirect URLs/MFA policy**: فقط داشبورد؛ بازسازی دستی در استیج؛ هیچ مقدار واقعی پروداکشن در هیچ فایلی نمی‌آید.
+3. **Vault/secrets**: mock در استیج؛ هیچ root key منتقل نمی‌شود؛ unreadable بودن در استیج **طبیعی و موردانتظار** است.
+4. **Realtime/GraphQL**: اگر استفاده می‌شود، publicationها در استیج بازسازی؛ وگر N/A.
+5. **OOM در scratch**: `--jobs=4` یا کمتر؛ اگر scratch خراب شد: تصحیح محیط؛ **پروداکشن دوباره dump نمی‌شود مگر با تأیید مالک**.
+6. **محل فایل‌ها**: همه تحت `$PACK_DIR` روی دیسک رمزشده؛ هیچ‌کدام در ریپو؛ پایان کار: shred/`docker rm -f`.
 
 ---
 
-## ۷. پیوست — commandهای کمکیِ فقط‌خواندنی برای ثبت شواهد (همه بدون تغییر داده)
+## ۷. پیوست — فرمان‌های فقط‌خواندنی ثبت شواهد (همه بدون تغییر داده)
 ```bash
-# OWNER/OPERATOR — همه read-only
-pg_dump --version && psql --version
+# OWNER/OPERATOR — read-only
+pg_dump --version && pg_restore --version && psql --version
 psql "$STAGE_DIRECT_URL" -Atc "SELECT version();"
 psql "$STAGE_DIRECT_URL" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';"
 psql "$STAGE_DIRECT_URL" -Atc "SELECT relname, relrowsecurity FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' ORDER BY 1;"
 psql "$STAGE_DIRECT_URL" -Atc "SELECT count(*) FROM pg_policies WHERE schemaname='public';"
 psql "$STAGE_DIRECT_URL" -Atc "SELECT extname FROM pg_extension ORDER BY 1;"
-psql "$STAGE_DIRECT_URL" -Atc "SELECT version FROM supabase_migrations.schema_migrations ORDER BY 1;"
+psql "$STAGE_DIRECT_URL" -Atc "SELECT count(*) FROM supabase_migrations.schema_migrations;"
 npx supabase --version
 ```
-- خروجی‌ها بدون any row-level data نمایش داده و در گزارش درج می‌شوند (فقط اعداد/نام‌ها).
 
 ---
 
-**وضعیت در نگارش: هیچ‌کدام اجرا نشده‌اند؛ G2/G3 همچنان BLOCKED؛ اجرای هر بخش فقط با مجوز مرحله‌به‌مرحلهٔ مالک.**
+**وضعیت: هیچ‌کدام اجرا نشده؛ G2/G3 BLOCKED؛ Migration ۱۰ ممنوع؛ این سند فقط دستورالعمل است و هیچ عملیات واقعی تولید نمی‌کند.**
