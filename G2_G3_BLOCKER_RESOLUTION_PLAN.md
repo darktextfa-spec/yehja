@@ -283,3 +283,20 @@ supabase db push --dry-run                         # انتظار: ۱۰ migratio
 - Restore drill / checklist restore مستقل و auth rebind + storage objects جدا: https://www.hesham.us/supabase-field-manual/supabase-daily-backups-vs-pitr-run-a-restore-drill
 
 **کاراکتر ممیزی:** هیچ دستور داده‌ای/billing/restore اجرا نشده؛ planها «پیشنهاد»اند؛ اجرای آن‌ها صرفاً با تأیید صریح مالک.
+
+---
+
+## ضمیمهٔ «A» — POST-REPORT COMMIT AND CI VERIFICATION (افزوده‌شده در 2026-12-29، بدون بازنویسی تاریخچه)
+
+این ضمیمه پس از تحویل نسخهٔ اولیهٔ همین سند (commit `35d972c`) اضافه شده است؛ هیچ بخشی از شواهد قبلی بازنویسی یا حذف نشده است.
+
+- **Commit `35d972c` دقیقاً چیست:** `docs(audit): G2/G3 blocker-resolution plan — verified staging absent; backup/restore plan proposed; no infra executed`؛ والد `63e7d7d`؛ فقط `G2_G3_BLOCKER_RESOLUTION_PLAN.md` (+۲۸۵) را اضافه کرده؛ نویسنده `yehja-bot <bot@yehja.ir>`؛ **روی remote است** (`origin/fix/coupon-production-parity` شامل آن است؛ تأیید با `git branch -r --contains`).
+- **push آن fast-forward بود:** `63e7d7d..35d972c` — بدون force/rebase/reset.
+- **این سند روی remote است و سرِ شاخهٔ PR #3 است.**
+- **CI run `52593699147` به SHA دقیق متصل شد و مستقلاً تأیید شد:** `head_sha=35d972cc689766cf3b8410221c2066d32d16ec3e`؛ event=`pull_request`؛ workflow «PR Verify»؛ کلاد job «Verify (tests + typecheck + build)» ⇒ **conclusion=success** (created 2026-12-29T19:11:59Z؛ همهٔ stepها سبز — همان الگوی run قبلی).
+- **وضعیت PR #3 در زمان این ضمیمه (GitHub API زنده):** `state=open`, `merged=false`, `head=35d972cc68`, `base=3bd97e1739`, `commits=32`, `changed_files=53`؛ `main` = `3bd97e1…` بدون تغییر.
+- **موارد نادقیق نسخهٔ اولیه که این ضمیمه اصلاح می‌کند (بدون بازنویسی متن اصلی):**
+  1. سند وعده می‌داد اجرای precheckها صرفاً «پیشنهاد» است — این موضع پابرجاست و ضمیمهٔ فنی جدید (`docs/STAGING_RESTORE_RUNBOOK.md`) جزئیات غیرقابل‌اجرا را به دستورالعمل دقیق owner تبدیل می‌کند.
+  2. توالی «۷٫۶» و بخش ۱۰ که اشاره داشت اعمال ۱..۹ بعد از مراحل بستن است — در runbook جدید توالی **A..I** شفاف شده و migration ۱۰ صریحاً تا تأیید تمام پیش‌شرط‌های خودش ممنوع باقی می‌ماند.
+  3. هر دستور `pg_dump`/`pg_restore` که در نسخهٔ اولیه «پیشنهادی» آمده، در runbook جدید با **پیش‌نیاز نسخه (PG 17 clients)**، **exclusions** و **گیت‌های SAFETY** دقیق‌تر شده است؛ هیچ‌یک از دستورها در این مأموریت اجرا نشده‌اند.
+- **G2/G3 همچنان BLOCKED هستند** — این ضمیمه و runbook هیچ شواهد اجرایی تولید نمی‌کنند؛ فقط ابهام دستورالعمل را حذف می‌کنند.
