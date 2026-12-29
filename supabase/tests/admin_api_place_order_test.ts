@@ -42,6 +42,12 @@ const stubState = {
   insertedCoupons: [] as Record<string, unknown>[],
   // دسترسی‌های دستیِ ثبت‌شده در yehja_user_permissions (کلید: user_id → سند permissions)
   permDocs: new Map<string, Record<string, unknown>>(),
+  // ---- AUDIT-02: مدل محدودیت نرخ coupon_check (in-memory؛ اتمیک زیر قفل تک‌نخیِ JS) ----
+  rateLimit: new Map<string, { windowStart: number; count: number; failCount: number; lockedUntil: number }>(),
+  forceRateLimitRpcDown: false,
+  tickets: [] as { id: string; user_id: string; status: string; ticket_number?: string; data: unknown }[],
+  abandonedCarts: [] as { id: string; user_id: string; status: string; item_count: number; subtotal: number; phone: string; email: string | null; name: string | null; items: unknown; notify_count: number; notified_at: string | null; coupon_code: string | null; last_seen_at: string; claim_expires_at: string | null; claimed_by: string | null }[],
+  forceClaimRpcDown: false,
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
@@ -168,11 +174,109 @@ function installFetchStub() {
       }
       return Promise.resolve(jsonRes({ deduplicated: false, restocked: 2, order: { id: 'o-x', status: 'cancelled' } }))
     }
+    if (path === '/rest/v1/rpc/yehja_rate_check_and_incr') {
+      // مدل‌سازیِ همان semantics migration 20261229210000 (پنجرهٔ ثابت + قفل زمانی)؛ اتمیک چون تک‌رشته‌ای است
+      if (stubState.forceRateLimitRpcDown) return Promise.resolve(jsonRes({ message: 'limiter down' }, 500))
+      const p = JSON.parse(bodyText) as Record<string, unknown>
+      const key = String(p.p_key ?? '')
+      const limit = Number(p.p_limit) || 0
+      const windowMs = (Number(p.p_window_seconds) || 1) * 1000
+      const now = Date.now()
+      const cur = stubState.rateLimit.get(key) ?? { windowStart: now, count: 0, failCount: 0, lockedUntil: 0 }
+      if (cur.lockedUntil > now) {
+        stubState.rateLimit.set(key, cur)
+        return Promise.resolve(jsonRes({ allowed: false, locked_until: new Date(cur.lockedUntil).toISOString(), count: cur.count }))
+      }
+      if (now >= cur.windowStart + windowMs) { cur.windowStart = now; cur.count = 0 }
+      cur.count += 1
+      stubState.rateLimit.set(key, cur)
+      return Promise.resolve(jsonRes({ allowed: cur.count <= limit, count: cur.count, remaining: Math.max(0, limit - cur.count) }))
+    }
+    if (path === '/rest/v1/rpc/yehja_rate_outcome') {
+      if (stubState.forceRateLimitRpcDown) return Promise.resolve(jsonRes({ message: 'limiter down' }, 500))
+      const p = JSON.parse(bodyText) as Record<string, unknown>
+      const key = String(p.p_key ?? '')
+      const maxFails = Number(p.p_max_fails) || 10
+      const lockoutMs = (Number(p.p_lockout_seconds) || 600) * 1000
+      const now = Date.now()
+      const cur = stubState.rateLimit.get(key) ?? { windowStart: now, count: 0, failCount: 0, lockedUntil: 0 }
+      if (p.p_success === true) {
+        cur.failCount = 0
+        stubState.rateLimit.set(key, cur)
+        return Promise.resolve(jsonRes({ locked: false, fail_count: 0 }))
+      }
+      cur.failCount += 1
+      if (cur.failCount >= maxFails) {
+        cur.failCount = 0
+        cur.lockedUntil = now + lockoutMs
+        stubState.rateLimit.set(key, cur)
+        return Promise.resolve(jsonRes({ locked: true, locked_until: new Date(cur.lockedUntil).toISOString() }))
+      }
+      stubState.rateLimit.set(key, cur)
+      return Promise.resolve(jsonRes({ locked: false, fail_count: cur.failCount }))
+    }
+    if (path === '/rest/v1/rpc/yehja_ticket_append_reply') {
+      // مدل‌سازیِ migration 20261229211000 در حافظه (برای تست‌های handler)؛ اثبات اتمیک واقعی فقط با PG محلی است
+      const p = JSON.parse(bodyText) as Record<string, unknown>
+      const id = String(p.p_ticket_id ?? '')
+      const actor = String(p.p_actor_user_id ?? '')
+      const isAdmin = p.p_is_admin === true
+      const ref = p.p_client_ref ? String(p.p_client_ref) : null
+      const tk = stubState.tickets.find((t) => t.id === id)
+      if (!tk) return Promise.resolve(jsonRes({ code: 'P0020', message: 'not found' }, 400))
+      if (!isAdmin && String(tk.user_id ?? '') !== actor) return Promise.resolve(jsonRes({ code: 'P0021', message: 'forbidden' }, 400))
+      if (tk.status === 'closed') return Promise.resolve(jsonRes({ code: 'P0022', message: 'closed' }, 400))
+      const d = (tk.data && typeof tk.data === 'object' ? tk.data : {}) as Record<string, unknown>
+      const replies = Array.isArray(d.replies) ? [...(d.replies as unknown[])] : []
+      if (ref && replies.some((r) => (r as Record<string, unknown>)?.clientRef === ref)) {
+        return Promise.resolve(jsonRes({ ok: true, deduplicated: true, ticket_id: id, status: tk.status, reply_count: replies.length }))
+      }
+      const reply: Record<string, unknown> = { from: isAdmin ? 'admin' : 'user', body: String(p.p_body ?? ''), at: Date.now() }
+      if (ref) reply.clientRef = ref
+      replies.push(reply)
+      const status = isAdmin ? 'answered' : 'open'
+      const idx = stubState.tickets.findIndex((t) => t.id === id)
+      stubState.tickets[idx] = { ...tk, status, data: { ...d, replies } }
+      return Promise.resolve(jsonRes({ ok: true, deduplicated: false, ticket_id: id, status, reply_count: replies.length }))
+    }
+    if (path === '/rest/v1/rpc/yehja_claim_abandoned_carts') {
+      // مدل‌سازیِ eligibility + claim اتمیک در حافظه
+      if (stubState.forceClaimRpcDown) return Promise.resolve(jsonRes({ message: 'claim down' }, 500))
+      const p = JSON.parse(bodyText) as Record<string, unknown>
+      const worker = String(p.p_worker ?? '')
+      const limit = Number(p.p_limit) || 100
+      const ids = Array.isArray(p.p_ids) ? (p.p_ids as unknown[]).map(String) : null
+      const now = Date.now()
+      const rows = stubState.abandonedCarts.filter((c) =>
+        c.status === 'active' && c.item_count > 0 && c.notify_count < 3 &&
+        Date.parse(String(c.last_seen_at)) < now - 2 * 3600e3 &&
+        (!c.notified_at || Date.parse(String(c.notified_at)) < now - 7 * 86400e3) &&
+        (!c.claim_expires_at || Date.parse(String(c.claim_expires_at)) < now) &&
+        (!ids || ids.includes(String(c.id)))
+      ).sort((a, b) => (Number(b.subtotal) - Number(a.subtotal))).slice(0, limit)
+      for (const c of rows) { c.claimed_by = worker; c.claim_expires_at = new Date(now + 900e3).toISOString() }
+      return Promise.resolve(jsonRes(rows))
+    }
     if (path === '/rest/v1/yehja_settings') {
       return Promise.resolve(jsonRes([{ data: { orderEmailNotifications: false, welcomeEmailNotifications: false } }]))
     }
     if (path === '/rest/v1/yehja_abandoned_carts') {
       stubState.abandonedCartCalls++
+      if (method === 'PATCH') {
+        const idFilter = qs.get('id') ?? ''
+        const idMatch = idFilter.match(/^eq\.(.+)$/)
+        const ownerFilter = qs.get('claimed_by') ?? ''
+        const ownerMatch = ownerFilter.match(/^eq\.(.+)$/)
+        const idx = idMatch ? stubState.abandonedCarts.findIndex((c) => c.id === idMatch[1]) : -1
+        let patch: Record<string, unknown> = {}
+        try { patch = JSON.parse(bodyText) as Record<string, unknown> } catch { /* خام */ }
+        if (idx < 0) return Promise.resolve(jsonRes([]))
+        if (ownerMatch && stubState.abandonedCarts[idx].claimed_by !== ownerMatch[1]) return Promise.resolve(jsonRes([])) // claim از دست رفته ⇒ هیچ تغییری
+        const cur = stubState.abandonedCarts[idx]
+        stubState.abandonedCarts[idx] = { ...cur, ...patch } as typeof cur
+        const wantRep = String((init?.headers as Record<string, string> | undefined)?.Prefer ?? '').includes('return=representation')
+        return Promise.resolve(wantRep ? jsonRes([{ id: cur.id }]) : jsonRes(null, 204))
+      }
       return Promise.resolve(jsonRes(null, 204))
     }
     if (path === '/rest/v1/yehja_audit_logs') {
@@ -386,6 +490,11 @@ const RESET = () => {
   stubState.myOrders = []
   stubState.lastOrderPatch = null
   stubState.coupons = []
+  stubState.rateLimit = new Map()
+  stubState.forceRateLimitRpcDown = false
+  stubState.tickets = []
+  stubState.abandonedCarts = []
+  stubState.forceClaimRpcDown = false
   stubState.couponRpcCalls = 0
   stubState.lastCouponRpc = null
   stubState.forceCouponRpcCode = null
@@ -741,7 +850,8 @@ Deno.test('۲۸) couponQuote — شمارندهٔ پایدار usedByPhoneCounts
   const a = await couponCheck(100000, 'EVICTED')
   assertEquals(a.status, 400)
   const aBody = await a.json()
-  assertEquals(String(aBody.error).includes('قبلاً برای این شماره'), true)
+  assertEquals(String(aBody.error).includes('معتبر نیست'), true) // AUDIT-02: پیام عمومی — وجود/عدم وجود کد افشا نمی‌شود
+  assertEquals(String(aBody.error).includes('قبلاً برای این شماره'), false)
   // (ب) شمارندهٔ پایدار زیر سقف ⇒ مجاز
   stubState.coupons = [{ id: 'c2', code: 'ALMOST', is_active: true, data: { type: 'percent', value: 10, usedCount: 5, minOrderAmount: 0, maxUsesPerPhone: 2, usedByPhones: [], usedByPhoneCounts: { '09121234567': 1 } } }]
   const b = await couponCheck(100000, 'ALMOST')
@@ -1945,4 +2055,166 @@ Deno.test('AUDIT-01/STRICT-4) couponQuote مستقیم: عضو phones کنترل
     const q = await couponQuote('STRICTD', 100000, '09121234567')
     assertEquals(q.ok, false, 'عضو کثیف باید کل کوپن را رد کند: ' + JSON.stringify(m))
   }
+})
+
+// ---------- AUDIT-02/03/04 — تست‌های handler جدید (stub + مدل‌های in-memory؛ اتمیک‌بودن واقعی فقط با PG محلی اثبات می‌شود) ----------
+
+const seedValidCoupon = () => {
+  stubState.coupons = [{ id: 'ok10', code: 'OK10', is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, usageLimit: 0, maxUsesPerPhone: 0, audience: 'all' } }]
+}
+const seedTicket = () => {
+  stubState.tickets = [{ id: 'tk-1', user_id: 'prof-1', status: 'open', ticket_number: 'TK-111111', data: { userName: 'کاربر یک', replies: [] } }]
+}
+
+Deno.test('۴۰) coupon_check: ۲۰ درخواست زیر سقف ⇒ هیچ‌یک ۴۲۹ نیست؛ درخواست ۲۱ام ⇒ ۴۲۹ (محدودیت واقعاً اعمال می‌شود)', async () => {
+  RESET()
+  seedValidCoupon()
+  for (let i = 0; i < 20; i++) {
+    const res = await couponCheck(100000, 'OK10')
+    assertEquals(res.status, 200, 'درخواست ' + (i + 1) + ' باید ۲۰۰ باشد')
+  }
+  const blocked = await couponCheck(100000, 'OK10')
+  assertEquals(blocked.status, 429)
+  const data = await blocked.json()
+  assertEquals(String(data.error).includes('تلاش‌ها'), true)
+})
+
+Deno.test('۴۱) coupon_check: limiter در دیتابیس در دسترس نباشد ⇒ ۵۰۳ fail-closed + ثبت security_event؛ هیچ جزئیات کوپنی فاش نمی‌شود', async () => {
+  RESET()
+  seedValidCoupon()
+  stubState.forceRateLimitRpcDown = true
+  const res = await couponCheck(100000, 'OK10')
+  assertEquals(res.status, 503)
+  const data = await res.json()
+  assertEquals(String(data.error).includes('در دسترس نیست'), true)
+  assertEquals(String(data.error).includes('OK10'), false) // نام کد حتی در خطای limiter ظاهر نمی‌شود
+  assertEquals(stubState.securityEvents.some((e) => e.event_type === 'coupon_check_rate_limiter_unavailable'), true)
+})
+
+Deno.test('۴۲) coupon_check: ۱۰ شکست متوالی ⇒ قفل زمانی؛ درخواست بعدی ۴۲۹ (حتی زیر سقف پنجره و حتی با کد معتبر)', async () => {
+  RESET()
+  seedValidCoupon()
+  for (let i = 0; i < 10; i++) {
+    const res = await couponCheck(100000, 'NOPE99')
+    assertEquals(res.status, 400)
+  }
+  const locked = await couponCheck(100000, 'OK10') // کد معتبر ولی در قفل زمانی
+  assertEquals(locked.status, 429)
+})
+
+Deno.test('۴۳) coupon_check: موفقیت شمارندهٔ شکست را صفر می‌کند: ۹ شکست → ۱ موفقیت → ۹ شکست ⇒ بدون قفل', async () => {
+  RESET()
+  seedValidCoupon()
+  for (let i = 0; i < 9; i++) await couponCheck(100000, 'NOPE99')
+  assertEquals((await couponCheck(100000, 'OK10')).status, 200) // success → failCount=0
+  for (let i = 0; i < 9; i++) await couponCheck(100000, 'NOPE99')
+  const res = await couponCheck(100000, 'OK10') // هنوز ۱۸ شکست در کل، ولی بدون ۱۰ شکست متوالی ⇒ نباید ۴۲۹ باشد
+  assertEquals(res.status, 200)
+})
+
+Deno.test('۴۴) coupon_check: ۳۰ درخواست موازی ⇒ دقیقاً ۲۰ عدد مجاز (نه بیشتر) — محدودیت قابل دورزدن با هم‌زمانی نیست', async () => {
+  RESET()
+  seedValidCoupon()
+  const results = await Promise.all(Array.from({ length: 30 }, () => couponCheck(100000, 'OK10')))
+  const okCount = results.filter((r) => r.status === 200).length
+  const limited = results.filter((r) => r.status === 429).length
+  assertEquals(okCount, 20)
+  assertEquals(limited, 10)
+})
+
+Deno.test('۴۵) coupon_check: پیام شکست برای کد ناموجود و کد غیرفعال یکسان است (بدون oracle وجود کد)', async () => {
+  RESET()
+  stubState.coupons = [{ id: 'off', code: 'OFF10', is_active: false, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, usageLimit: 0 } }]
+  const a = await couponCheck(100000, 'NOPE99') // ناموجود
+  const b = await couponCheck(100000, 'OFF10')  // موجود ولی غیرفعال
+  assertEquals(a.status, 400)
+  assertEquals(b.status, 400)
+  assertEquals((await a.json()).error, (await b.json()).error) // پیام کاملاً یکسان
+})
+
+Deno.test('۴۶) ticket_reply: پاسخ موفق کاربر ⇒ ۲۰۰؛ متن و فرستندهٔ پاسخ در replies ثبت می‌شود', async () => {
+  RESET()
+  seedTicket()
+  const res = await postAdmin('tok-user1', 'ticket_reply', { id: 'tk-1', body: 'پیگیری لطفاً' })
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.ok, true)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  const replies = (t.data as { replies: unknown[] }).replies
+  assertEquals(replies.length, 1)
+  assertEquals((replies[0] as { from: string }).from, 'user')
+  assertEquals((replies[0] as { body: string }).body, 'پیگیری لطفاً')
+})
+
+Deno.test('۴۷) ticket_reply: کاربرِ دیگر ⇒ ۴۰۴ (وجود تیکت افشا نمی‌شود)؛ هیچ پاسخی اضافه نمی‌شود', async () => {
+  RESET()
+  seedTicket()
+  const res = await postAdmin('tok-user2', 'ticket_reply', { id: 'tk-1', body: 'من جواب تو را خواندم' })
+  assertEquals(res.status, 404)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  assertEquals((t.data as { replies: unknown[] }).replies.length, 0)
+})
+
+Deno.test('۴۸) ticket_reply: تیکت بسته ⇒ ۴۰۹؛ هیچ پاسخی اضافه نمی‌شود', async () => {
+  RESET()
+  seedTicket()
+  stubState.tickets[0].status = 'closed'
+  const res = await postAdmin('tok-user1', 'ticket_reply', { id: 'tk-1', body: 'بسته ولی می‌نوسم' })
+  assertEquals(res.status, 409)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  assertEquals((t.data as { replies: unknown[] }).replies.length, 0)
+})
+
+Deno.test('۴۹) ticket_reply: retry با همان clientRef ⇒ deduplicated=true؛ فقط یک پاسخ ثبت می‌شود', async () => {
+  RESET()
+  seedTicket()
+  const first = await postAdmin('tok-user1', 'ticket_reply', { id: 'tk-1', body: 'همان پیام', clientRef: 'retry-abc-123' })
+  assertEquals(first.status, 200)
+  const second = await postAdmin('tok-user1', 'ticket_reply', { id: 'tk-1', body: 'همان پیام', clientRef: 'retry-abc-123' })
+  assertEquals(second.status, 200)
+  assertEquals((await second.json()).deduplicated, true)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  assertEquals((t.data as { replies: unknown[] }).replies.length, 1)
+})
+
+Deno.test('۵۰) ticket_reply: پاسخ هم‌زمان کاربر و ادمین روی یک تیکت ⇒ هر دو ثبت می‌شوند؛ هیچ‌کدام گم نمی‌شود (append نه overwrite)', async () => {
+  RESET()
+  seedTicket()
+  const [u, a] = await Promise.all([
+    postAdmin('tok-user1', 'ticket_reply', { id: 'tk-1', body: 'پیام کاربر' }),
+    postAdmin('tok-admin1', 'ticket_admin_reply', { id: 'tk-1', body: 'پاسخ پشتیبانی' }),
+  ])
+  assertEquals(u.status, 200)
+  assertEquals(a.status, 200)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  const froms = ((t.data as { replies: { from: string }[] }).replies).map((r) => r.from).sort()
+  assertEquals(froms, ['admin', 'user'])
+})
+
+Deno.test('۵۱) ticket_admin_reply: پاسخ ادمین روی تیکت ناموجود ⇒ ۴۰۴؛ روی تیکت بسته ⇒ ۴۰۹', async () => {
+  RESET()
+  seedTicket()
+  const notFound = await postAdmin('tok-admin1', 'ticket_admin_reply', { id: 'tk-x', body: 'سلام' })
+  assertEquals(notFound.status, 404)
+  stubState.tickets[0].status = 'closed'
+  const closed = await postAdmin('tok-admin1', 'ticket_admin_reply', { id: 'tk-1', body: 'سلام' })
+  assertEquals(closed.status, 409)
+})
+
+Deno.test('۵۲) abandoned_cart_run: claim در دیتابیس شکست بخورد ⇒ هیچ سبدی پردازش/ارسال نمی‌شود (fail-closed)', async () => {
+  RESET()
+  stubState.abandonedCarts = [{ id: 'cart-1', user_id: 'prof-1', status: 'active', item_count: 2, subtotal: 500000, phone: '09121234567', email: null, name: 'x', items: [{ id: 'prod-1', qty: 1 }], notify_count: 0, notified_at: null, coupon_code: null, last_seen_at: new Date(Date.now() - 3 * 3600e3).toISOString(), claim_expires_at: null, claimed_by: null }]
+  stubState.forceClaimRpcDown = true
+  Deno.env.set('ABANDONED_CART_CRON_SECRET', 'test-cron-secret')
+  const res = await handler(new Request('https://stub.invalid/functions/v1/admin-api?action=abandoned_cart_run', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-cron-secret': 'test-cron-secret' },
+    body: '{}',
+  }))
+  Deno.env.delete('ABANDONED_CART_CRON_SECRET')
+  assertEquals(res.status, 200)
+  const data = await res.json()
+  assertEquals(data.total, 0)
+  assertEquals(data.sent, 0)
+  assertEquals(stubState.insertedCoupons.length, 0) // هیچ کوپنی ساخته نشد
 })

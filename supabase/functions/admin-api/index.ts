@@ -523,35 +523,74 @@ async function sendKaveNegar(phone: string, message: string, event: string): Pro
 }
 
 // ارسال یادآوری سبد رهاشده (ایمیل + پیامک) همراه با کوپن اختصاصی یک‌بارمصرف؛ نتیجهٔ هر مورد مستقل ثبت می‌شود
+// ---------- AUDIT-04: claim-then-send ----------
+// هیچ ارسال/کوپنی بدون claim اتمیک در دیتابیس انجام نمی‌شود. دو worker هرگز یک سبد را claim نمی‌کنند
+// (FOR UPDATE SKIP LOCKED در yehja_claim_abandoned_carts). claim با TTL (پیش‌فرض ۱۵ دقیقه) منقضی می‌شود،
+// پس crash worker → سبد خودبه‌خود قابل بازیابی است. پس از claim:
+//   ۱) اگر قبلاً (اجرای قبلیِ crashشده) کوپن ساخته و روی سبد ذخیره شده باشد همان استفاده می‌شود — کوپن تکراری ساخته نمی‌شود؛
+//   ۲) وگرنه کوپن ساخته و «پیش از ارسال» روی سبد ذخیره می‌شود (بازیابی crash بدون کوپن تکراری)؛
+//   ۳) ارسال ایمیل/پیامک؛ سپس finalize با شرط مالکیت claim (claimed_by=<worker>) — compare-and-set؛
+//      اگر کارگر دیگری سبد را بازیابی کرده بود، این worker چیزی نمی‌نویسد و sent حساب نمی‌کند؛
+//   ۴) شکست ⇒ notify_count+1 بدون notified_at (retry کنترل‌شده و محدود: حداکثر ۳ نوبت طبق eligibility تابع claim).
+// محدودیت صادقانه: exactly-once برای پیامک/ایمیل تضمین‌شده نیست (providerها idempotency ندارند)؛
+// crash بین «ارسال» و «finalize» می‌تواند به ارسال تکراری منجر شود — این پنجره مستند است و غیرقابل حذف بدون idempotency provider.
+// کوپن هرگز تکراری نمی‌شود (کد پایدار روی سبد ذخیره و reuse می‌شود).
 async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?: string[]): Promise<{ total: number; sent: number; failed: number }> {
-  const twoHoursAgo = new Date(Date.now() - 2 * 3600e3).toISOString()
-  const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString()
-  const cols = 'id,user_id,phone,email,name,items,subtotal,notify_count,coupon_code'
-  let path = 'yehja_abandoned_carts?select=' + cols + '&status=eq.active&item_count=gt.0&notify_count=lt.3&last_seen_at=lt.' + twoHoursAgo + '&or=(notified_at.is.null,notified_at.lt.' + weekAgo + ')&order=subtotal.desc&limit=100'
-  if (ids && ids.length > 0) {
-    path = 'yehja_abandoned_carts?select=' + cols + '&id=in.(' + ids.slice(0, 100).map(encodeURIComponent).join(',') + ')&status=eq.active&limit=100'
+  const worker = 'cart-' + crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+  const claimBody: Record<string, unknown> = { p_worker: worker, p_limit: 100, p_ttl_seconds: 900 }
+  if (ids && ids.length > 0) claimBody.p_ids = ids.slice(0, 100).map(String)
+  const claimRes = await rest('rpc/yehja_claim_abandoned_carts', { method: 'POST', body: JSON.stringify(claimBody) })
+  if (!claimRes.ok) {
+    // fail-closed: بدون claim هیچ ارسالی انجام نمی‌شود؛ خطا فقط لاگ می‌شود (بدون PII)
+    console.error('abandoned cart claim failed', claimRes.status)
+    try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'abandoned_cart_claim_failed', severity: 'high', details: 'worker ' + worker + ' — claim RPC failed; NO cart was sent' }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+    return { total: 0, sent: 0, failed: 0 }
   }
-  const listRes = await rest(path)
-  const carts = (listRes.ok ? await listRes.json() : []) as { id: string; user_id: string; phone: string; email: string | null; name: string | null; items: unknown; subtotal: number; notify_count: number }[]
+  const claimed = (await claimRes.json().catch(() => [])) as { id: string; user_id: string; phone: string; email: string | null; name: string | null; items: unknown; subtotal: number; notify_count: number; coupon_code: string | null }[]
+  const carts = Array.isArray(claimed) ? claimed : []
+  const nowIso = () => new Date().toISOString()
+  // آزادسازی claim در شکست — بدون علامت‌گذاری notified_at؛ retry طبق eligibility و سقف notify_count<3
+  const releaseClaim = async (cartId: string, notifyCount: number) => {
+    await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker), {
+      method: 'PATCH',
+      body: JSON.stringify({ claimed_by: null, claim_expires_at: null, notify_count: notifyCount + 1, updated_at: nowIso() }),
+      headers: { Prefer: 'return=minimal' },
+    }).catch(() => undefined)
+  }
   const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   let sent = 0
   let failed = 0
   for (const cart of carts) {
-    let code = 'BACK'
-    for (let i = 0; i < 6; i++) code += CODE_ALPHABET.charAt(Math.floor(Math.random() * CODE_ALPHABET.length))
-    const expiresAt = new Date(Date.now() + 7 * 86400e3).toISOString()
-    const couponRow = {
-      id: 'cpn-' + crypto.randomUUID().slice(0, 8),
-      code,
-      is_active: true,
-      data: {
-        id: 'cpn-' + code, code, type: 'percent', value: 10, title: 'هدیه بازگشت به سبد',
-        isActive: true, expiresAt, usedCount: 0, usageLimit: 1, minOrderAmount: 0, maxDiscountAmount: 0,
-        audience: 'phone', phones: [cart.phone], maxUsesPerPhone: 1, issuedFor: 'abandoned_cart',
-      },
+    const notifyCount = Number(cart.notify_count) || 0
+    const cartId = String(cart.id)
+    // ۱) کوپن: reuse کد ذخیره‌شده (بازیابی crash) یا ساخت و ذخیرهٔ آن پیش از ارسال
+    let code = typeof cart.coupon_code === 'string' && cart.coupon_code.trim() ? cart.coupon_code.trim() : null
+    if (!code) {
+      let newCode = 'BACK'
+      for (let i = 0; i < 6; i++) newCode += CODE_ALPHABET.charAt(Math.floor(Math.random() * CODE_ALPHABET.length))
+      code = newCode
+      const expiresAt = new Date(Date.now() + 7 * 86400e3).toISOString()
+      const couponRow = {
+        id: 'cpn-' + crypto.randomUUID().slice(0, 8),
+        code,
+        is_active: true,
+        data: {
+          id: 'cpn-' + code, code, type: 'percent', value: 10, title: 'هدیه بازگشت به سبد',
+          isActive: true, expiresAt, usedCount: 0, usageLimit: 1, minOrderAmount: 0, maxDiscountAmount: 0,
+          audience: 'phone', phones: [cart.phone], maxUsesPerPhone: 1, issuedFor: 'abandoned_cart',
+        },
+      }
+      const cRes = await rest('yehja_coupons', { method: 'POST', body: JSON.stringify(couponRow), headers: { Prefer: 'return=minimal' } })
+      if (!cRes.ok) { failed++; console.error('abandoned coupon create failed', await cRes.text().catch(() => '')); await releaseClaim(cartId, notifyCount); continue }
+      // ذخیرهٔ کد پیش از ارسال؛ اگر این PATCH کامیت نشود claim را آزاد می‌کنیم و ارسال نمی‌کنیم
+      const persistRes = await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker), {
+        method: 'PATCH',
+        body: JSON.stringify({ coupon_code: code, updated_at: nowIso() }),
+        headers: { Prefer: 'return=minimal' },
+      }).catch(() => null)
+      if (!persistRes || !persistRes.ok) { failed++; console.error('abandoned coupon_code persist failed', cartId); await releaseClaim(cartId, notifyCount); continue }
     }
-    const cRes = await rest('yehja_coupons', { method: 'POST', body: JSON.stringify(couponRow), headers: { Prefer: 'return=minimal' } })
-    if (!cRes.ok) { failed++; console.error('abandoned coupon create failed', await cRes.text().catch(() => '')); continue }
+    // ۲) ارسال
     const link = 'https://yehja.ir/checkout?restore=1'
     const sub = Number(cart.subtotal ?? 0) || 0
     const itemCount = Array.isArray(cart.items) ? (cart.items as unknown[]).length : 0
@@ -570,13 +609,20 @@ async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?
     }
     const sms = await sendKaveNegar(cart.phone, 'یه جا: سبدت منتظرته! با کد ' + code + ' از ۱۰٪ تخفیف استفاده کن (۷ روز معتبر): ' + link, 'abandoned_cart')
     if (sms.ok) delivered = true
-    const nowIso = new Date().toISOString()
-    await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cart.id), {
+    // ۳) finalize فقط با مالکیت claim (compare-and-set) — اگر کارگر دیگری سبد را بازیابی کرده باشد، چیزی نمی‌نویسیم
+    const finRes = await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker), {
       method: 'PATCH',
-      body: JSON.stringify({ notified_at: nowIso, notify_count: (Number(cart.notify_count) || 0) + 1, coupon_code: code, updated_at: nowIso }),
-      headers: { Prefer: 'return=minimal' },
-    }).catch(() => undefined)
-    await audit(actor, 'cart_remind', cart.id, { code, phone: cart.phone, subtotal: sub, delivered })
+      body: JSON.stringify({ notified_at: nowIso(), notify_count: notifyCount + 1, coupon_code: code, updated_at: nowIso(), claimed_by: null, claim_expires_at: null }),
+      headers: { Prefer: 'return=representation' },
+    }).catch(() => null)
+    const finRows = finRes && finRes.ok ? await finRes.json().catch(() => []) : []
+    if (!Array.isArray(finRows) || finRows.length !== 1) {
+      // ارسال ممکن است انجام شده باشد ولی ثبت با شکست مواجه شد — provider idempotency ندارد؛ لاگ بدون PII
+      console.error('abandoned finalize lost claim or failed', cartId)
+      failed++
+      continue
+    }
+    await audit(actor, 'cart_remind', cartId, { code, phone: cart.phone, subtotal: sub, delivered })
     if (delivered) sent++; else failed++
   }
   return { total: carts.length, sent, failed }
@@ -1138,24 +1184,22 @@ const handler = async (req: Request): Promise<Response> => {
       const id = cleanStr(body?.id, 120)
       const tBody = cleanStr(body?.body, 5000)
       if (!id || !tBody || tBody.trim().length < 1) return json({ error: 'شناسه و متن پاسخ الزامی است.' }, 400)
-      const oRes = await rest('yehja_tickets?select=id,status,data&id=eq.' + encodeURIComponent(id) + '&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&limit=1')
-      if (!oRes.ok) throw new Error('rest failure: ' + oRes.status)
-      const rows = await oRes.json().catch(() => [])
-      if (!Array.isArray(rows) || rows.length !== 1) return json({ error: 'تیکت پیدا نشد.' }, 404)
-      if (rows[0].status === 'closed') return json({ error: 'این تیکت بسته شده است و پاسخ‌دادن ممکن نیست.' }, 409)
-      const d = asObj(rows[0].data) ?? {}
-      const replies = Array.isArray(d.replies) ? [...d.replies as unknown[]] : []
-      replies.push({ from: 'user', body: tBody, at: Date.now() })
-      const res = await rest('yehja_tickets?id=eq.' + encodeURIComponent(id) + '&user_id=eq.' + encodeURIComponent(String(profile.id)) + '&status=neq.closed', {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'open', updated_at: new Date().toISOString(), data: { ...d, replies } }),
-        headers: { Prefer: 'return=representation' },
-      })
-      if (!res.ok) throw new Error('ticket reply failed: ' + res.status)
-      const updated = await res.json().catch(() => [])
-      if (!Array.isArray(updated) || updated.length !== 1) return json({ error: 'این تیکت بسته شده است و پاسخ‌دادن ممکن نیست.' }, 409)
+      const clientRef = (() => { const r = cleanStr(body?.clientRef, 64); return r && /^[A-Za-z0-9_-]{1,64}$/.test(r) ? r : null })()
+      // ---------- AUDIT-03: append اتمیک داخل RPC (قفل ردیف + مالکیت + closed-guard + idempotency) ----------
+      const rpcRes = await rest('rpc/yehja_ticket_append_reply', { method: 'POST', body: JSON.stringify({ p_ticket_id: id, p_body: tBody, p_actor_user_id: String(profile.id), p_is_admin: false, p_client_ref: clientRef }) })
+      if (!rpcRes.ok) {
+        const raw = await rpcRes.text().catch(() => '')
+        let code = ''
+        try { code = String((JSON.parse(raw) as Record<string, unknown>)?.code ?? '') } catch { /* خام */ }
+        if (code === 'P0020' || code === 'P0021') return json({ error: 'تیکت پیدا نشد.' }, 404) // عدم افشای وجود تیکت دیگران
+        if (code === 'P0022') return json({ error: 'این تیکت بسته شده است و پاسخ‌دادن ممکن نیست.' }, 409)
+        if (code === 'P0023' || code === '22023') return json({ error: 'پاسخ ثبت نشد؛ لطفاً دوباره تلاش کنید.' }, 409)
+        console.error('ticket_reply rpc failed', rpcRes.status)
+        return json({ error: 'پاسخ ثبت نشد؛ دوباره تلاش کنید.' }, 500)
+      }
+      const out = await rpcRes.json().catch(() => null) as { deduplicated?: boolean } | null
       await audit(profile, 'ticket_reply', id)
-      return json({ ok: true })
+      return json({ ok: true, deduplicated: out?.deduplicated === true ? true : undefined })
     }
     if (action === 'ticket_close' && req.method === 'POST') {
       if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
@@ -1553,8 +1597,30 @@ const handler = async (req: Request): Promise<Response> => {
       const code = cleanStr(body?.code, 32) ?? ''
       const subtotal = Math.max(0, Math.round(Number(body?.subtotal) || 0))
       if (!code) return json({ error: 'کد تخفیف را وارد کنید.' }, 400)
+      // ---------- AUDIT-02: محدودیت نرخ اتمیک مبتنی بر دیتابیس (قبل از هر خوانش کوپن) ----------
+      // کلید فقط هویت حساب است (uuid پروفایل) — هیچ شماره تلفن/IP خام در جدول یا لاگ ثبت نمی‌شود.
+      // limiter در دیتابیس است (نه حافظهٔ این instance) ⇒ تحت چند instance هم معتبر است؛ همهٔ تلاش‌ها روی یک ردیف سریال می‌شوند.
+      const RL_KEY = 'coupon_check:u:' + String(profile?.id ?? 'unknown')
+      const RL_LIMIT = 20
+      const RL_WINDOW = 600
+      const RL_MAX_FAILS = 10
+      const RL_LOCKOUT = 600
+      const rlRes = await rest('rpc/yehja_rate_check_and_incr', { method: 'POST', body: JSON.stringify({ p_key: RL_KEY, p_limit: RL_LIMIT, p_window_seconds: RL_WINDOW }) })
+      if (!rlRes.ok) {
+        // fail-closed: بدون limiter هیچ اعتبارسنجی‌ای انجام نمی‌شود و هیچ جزئياتی از کوپن افشا نمی‌شود
+        console.error('coupon_check rate limiter unavailable', rlRes.status)
+        try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'coupon_check_rate_limiter_unavailable', severity: 'high', details: 'account ' + String(profile?.id ?? '') + ' — limiter RPC failed; fail-closed' }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+        return json({ error: 'سرویس در حال حاضر در دسترس نیست؛ لحظه‌ای دیگر دوباره تلاش کنید.' }, 503)
+      }
+      const rl = await rlRes.json().catch(() => null) as { allowed?: boolean; locked_until?: string | null } | null
+      if (!rl || rl.allowed !== true) {
+        // پیام یکسان برای «عبور از سقف» و «قفل زمانی» — بدون افشای حالت داخلی
+        return json({ error: 'تلاش‌های شما بیش از حد مجاز است؛ چند دقیقه دیگر دوباره تلاش کنید.' }, 429)
+      }
       const q = await couponQuote(code, subtotal, phone)
-      if (!q.ok) return json({ error: q.error }, 400)
+      // ثبت نتیجه (best-effort): موفقیت ⇒ صفرکردن شمارندهٔ شکست؛ شکست ⇒ +۱ (رسیدن به سقف ⇒ قفل زمانی)
+      await rest('rpc/yehja_rate_outcome', { method: 'POST', body: JSON.stringify({ p_key: RL_KEY, p_success: q.ok === true, p_max_fails: RL_MAX_FAILS, p_lockout_seconds: RL_LOCKOUT }) }).catch(() => null)
+      if (!q.ok) return json({ error: 'کد تخفیف معتبر نیست یا در حال حاضر قابل استفاده نیست.' }, 400) // پیام یکسان برای همهٔ شکست‌ها — بدون افشای وجود/عدم وجود کد
       return json({ ok: true, code: q.code, discount: q.discount })
     }
 
@@ -2564,24 +2630,23 @@ const handler = async (req: Request): Promise<Response> => {
       const id = cleanStr(body?.id, 120)
       const tBody = cleanStr(body?.body, 5000)
       if (!id || !tBody) return json({ error: 'شناسه و متن پاسخ الزامی است.' }, 400)
-      const oRes = await rest('yehja_tickets?select=id,status,data&id=eq.' + encodeURIComponent(id) + '&limit=1')
-      if (!oRes.ok) throw new Error('rest failure: ' + oRes.status)
-      const rows = await oRes.json().catch(() => [])
-      if (!Array.isArray(rows) || rows.length !== 1) return json({ error: 'تیکت پیدا نشد.' }, 404)
-      if (rows[0].status === 'closed') return json({ error: 'این تیکت بسته شده است.' }, 409)
-      const d = asObj(rows[0].data) ?? {}
-      const replies = Array.isArray(d.replies) ? [...d.replies as unknown[]] : []
-      replies.push({ from: 'admin', body: tBody, at: Date.now() })
-      const res = await rest('yehja_tickets?id=eq.' + encodeURIComponent(id) + '&status=neq.closed', {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'answered', updated_at: new Date().toISOString(), data: { ...d, replies } }),
-        headers: { Prefer: 'return=representation' },
-      })
-      if (!res.ok) throw new Error('ticket admin reply failed: ' + res.status)
-      const updated = await res.json().catch(() => [])
-      if (!Array.isArray(updated) || updated.length !== 1) return json({ error: 'این تیکت بسته شده است.' }, 409)
+      const clientRef = (() => { const r = cleanStr(body?.clientRef, 64); return r && /^[A-Za-z0-9_-]{1,64}$/.test(r) ? r : null })()
+      // ---------- AUDIT-03: append اتمیک داخل RPC (قفل ردیف + closed-guard + idempotency) ----------
+      const rpcRes = await rest('rpc/yehja_ticket_append_reply', { method: 'POST', body: JSON.stringify({ p_ticket_id: id, p_body: tBody, p_actor_user_id: String(profile.id), p_is_admin: true, p_client_ref: clientRef }) })
+      if (!rpcRes.ok) {
+        const raw = await rpcRes.text().catch(() => '')
+        let code = ''
+        try { code = String((JSON.parse(raw) as Record<string, unknown>)?.code ?? '') } catch { /* خام */ }
+        if (code === 'P0020') return json({ error: 'تیکت پیدا نشد.' }, 404)
+        if (code === 'P0021') return json({ error: 'forbidden' }, 403) // دفاع در عمق — برای ادمین رخ نمی‌دهد
+        if (code === 'P0022') return json({ error: 'این تیکت بسته شده است.' }, 409)
+        if (code === 'P0023' || code === '22023') return json({ error: 'پاسخ ثبت نشد؛ دوباره تلاش کنید.' }, 409)
+        console.error('ticket_admin_reply rpc failed', rpcRes.status)
+        return json({ error: 'پاسخ ثبت نشد؛ دوباره تلاش کنید.' }, 500)
+      }
+      const out = await rpcRes.json().catch(() => null) as { deduplicated?: boolean } | null
       await audit(profile, 'ticket_admin_reply', id)
-      return json({ ok: true })
+      return json({ ok: true, deduplicated: out?.deduplicated === true ? true : undefined })
     }
     if (action === 'ticket_admin_close' && req.method === 'POST') {
       if (!isAdmin) return json({ error: 'forbidden' }, 403)
