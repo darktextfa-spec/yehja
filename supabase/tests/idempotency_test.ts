@@ -182,7 +182,8 @@ Deno.test('S10 پاسخ مبهم (شبکه/5xx): چیزی پاک نمی‌شود
   await markOrderAttempted(store, 'prof-1')
   assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: true, error: 'network' }).kind, 'ambiguous')
   await finishOrderAttemptAmbiguous()
-  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'bad' }).kind, 'definitive_failure')
+  // نبود کد/status هرگز قطعی نیست — حتی اگر ambiguous:false باشد (ناوردایی جدید Phase 6)
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'bad' }).kind, 'ambiguous')
   const i2 = await restoreOrderAttempt(store, fp, 'prof-1', baseDraft)
   assertEquals(i2.key, i1.key)
   assertEquals(i2.state, 'attempted')
@@ -679,11 +680,13 @@ Deno.test('S42 status به‌تنهایی هرگز قطعی نیست: فقط ک�
   // mismatch همچنان Attempt را خاتمه نمی‌دهد
   assertEquals(classifyPlaceOrderOutcome({ ok: false, code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH', ambiguous: false }).kind, 'mismatch')
   assertEquals(isDefinitivePlaceOrderFailure(409, 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH'), false)
-  // دفاع عمقی: وقتی status موجود است، پرچمِ ambiguous حتی اگر دوستداره بولين false باشد، allowlist اجرا می‌شود
+  // دفاع عمقی: حتی اگر ambiguous:false باشد، allowlist شرط است — کد ناشناخته ⇒ مبهم
   assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, code: 'TOTALLY_UNKNOWN', status: 409, error: 'x' }).kind, 'ambiguous')
   assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: true, code: 'INSUFFICIENT_STOCK', status: 409, error: 'x' }).kind, 'definitive_failure')
-  // بدون status (فرم قدیمی): پرچم ambiguous معتبر است
-  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'x' }).kind, 'definitive_failure')
+  // نبود status یا نبود کد هرگز قطعی نیست — حتی اگر ambiguous:false باشد
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'x' }).kind, 'ambiguous')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, code: 'INSUFFICIENT_STOCK', error: 'x' }).kind, 'ambiguous')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'x', status: 409 }).kind, 'ambiguous')
   assertEquals(classifyPlaceOrderOutcome({ ok: false, ambiguous: true, error: 'x' }).kind, 'ambiguous')
 })
 
@@ -854,4 +857,62 @@ Deno.test('S51 کد تراکنشی شناخته‌شده با پاک‌سازی 
   const peeked = await peekOrderAttempt(store2, 'prof-1')
   assertEquals(peeked?.key, info2.key, 'mismatch هیچ‌چیز پاک/عوض نکرد')
   assertEquals(peeked?.state, 'attempted')
+})
+
+Deno.test('S52 خطای محلی نبود نشست / شکست getSession ⇒ ambiguous؛ Attempt پاک/عوض نمی‌شود (هرگز قطعی نیست)', async () => {
+  const { localAuthFailureOutcome } = await import('../../src/lib/orderOutcome.ts')
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const info1 = await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  await markOrderAttempted(store, 'prof-1')
+  // همان shapes ای که orderApi برمی‌گرداند (توکن نیست / getSession رد می‌شود)
+  for (const msg of ['برای ثبت سفارش وارد حساب شوید.', 'بازیابی نشست کاربری ممکن نشد؛ چند لحظه دیگر دوباره تلاش کنید.']) {
+    const outcome = localAuthFailureOutcome(msg)
+    assertEquals(outcome.ok, false)
+    assertEquals(outcome.ambiguous, true)
+    assertEquals(outcome.status, 0)
+    assertEquals(classifyPlaceOrderOutcome(outcome).kind, 'ambiguous')
+    assertEquals(isDefinitivePlaceOrderFailure(outcome.status ?? -1, (outcome as { code?: string }).code), false)
+  }
+  await finishOrderAttemptAmbiguous() // no-op در مقابل مبهم
+  const peeked = await peekOrderAttempt(store, 'prof-1')
+  assertEquals(peeked?.key, info1.key, 'Attempt عمداً دست‌نخورده ماند')
+  assertEquals(peeked?.state, 'attempted')
+})
+
+Deno.test('S53 قطعی با شکست پاک‌سازی تأییدشده ⇒ fail-closed؛ هیچ کلید جایگزینی ساخته نمی‌شود؛ Attempt حفظ می‌شود', async () => {
+  const base = memStore()
+  const v3Slot = await v3SlotFor('prof-1')
+  const failingRemove = {
+    getItem: (k: string) => base.getItem(k),
+    setItem: (k: string, v: string) => { base.setItem(k, v) },
+    removeItem: (k: string) => { if (k === v3Slot) throw new Error('denied'); base.removeItem(k) },
+  }
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const info1 = await ensureOrderKey(base, fp, 'prof-1', baseDraft)
+  await markOrderAttempted(base, 'prof-1')
+  const outcome = failureFromHttpResponse(409, { code: 'INSUFFICIENT_STOCK', error: 'موجودی کافی نیست.' })
+  assertEquals(classifyPlaceOrderOutcome(outcome).kind, 'definitive_failure')
+  const res = await finishOrderAttemptDefinitiveFailure(failingRemove, 'prof-1', fp)
+  assertEquals(res, null, 'پاک‌سازی تأیید نشد ⇒ null (fail-closed)؛ Checkout سفارش تازه را بلاک می‌کند')
+  const peeked = await peekOrderAttempt(base, 'prof-1')
+  assertEquals(peeked?.key, info1.key, 'کلید attempted هنوز همان است')
+  assertEquals(peeked?.state, 'attempted')
+  assertEquals([...base._map.keys()].filter((k) => k.startsWith('yehja-order-idem-v3:')).length, 1, 'هیچ کلید تازه‌ای ساخته نشد')
+})
+
+Deno.test('S54 قطعی با پاک‌سازی سالم ⇒ Attempt قبلی پاک + کلید تازهٔ not_attempted ساخته می‌شود (همان مسیر تأییدشده)', async () => {
+  const store = memStore()
+  const fp = await fingerprintOrder(baseEffective, 'prof-1')
+  const info1 = await ensureOrderKey(store, fp, 'prof-1', baseDraft)
+  await markOrderAttempted(store, 'prof-1')
+  const outcome = failureFromHttpResponse(409, { code: 'INSUFFICIENT_STOCK', error: 'موجودی کافی نیست.' })
+  assertEquals(classifyPlaceOrderOutcome(outcome).kind, 'definitive_failure')
+  const info2 = await finishOrderAttemptDefinitiveFailure(store, 'prof-1', fp)
+  if (info2 === null) throw new Error('پاک‌سازی تأیید نشد')
+  assertNotEquals(info2.key, info1.key)
+  assertEquals(info2.state, 'not_attempted')
+  const peeked = await peekOrderAttempt(store, 'prof-1')
+  assertEquals(peeked?.key, info2.key)
+  assertEquals(peeked?.state, 'not_attempted')
 })

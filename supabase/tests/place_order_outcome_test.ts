@@ -138,3 +138,55 @@ Deno.test('C14 قطعی فقط با پاک‌سازیِ تأییدشده قاب�
   assertEquals(classifyPlaceOrderOutcome(failureFromHttpResponse(500, { code: 'ORDER_RPC_FAILED' })).kind, 'ambiguous')
   assertEquals(classifyPlaceOrderOutcome(failureFromHttpResponse(500, { code: 'ORDER_PRECHECK_FAILED' })).kind, 'ambiguous')
 })
+
+// ---------- C15..C20 رگرسیون‌های Phase 6 — خطای محلی نشست و ناوردایی سختگیر classifier ----------
+
+Deno.test('C15 نبود نشست محلی / شکست getSession ⇒ ambiguous و status=۰؛ هرگز قطعی (مسیر محلی هیچ پاسخ HTTP ندارد)', async () => {
+  const { localAuthFailureOutcome } = await import('../../src/lib/orderOutcome.ts')
+  for (const msg of ['برای ثبت سفارش وارد حساب شوید.', 'بازیابی نشست کاربری ممکن نشد؛ چند لحظه دیگر دوباره تلاش کنید.']) {
+    const out = localAuthFailureOutcome(msg)
+    assertEquals(out.ok, false)
+    assertEquals(out.ambiguous, true)
+    assertEquals(out.status, 0)
+    assertEquals(out.code, undefined)
+    assertEquals(out.error, msg)
+    assertEquals(classifyPlaceOrderOutcome(out).kind, 'ambiguous')
+  }
+})
+
+Deno.test('C16 نبود status (با یا بدون کد) ⇒ ambiguous؛ پرچمِ ambiguous:false دیگر مدرک قطعی بودن نیست', () => {
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, error: 'x' }).kind, 'ambiguous')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, error: 'x', ambiguous: false }).kind, 'ambiguous')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, error: 'x', ambiguous: false, code: 'INSUFFICIENT_STOCK' }).kind, 'ambiguous', 'کد درست بدون status کافی نیست')
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, error: 'x', ambiguous: false, status: 409 }).kind, 'ambiguous', 'status بدون کد کافی نیست')
+})
+
+Deno.test('C17 کد ناشناخته + status مطابق allowlist ⇒ ambiguous (حتی 400/401/403/409)', () => {
+  for (const s of [400, 401, 403, 409]) {
+    assertEquals(classifyPlaceOrderOutcome(failureFromHttpResponse(s, { error: 'x', code: 'CLIENT_INVENTED_CODE' })).kind, 'ambiguous')
+  }
+})
+
+Deno.test('C18 کد شناخته‌شده + status دقیقاً مطابق ⇒ definitive (همهٔ ۸ کد از مسیر HTTP واقعی)', () => {
+  for (const [code, status] of DEFINITIVE_PLACE_ORDER_CODES) {
+    assertEquals(classifyPlaceOrderOutcome(failureFromHttpResponse(status, { error: 'x', code })).kind, 'definitive_failure', code)
+  }
+})
+
+Deno.test('C19 mismatch با/بدون status و با هر status ⇒ mismatch (هرگز definitive و هرگز ambiguous-پاک‌کننده)', () => {
+  assertEquals(classifyPlaceOrderOutcome({ ok: false, error: 'x', code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH' }).kind, 'mismatch')
+  for (const s of [400, 401, 403, 409, 500, 0]) {
+    const out = failureFromHttpResponse(s, { error: 'x', code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH' })
+    assertEquals(classifyPlaceOrderOutcome(out).kind, 'mismatch', 'status ' + s)
+    assertEquals(isDefinitivePlaceOrderFailure(s, 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH'), false)
+  }
+})
+
+Deno.test('C20 outcome بدون status هرگز definitive نمی‌شود — دفاع classifier مستقل از پرچمِ ambiguous (فاز ۶)', () => {
+  const out = failureFromHttpResponse(409, { error: 'موجودی کافی نیست.', code: 'INSUFFICIENT_STOCK' })
+  // حذف دستی status شبیه‌سازیِ «نباید از مسیر HTTP آمده باشد» است:
+  const noStatus = { ...out, status: undefined } as unknown as Parameters<typeof classifyPlaceOrderOutcome>[0]
+  assertEquals(classifyPlaceOrderOutcome(noStatus).kind, 'ambiguous')
+  const zeroStatus = { ...out, status: 0 }
+  assertEquals(classifyPlaceOrderOutcome(zeroStatus).kind, 'ambiguous', 'status=۰ (روی-سیم نیست) قطعی نیست')
+})

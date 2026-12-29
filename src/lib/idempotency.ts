@@ -485,17 +485,23 @@ export type OrderAttemptClassification =
   | { kind: 'definitive_failure' }
   | { kind: 'mismatch' }
 
-/** نتیجهٔ place_order سرور را به طبقهٔ تصمیم تبدیل می‌کند. */
+/**
+ * نتیجهٔ place_order سرور را به طبقهٔ تصمیم تبدیل می‌کند.
+ * ناوردایی سختگیر: «definitive_failure» فقط وقتی ممکن است که outcome **سه شرط** را داشته باشد:
+ *   ۱) کد خطای پایدار شناخته‌شدهٔ سرور (allowlist در orderOutcome)؛
+ *   ۲) status دقیقاً مطابق نگاشت همان کد؛
+ *   ۳) از مسیر parse پاسخ HTTP آمده باشد (status روی outcome ثبت شده باشد — خودِ status=۰ یعنی روی-سیم نیست).
+ * هر چیز دیگر (بدون status، بدون کد، کد ناشناخته، status نامنطبق) = ambiguous.
+ * پرچمِ ambiguous روی outcome هرگز مدرک قطعی بودن نیست.
+ * mismatch با هر status دستهٔ جداست و Attempt را خاتمه نمی‌دهد.
+ */
 export function classifyPlaceOrderOutcome(res: { ok: boolean; ambiguous?: boolean; deduplicated?: boolean; error?: string; code?: string; status?: number }): OrderAttemptClassification {
   if (res.ok) return { kind: 'success', deduplicated: res.deduplicated === true }
   if (res.code === 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH') return { kind: 'mismatch' }
-  if (typeof res.status === 'number') {
-    // دفاع عمقی: اگر status و code موجودند، فقط allowlist اجازهٔ قطعی می‌دهد — صرف‌نظر از پرچمِ ambiguous
-    return isDefinitivePlaceOrderFailure(res.status, res.code)
-      ? { kind: 'definitive_failure' }
-      : { kind: 'ambiguous' }
+  if (typeof res.status === 'number' && isDefinitivePlaceOrderFailure(res.status, res.code)) {
+    return { kind: 'definitive_failure' }
   }
-  return res.ambiguous ? { kind: 'ambiguous' } : { kind: 'definitive_failure' }
+  return { kind: 'ambiguous' }
 }
 
 /** قبل از ارسال درخواست: اسلات attempted می‌شود و این تأیید می‌شود (در شکست، خطا). */

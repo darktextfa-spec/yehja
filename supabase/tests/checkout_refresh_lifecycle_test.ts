@@ -9,6 +9,7 @@ import {
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure,
   getSessionStore, OrderKeyPersistError, CorruptStorageError,
 } from '../../src/lib/idempotency.ts'
+import { failureFromHttpResponse } from '../../src/lib/orderOutcome.ts'
 
 function memStore() {
   const m = new Map<string, string>()
@@ -105,7 +106,8 @@ Deno.test('R4 خطای قطعی 4xx: تلاش قبلی خاتمه می‌یاب�
   const fp1 = await fingerprintOrder(eff1, user)
   const info1 = await restoreOrderAttempt(store, fp1, user, draft1)
   await beginOrderAttempt(store, user)
-  const outcome = classifyPlaceOrderOutcome({ ok: false, ambiguous: false, error: 'کد کوپن نامعتبر' })
+  // قرارداد کد صریح: فقط کد allowlist + status مطابق — همان مسیر واقعی (P0002 → INVALID_ORDER @ 400)
+  const outcome = classifyPlaceOrderOutcome(failureFromHttpResponse(400, { code: 'INVALID_ORDER', error: 'کد کوپن نامعتبر است.' }))
   assertEquals(outcome.kind, 'definitive_failure')
   const info2 = await finishOrderAttemptDefinitiveFailure(store, user, fp1)
   assertNotEquals(info2?.key, info1.key)

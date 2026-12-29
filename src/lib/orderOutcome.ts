@@ -59,6 +59,15 @@ export function failureFromHttpResponse(status: number, body: unknown): PlaceOrd
   return { ok: false, ambiguous: !definitive, error: msg, code, status }
 }
 
+/**
+ * خطای محلیِ نبود نشست یا شکستِ getSession — هیچ پاسخ قطعی‌ای از سرور وجود ندارد.
+ * status=۰ (روی-سیم نیست) ⇒ حتی اگر کسی status/code جعل کند، allowlist تطبیق نمی‌کند — هرگز قطعی نیست.
+ * پیام فارسی کاربر را حفظ می‌کند؛ Attempt حفظ می‌شود (هرگز پاک/عوض نمی‌شود).
+ */
+export function localAuthFailureOutcome(message: string): PlaceOrderFailure {
+  return { ok: false, ambiguous: true, error: message, status: 0 }
+}
+
 /** معادل دقیقِ مسیر خطای شبکهٔ orderApi — همیشه ambiguous (کلید حفظ می‌شود) */
 export function networkFailureOutcome(): PlaceOrderFailure {
   return {

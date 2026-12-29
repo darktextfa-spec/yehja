@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { failureFromHttpResponse, networkFailureOutcome, placeOrderSuccessProblem } from './orderOutcome'
+import { failureFromHttpResponse, localAuthFailureOutcome, networkFailureOutcome, placeOrderSuccessProblem } from './orderOutcome'
 
 // ثبت سفارش فقط از طریق Edge Function (action=place_order) — تنها مسیر مجاز ثبت سفارش.
 // قیمت، موجودی، تخفیف و هزینهٔ ارسال فقط در سمت سرور (تراکنش yehja_place_order_transactional)
@@ -47,9 +47,18 @@ export type PlaceOrderOutcome =
 export { genIdempotencyKey } from './idempotency'
 
 export async function placeOrderRemote(input: PlaceOrderRemoteInput): Promise<PlaceOrderOutcome> {
-  const { data } = await supabase.auth.getSession()
-  const token = data.session?.access_token
-  if (!token) return { ok: false, ambiguous: false, error: 'برای ثبت سفارش وارد حساب شوید.' }
+  let token: string | undefined
+  try {
+    const { data } = await supabase.auth.getSession()
+    token = data.session?.access_token
+  } catch {
+    // شکست getSession: هیچ پاسخ قطعی‌ای از سرور نیست؛ Attempt حفظ می‌شود؛ کاربر باید نشست را بازیابی کند
+    return localAuthFailureOutcome('بازیابی نشست کاربری ممکن نشد؛ چند لحظه دیگر دوباره تلاش کنید.')
+  }
+  if (!token) {
+    // نبود نشست: هیچ پاسخی از سرور وجود ندارد؛ Attempt هرگز پاک/عوض نمی‌شود؛ کاربر باید وارد حساب شود
+    return localAuthFailureOutcome('برای ثبت سفارش وارد حساب شوید.')
+  }
 
   let res: Response
   try {
