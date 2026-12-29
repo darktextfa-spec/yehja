@@ -127,6 +127,10 @@ const PROFILES: Record<string, TestProfile> = {
   'tok-seller1': { authId: 'auth-20', profile: { id: 'prof-20', auth_user_id: 'auth-20', phone: '09126666666', name: 'فروشندهٔ آزمایشی یک', role: 'seller', wallet_balance: 0, data: {} } },
   // پروفایل آزمایشیِ نقش seller با دسترسیِ کاملِ دستی در yehja_user_permissions (همهٔ کلیدها true)
   'tok-seller2': { authId: 'auth-21', profile: { id: 'prof-21', auth_user_id: 'auth-21', phone: '09125555555', name: 'فروشندهٔ آزمایشی دو', role: 'seller', wallet_balance: 0, data: {} } },
+  // مالکِ با شمارهٔ در allow-list (OWNER_PHONE=09120000000 در زمان import تنظیم می‌شود)
+  'tok-owner1': { authId: 'auth-31', profile: { id: 'prof-31', auth_user_id: 'auth-31', phone: '09120000000', name: 'مالکِ تست یک', role: 'owner', wallet_balance: 0, data: {} } },
+  // مالکِ بدون شمارهٔ مجاز (همان process؛ allow-list با phone این اکانت تطبیق ندارد)
+  'tok-owner2': { authId: 'auth-32', profile: { id: 'prof-32', auth_user_id: 'auth-32', phone: '09128888888', name: 'مالکِ تست دو', role: 'owner', wallet_balance: 0, data: {} } },
   // پروفایل آزمایشیِ مسدودشده — برای اثبات ۴۰۳ FORBIDDEN قبل از هر RPC
   'tok-blocked': { authId: 'auth-40', profile: { id: 'prof-40', auth_user_id: 'auth-40', phone: '09123334444', name: 'کاربر مسدود', role: 'customer', wallet_balance: 0, data: {}, is_blocked: true } },
 }
@@ -514,7 +518,7 @@ Deno.env.set('YEHJA_DISABLE_SECRET_CACHE', '1')
 Deno.env.set('SUPABASE_URL', 'https://stub.invalid')
 Deno.env.set('SUPABASE_ANON_KEY', 'stub-anon')
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'stub-service')
-Deno.env.delete('OWNER_PHONE')
+Deno.env.set('OWNER_PHONE', '09120000000') // allow-listِ تست؛ فقط پروفایل‌های owner با همین شماره isOwner می‌شوند
 installFetchStub()
 
 const { handler, isCanonicalPhone, couponQuote } = await import('../functions/admin-api/index.ts')
@@ -2461,3 +2465,85 @@ Deno.test('۶۱) coupon_check: RPC «نتیجه» در دسترس نباشد ⇒
   assertEquals('discount' in data2, false)
   assertEquals(String(data2.error).includes('NOPE99'), false)
 })
+
+// ---------- AUDIT-03: مجوز پاسخ مدیر (سرورمحور)؛ جعل p_is_admin بی‌اثر؛ owner/seller gates ----------
+Deno.test('۶۲) ticket_admin_reply: ادمین (نقش admin) روی تیکت مشتری ⇒ ۲۰۰؛ پاسخ از «admin» و تیکت «answered»', async () => {
+  RESET()
+  seedTicket()
+  const res = await postAdmin('tok-admin1', 'ticket_admin_reply', { id: 'tk-1', body: 'پاسخ پشتیبانی' })
+  assertEquals(res.status, 200)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  const replies = (t.data as { replies: { from: string; body: string }[] }).replies
+  assertEquals(replies.length, 1)
+  assertEquals(replies[0].from, 'admin')
+  assertEquals(replies[0].body, 'پاسخ پشتیبانی')
+  assertEquals(t.status, 'answered')
+})
+
+Deno.test('۶۳) ticket_admin_reply: مالک با role=owner و شمارهٔ داخل allow-list ⇒ ۲۰۰ (پاسخ admin ثبت می‌شود)', async () => {
+  RESET()
+  seedTicket()
+  const res = await postAdmin('tok-owner1', 'ticket_admin_reply', { id: 'tk-1', body: 'پاسخ مالک' })
+  assertEquals(res.status, 200)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  assertEquals((t.data as { replies: { from: string }[] }).replies[0].from, 'admin')
+})
+
+Deno.test('۶۴) ticket_admin_reply: اکانت با role=owner ولی خارج از allow-list ⇒ ۴۰۳؛ هیچ پاسخی ثبت نمی‌شود؛ security_event ثبت می‌شود', async () => {
+  RESET()
+  seedTicket()
+  const res = await postAdmin('tok-owner2', 'ticket_admin_reply', { id: 'tk-1', body: 'پاسخ غیرمجاز' })
+  assertEquals(res.status, 403)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  assertEquals((t.data as { replies: unknown[] }).replies.length, 0)
+  assertEquals(stubState.securityEvents.some((e) => e.event_type === 'owner_phone_mismatch'), true)
+})
+
+Deno.test('۶۵) ticket_admin_reply/ticket_reply: seller (حتی با همهٔ پرمیشن‌ها) روی تیکت دیگران ⇒ ۴۰۳/۴۰۴؛ هیچ دسترسی‌ای ندارد', async () => {
+  RESET()
+  seedTicket()
+  const a = await postAdmin('tok-seller1', 'ticket_admin_reply', { id: 'tk-1', body: 'Seller نمی‌تواند' })
+  assertEquals(a.status, 403)
+  // seller با همهٔ keyهای permissions=true — باز هم isAdmin نمی‌شود
+  stubState.permDocs.set('prof-21', { reports: true, orders: true, products: true, products_manage: true, categories: true, coupons: true, reviews: true, content: true, settings: true, email: true, logs: true })
+  const b = await postAdmin('tok-seller2', 'ticket_admin_reply', { id: 'tk-1', body: 'Seller همه‌دسترسی هم نمی‌تواند' })
+  assertEquals(b.status, 403)
+  // seller روی تیکت خودش؟ فقط ticket_reply با مالکیت — تیکت مال کاربر۱ است پس ۴۰۴
+  const c = await postAdmin('tok-seller1', 'ticket_reply', { id: 'tk-1', body: 'Seller نمی‌بیند' })
+  assertEquals(c.status, 404)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  assertEquals((t.data as { replies: unknown[] }).replies.length, 0)
+})
+
+Deno.test('۶۶) ticket_reply: جعل p_is_admin/role در payload ⇒ بی‌اثر (سرور نقش را می‌سازد)', async () => {
+  RESET()
+  seedTicket()
+  // مشتری ادعا می‌کند ادمین است — روی تیکت خودش: پاسخ با from='user' ثبت می‌شود
+  const mine = await postAdmin('tok-user1', 'ticket_reply', { id: 'tk-1', body: 'من ادمینم!', p_is_admin: true, is_admin: true, role: 'admin' })
+  assertEquals(mine.status, 200)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  assertEquals((t.data as { replies: { from: string }[] }).replies[0].from, 'user')
+  assertEquals(t.status, 'open')
+  // ...و روی تیکت دیگران: باز هم رد می‌شود (p_is_admin جعلی بی‌اثر)
+  const other = await postAdmin('tok-user2', 'ticket_reply', { id: 'tk-1', body: 'من هم ادمینم!', p_is_admin: true })
+  assertEquals(other.status, 404)
+  assertEquals((t.data as { replies: unknown[] }).replies.length, 1)
+})
+
+Deno.test('۶۷) ticket_reply/ticket_admin_reply: retry همان پاسخ با clientRef ⇒ dedup؛ دو پاسخ مستقل با متن یکسان (بدون clientRef) ⇒ هر دو ثبت می‌شوند', async () => {
+  RESET()
+  seedTicket()
+  const r1 = await postAdmin('tok-admin1', 'ticket_admin_reply', { id: 'tk-1', body: 'یک متن', clientRef: 'admin-retry-001' })
+  assertEquals(r1.status, 200)
+  const r2 = await postAdmin('tok-admin1', 'ticket_admin_reply', { id: 'tk-1', body: 'یک متن', clientRef: 'admin-retry-001' })
+  assertEquals(r2.status, 200)
+  assertEquals((await r2.json()).deduplicated, true)
+  // دو پاسخ مستقل، دقیقاً با همان متن، بدون clientRef ⇒ نباید deduplicate شوند
+  const a = await postAdmin('tok-user1', 'ticket_reply', { id: 'tk-1', body: 'یک متن' })
+  assertEquals(a.status, 200)
+  const b = await postAdmin('tok-user1', 'ticket_reply', { id: 'tk-1', body: 'یک متن' })
+  assertEquals(b.status, 200)
+  const t = stubState.tickets.find((x) => x.id === 'tk-1')!
+  assertEquals((t.data as { replies: { from: string; clientRef?: string }[] }).replies.length, 3)
+})
+
