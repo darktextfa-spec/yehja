@@ -48,11 +48,22 @@ const stubState = {
   tickets: [] as { id: string; user_id: string; status: string; ticket_number?: string; data: unknown }[],
   abandonedCarts: [] as { id: string; user_id: string; status: string; item_count: number; subtotal: number; phone: string; email: string | null; name: string | null; items: unknown; notify_count: number; notified_at: string | null; coupon_code: string | null; last_seen_at: string; claim_expires_at: string | null; claimed_by: string | null }[],
   forceClaimRpcDown: false,
+  // AUDIT-04/02: کنترل و رصد providerها و خرابی finalize/release/outcome
+  forceEmailOk: null as boolean | null,   // null = fail (نبود کلید) — رفتار پیش‌فرض قبلی
+  forceSmsOk: null as boolean | null,
+  forceOutcomeRpcDown: false,             // فقط RPC نتیجهٔ محدودیت نرخ down می‌شود (rate-check سالم می‌ماند)
+  forceReleaseClaimFail: false,           // PATCH آزادسازی claim در شکست ارسال ⇒ خطای ۵۰۰
+  forceFinalizeClaimLoss: false,          // finalize ⇒ [] برمی‌گرداند (claim در میان پرواز از دست رفته)
+  sentEmails: [] as { to: string; subject: string; html: string }[],
+  sentSms: [] as { phone: string; message: string }[],
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
+// نکتهٔ فنی: Response با status 204/205/304 نمی‌تواند body داشته باشد؛ وگرنه Response constructor خطا می‌دهد
 const jsonRes = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  (status === 204 || status === 205 || status === 304)
+    ? new Response(null, { status, headers: { 'content-type': 'application/json' } })
+    : new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 // شبیه‌سازیِ in-memory همان قراردادی که migration تراکنشی ارائه می‌دهد:
 // dedup روی (user_id, data->>'idempotencyKey') + کسر موجودی + درج سفارش — اتمیک در سطح stub
@@ -193,7 +204,7 @@ function installFetchStub() {
       return Promise.resolve(jsonRes({ allowed: cur.count <= limit, count: cur.count, remaining: Math.max(0, limit - cur.count) }))
     }
     if (path === '/rest/v1/rpc/yehja_rate_outcome') {
-      if (stubState.forceRateLimitRpcDown) return Promise.resolve(jsonRes({ message: 'limiter down' }, 500))
+      if (stubState.forceRateLimitRpcDown || stubState.forceOutcomeRpcDown) return Promise.resolve(jsonRes({ message: 'outcome down' }, 500))
       const p = JSON.parse(bodyText) as Record<string, unknown>
       const key = String(p.p_key ?? '')
       const maxFails = Number(p.p_max_fails) || 10
@@ -257,6 +268,41 @@ function installFetchStub() {
       for (const c of rows) { c.claimed_by = worker; c.claim_expires_at = new Date(now + 900e3).toISOString() }
       return Promise.resolve(jsonRes(rows))
     }
+    if (path === '/rest/v1/yehja_secrets') {
+      // کلیدها فقط با پرچم‌های صریح تست اعطا می‌شوند؛ پیش‌فرض = هیچ کلیدی وجود ندارد (provider همیشه fail)
+      const keyFilter = qs.get('key') ?? ''
+      const m = keyFilter.match(/^eq\.(.+)$/)
+      const key = m ? decodeURIComponent(m[1]) : ''
+      if (key === 'RESEND_API_KEY' && stubState.forceEmailOk === true) return Promise.resolve(jsonRes([{ value: 'stub-resend-key' }]))
+      if (key === 'RESEND_FROM' && stubState.forceEmailOk === true) return Promise.resolve(jsonRes([{ value: 'test@example.com' }]))
+      if (key === 'KAVENEGAR_API_KEY' && stubState.forceSmsOk === true) return Promise.resolve(jsonRes([{ value: 'stub-kavenegar-key' }]))
+      return Promise.resolve(jsonRes([]))
+    }
+    if (path === '/rest/v1/yehja_email_logs') {
+      return Promise.resolve(jsonRes(null, 201))
+    }
+    if (path === '/rest/v1/yehja_sms_logs') {
+      return Promise.resolve(jsonRes(null, 201))
+    }
+    if (path === '/emails') {
+      // api.resend.com — فقط وقتی کلید stub داده شده باشیم؛ در غیر این صورت ۵۰۲
+      if (stubState.forceEmailOk === true) {
+        try { const row = JSON.parse(bodyText); stubState.sentEmails.push({ to: String(row?.to?.[0] ?? ''), subject: String(row?.subject ?? ''), html: String(row?.html ?? '') }) } catch { /* خام */ }
+        return Promise.resolve(jsonRes({ id: 'email-stub-1' }))
+      }
+      return Promise.resolve(jsonRes({ message: 'provider down' }, 502))
+    }
+    if (path.startsWith('/v1/') && path.endsWith('/sms/send.json')) {
+      // api.kavenegar.com — فقط وقتی کلید stub داده شده باشیم؛ در غیر این صورت ۵۰۲
+      const u = new URL(url)
+      const phone = u.searchParams.get('receptor') ?? ''
+      const message = u.searchParams.get('message') ?? ''
+      if (stubState.forceSmsOk === true) {
+        stubState.sentSms.push({ phone, message })
+        return Promise.resolve(jsonRes({ entries: [{ status: 200 }] }))
+      }
+      return Promise.resolve(jsonRes({ message: 'provider down' }, 502))
+    }
     if (path === '/rest/v1/yehja_settings') {
       return Promise.resolve(jsonRes([{ data: { orderEmailNotifications: false, welcomeEmailNotifications: false } }]))
     }
@@ -272,6 +318,9 @@ function installFetchStub() {
         try { patch = JSON.parse(bodyText) as Record<string, unknown> } catch { /* خام */ }
         if (idx < 0) return Promise.resolve(jsonRes([]))
         if (ownerMatch && stubState.abandonedCarts[idx].claimed_by !== ownerMatch[1]) return Promise.resolve(jsonRes([])) // claim از دست رفته ⇒ هیچ تغییری
+        const isFinalize = 'notified_at' in patch
+        if (stubState.forceFinalizeClaimLoss && isFinalize) return Promise.resolve(jsonRes([])) // claim در میان پرواز از دست رفت
+        if (stubState.forceReleaseClaimFail && !isFinalize && patch.claimed_by === null) return Promise.resolve(jsonRes({ message: 'release boom' }, 500))
         const cur = stubState.abandonedCarts[idx]
         stubState.abandonedCarts[idx] = { ...cur, ...patch } as typeof cur
         const wantRep = String((init?.headers as Record<string, string> | undefined)?.Prefer ?? '').includes('return=representation')
@@ -460,6 +509,8 @@ function installFetchStub() {
   }
 }
 
+// خاموش‌کردن کش درون‌فرآیندی secretها — بدون آن، کلیدِ providerِ یک تست می‌تواند در تست بعدی از کش خوانده شود
+Deno.env.set('YEHJA_DISABLE_SECRET_CACHE', '1')
 Deno.env.set('SUPABASE_URL', 'https://stub.invalid')
 Deno.env.set('SUPABASE_ANON_KEY', 'stub-anon')
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'stub-service')
@@ -495,6 +546,13 @@ const RESET = () => {
   stubState.tickets = []
   stubState.abandonedCarts = []
   stubState.forceClaimRpcDown = false
+  stubState.forceEmailOk = null
+  stubState.forceSmsOk = null
+  stubState.forceOutcomeRpcDown = false
+  stubState.forceReleaseClaimFail = false
+  stubState.forceFinalizeClaimLoss = false
+  stubState.sentEmails = []
+  stubState.sentSms = []
   stubState.couponRpcCalls = 0
   stubState.lastCouponRpc = null
   stubState.forceCouponRpcCode = null
@@ -2218,3 +2276,168 @@ Deno.test('۵۲) abandoned_cart_run: claim در دیتابیس شکست بخور
   assertEquals(data.sent, 0)
   assertEquals(stubState.insertedCoupons.length, 0) // هیچ کوپنی ساخته نشد
 })
+
+// ---------- AUDIT-04: سبد رهاشده — notified_at فقط با ≥۱ کانال موفق؛ release CAS؛ سقف ۳ تلاش ----------
+type AbandonedCart = (typeof stubState.abandonedCarts)[number]
+const mkCart = (over: Partial<AbandonedCart> = {}): AbandonedCart => ({
+  id: 'cart-1', user_id: 'prof-1', status: 'active', item_count: 2, subtotal: 500000,
+  phone: '09121234567', email: 'user@example.com', name: 'مشتری تست',
+  items: [{ id: 'prod-1', qty: 1 }], notify_count: 0, notified_at: null, coupon_code: null,
+  last_seen_at: new Date(Date.now() - 3 * 3600e3).toISOString(),
+  claim_expires_at: null, claimed_by: null,
+  ...over,
+})
+const abandonedRun = () => {
+  Deno.env.set('ABANDONED_CART_CRON_SECRET', 'test-cron-secret')
+  return handler(new Request('https://stub.invalid/functions/v1/admin-api?action=abandoned_cart_run', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-cron-secret': 'test-cron-secret' },
+    body: '{}',
+  })).finally(() => Deno.env.delete('ABANDONED_CART_CRON_SECRET'))
+}
+
+Deno.test('۵۳) سبد رهاشده: هر دو کانال شکست خوردند ⇒ notified_at ست نمی‌شود؛ claim با CAS آزاد؛ notify_count یک واحد بالا می‌رود؛ کوپن فقط یک‌بار ساخته و در تلاش بعدی reuse می‌شود', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = false
+  stubState.forceSmsOk = false
+  const r1 = await abandonedRun()
+  const d1 = await r1.json()
+  assertEquals(d1.sent, 0)
+  assertEquals(d1.failed, 1)
+  const c1 = stubState.abandonedCarts.find((c) => c.id === 'cart-1')
+  assertEquals(c1?.notified_at, null) // هیچ علامت‌گذاری «اعلان شده» نیست
+  assertEquals(c1?.claimed_by, null) // claim با CAS آزاد شد
+  assertEquals(c1?.notify_count, 1) // تلاش مصرف شد
+  assertEquals(stubState.insertedCoupons.length, 1)
+  const code = String((stubState.insertedCoupons[0] as Record<string, unknown>).code)
+  assertEquals(c1?.coupon_code, code) // کد پایدار روی سبد ماندگار شده
+  // تلاش دوم: کوپن جدید ساخته نمی‌شود؛ همان کد reuse می‌شود
+  const r2 = await abandonedRun()
+  const d2 = await r2.json()
+  assertEquals(d2.sent, 0)
+  assertEquals(stubState.insertedCoupons.length, 1)
+  const c2 = stubState.abandonedCarts.find((c) => c.id === 'cart-1')
+  assertEquals(c2?.coupon_code, code)
+  assertEquals(c2?.notify_count, 2)
+  assertEquals(c2?.notified_at, null)
+})
+
+Deno.test('۵۴) سبد رهاشده: رعایت سقف سه تلاش — پس از سه شکست متوالی، اجرای چهارم هیچ سبدی claim نمی‌کند', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = false
+  stubState.forceSmsOk = false
+  await abandonedRun()
+  await abandonedRun()
+  await abandonedRun()
+  const c = stubState.abandonedCarts.find((x) => x.id === 'cart-1')
+  assertEquals(c?.notify_count, 3)
+  const r4 = await abandonedRun()
+  const d4 = await r4.json()
+  assertEquals(d4.total, 0) // هیچ سبدی eligible نیست
+  assertEquals(d4.sent, 0)
+})
+
+Deno.test('۵۵) سبد رهاشده: بازیابی پس از crash — coupon_code ذخیره‌شده reuse می‌شود؛ هیچ کوپن جدیدی ساخته نمی‌شود', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart({ coupon_code: 'BACKEXIST7', notify_count: 1 })]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = true
+  const res = await abandonedRun()
+  const d = await res.json()
+  assertEquals(d.sent, 1)
+  assertEquals(stubState.insertedCoupons.length, 0) // کوپن جدید ساخته نشد
+  assertEquals(stubState.sentSms.length, 1)
+  assertEquals(stubState.sentSms[0].message.includes('BACKEXIST7'), true)
+  assertEquals(stubState.sentEmails.length, 1)
+  assertEquals(stubState.sentEmails[0].html.includes('BACKEXIST7'), true)
+})
+
+Deno.test('۵۶) سبد رهاشده: فقط SMS موفق ⇒ notified_at ست می‌شود؛ sent=۱؛ audit هر کانال را جدا ثبت می‌کند (و بدون شماره تلفن است)', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = false
+  stubState.forceSmsOk = true
+  const res = await abandonedRun()
+  const d = await res.json()
+  assertEquals(d.sent, 1)
+  const c = stubState.abandonedCarts.find((x) => x.id === 'cart-1')
+  assertEquals(c?.notified_at !== null && c?.notified_at !== undefined, true)
+  assertEquals(c?.claimed_by, null)
+  const aud = stubState.auditEntries.find((e) => e.action === 'cart_remind')
+  const details = (aud?.details ?? {}) as Record<string, unknown>
+  assertEquals(details.email_delivered, false)
+  assertEquals(details.sms_delivered, true)
+  assertEquals('phone' in details, false) // audit بدون PII خام
+  assertEquals('delivered' in details, false) // «تحویل» مبهم ثبت نمی‌شود
+})
+
+Deno.test('۵۷) سبد رهاشده: فقط email موفق ⇒ notified_at ست می‌شود؛ sent=۱؛ audit کانال ناموفق را صریح ثبت می‌کند', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = false
+  const res = await abandonedRun()
+  const d = await res.json()
+  assertEquals(d.sent, 1)
+  const c = stubState.abandonedCarts.find((x) => x.id === 'cart-1')
+  assertEquals(c?.notified_at !== null && c?.notified_at !== undefined, true)
+  const aud = stubState.auditEntries.find((e) => e.action === 'cart_remind')
+  const details = (aud?.details ?? {}) as Record<string, unknown>
+  assertEquals(details.email_delivered, true)
+  assertEquals(details.sms_delivered, false)
+  assertEquals('phone' in details, false)
+})
+
+Deno.test('۵۸) سبد رهاشده: هر دو کانال موفق ⇒ notified_at ست می‌شود؛ sent=۱؛ هر دو audit flag true', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = true
+  const res = await abandonedRun()
+  const d = await res.json()
+  assertEquals(d.sent, 1)
+  assertEquals(stubState.sentEmails.length, 1)
+  assertEquals(stubState.sentSms.length, 1)
+  const aud = stubState.auditEntries.find((e) => e.action === 'cart_remind')
+  const details = (aud?.details ?? {}) as Record<string, unknown>
+  assertEquals(details.email_delivered, true)
+  assertEquals(details.sms_delivered, true)
+})
+
+Deno.test('۵۹) سبد رهاشده: شکست release (claim مال خودمان است ولی PATCH آزادسازی خراب می‌شود) ⇒ بدون کرش؛ notified_at ست نمی‌شود؛ claim دست‌نخورده؛ security_event ثبت می‌شود', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = false
+  stubState.forceSmsOk = false
+  stubState.forceReleaseClaimFail = true
+  const res = await abandonedRun()
+  const d = await res.json()
+  assertEquals(d.sent, 0)
+  assertEquals(d.failed, 1)
+  const c = stubState.abandonedCarts.find((x) => x.id === 'cart-1')
+  assertEquals(c?.notified_at, null)
+  assertEquals(String(c?.claimed_by ?? '').startsWith('cart-'), true) // claim آزاد نشد و دست‌نخورده ماند
+  assertEquals(c?.notify_count, 0) // شمارنده اعمال نشد چون release شکست خورد
+  assertEquals(stubState.securityEvents.some((e) => e.event_type === 'abandoned_cart_release_failed'), true)
+})
+
+Deno.test('۶۰) سبد رهاشده: finalize با claim از دست رفته ⇒ ردیف تغییر نمی‌کند؛ notified_at ست نمی‌شود؛ sent=۰؛ security_event ثبت می‌شود (رفتار at-least-once حفظ می‌شود)', async () => {
+  RESET()
+  stubState.abandonedCarts = [mkCart()]
+  stubState.forceEmailOk = true
+  stubState.forceSmsOk = true
+  stubState.forceFinalizeClaimLoss = true
+  const res = await abandonedRun()
+  const d = await res.json()
+  assertEquals(d.sent, 0)
+  assertEquals(d.failed, 1)
+  const c = stubState.abandonedCarts.find((x) => x.id === 'cart-1')
+  assertEquals(c?.notified_at, null) // finalize چیزی ننوشت
+  assertEquals(String(c?.claimed_by ?? '').startsWith('cart-'), true) // claim عمداً به TTL سپرده شد (بدون release پس از ارسال)
+  assertEquals(stubState.securityEvents.some((e) => e.event_type === 'abandoned_cart_finalize_lost'), true)
+  // پیامک/ایمیل ارسال شده بودند ولی قطعی ثبت نشد — پنجرهٔ at-least-once مستند است
+  assertEquals(stubState.sentSms.length, 1)
+})
+

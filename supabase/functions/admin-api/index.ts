@@ -85,10 +85,12 @@ const SECRET_REGISTRY = [
 // کلیدهایی که فقط از ENV می‌آیند و ذخیرهٔ جدولی برایشان بی‌اثر است؛ نوشتن/حذف از پنل ممنوع
 const ENV_ONLY_KEYS: Set<string> = new Set(['OWNER_PHONE'])
 const SECRET_KEYS: Set<string> = new Set(SECRET_REGISTRY.map((x) => x.key))
+// کش درون‌فرآیندی کلیدهای Vault — در تست‌ها با YEHJA_DISABLE_SECRET_CACHE=1 خاموش می‌شود (فقط تست؛ بدون اثر امنیتی: خواندن مجدد از db/env)
+const SECRET_CACHE_ENABLED = Deno.env.get('YEHJA_DISABLE_SECRET_CACHE') !== '1'
 const secretCache = new Map<string, string>()
 async function getSecret(key: string): Promise<string> {
   if (ENV_ONLY_KEYS.has(key)) return Deno.env.get(key) ?? ''
-  if (secretCache.has(key)) return secretCache.get(key) ?? ''
+  if (SECRET_CACHE_ENABLED && secretCache.has(key)) return secretCache.get(key) ?? ''
   let value = ''
   try {
     const r = await rest(`yehja_secrets?select=value&key=eq.${encodeURIComponent(key)}&limit=1`)
@@ -97,7 +99,7 @@ async function getSecret(key: string): Promise<string> {
     if (typeof dbValue === 'string' && dbValue.length > 0) value = dbValue
   } catch (e) { console.error('secret read failed', key, e) }
   if (!value) value = Deno.env.get(key) ?? ''
-  secretCache.set(key, value)
+  if (SECRET_CACHE_ENABLED) secretCache.set(key, value)
   return value
 }
 async function secretStatus(profileId: string | undefined) {
@@ -531,7 +533,9 @@ async function sendKaveNegar(phone: string, message: string, event: string): Pro
 //   ۲) وگرنه کوپن ساخته و «پیش از ارسال» روی سبد ذخیره می‌شود (بازیابی crash بدون کوپن تکراری)؛
 //   ۳) ارسال ایمیل/پیامک؛ سپس finalize با شرط مالکیت claim (claimed_by=<worker>) — compare-and-set؛
 //      اگر کارگر دیگری سبد را بازیابی کرده بود، این worker چیزی نمی‌نویسد و sent حساب نمی‌کند؛
-//   ۴) شکست ⇒ notify_count+1 بدون notified_at (retry کنترل‌شده و محدود: حداکثر ۳ نوبت طبق eligibility تابع claim).
+//   ۴) هر دو کانال شکست خوردند ⇒ notified_at هرگز تنظیم نمی‌شود؛ claim با CAS آزاد (claimed_by=<worker>) و notify_count+1؛
+//      retry کنترل‌شده و محدود: حداکثر ۳ نوبت طبق eligibility تابع claim. اگر فقط یک کانال موفق باشد (partial delivery)،
+//      آن اجرا موفق حساب می‌شود و notified_at ثبت می‌شود — successِ هر دو کانال هرگز ادعا نمی‌شود (audit هر کانال جدا ثبت می‌شود).
 // محدودیت صادقانه: exactly-once برای پیامک/ایمیل تضمین‌شده نیست (providerها idempotency ندارند)؛
 // crash بین «ارسال» و «finalize» می‌تواند به ارسال تکراری منجر شود — این پنجره مستند است و غیرقابل حذف بدون idempotency provider.
 // کوپن هرگز تکراری نمی‌شود (کد پایدار روی سبد ذخیره و reuse می‌شود).
@@ -549,13 +553,22 @@ async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?
   const claimed = (await claimRes.json().catch(() => [])) as { id: string; user_id: string; phone: string; email: string | null; name: string | null; items: unknown; subtotal: number; notify_count: number; coupon_code: string | null }[]
   const carts = Array.isArray(claimed) ? claimed : []
   const nowIso = () => new Date().toISOString()
-  // آزادسازی claim در شکست — بدون علامت‌گذاری notified_at؛ retry طبق eligibility و سقف notify_count<3
-  const releaseClaim = async (cartId: string, notifyCount: number) => {
-    await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker), {
+  // آزادسازی claim در شکست — فقط با مالکیت claim (CAS، شرط claimed_by=<worker>)؛ هرگز claim کارگر دیگر آزاد نمی‌شود.
+  // notified_at تنظیم نمی‌شود؛ notify_count یک واحد افزایش می‌یابد (تلاشِ مصرف‌شده، کنترل‌شده)؛ retry طبق eligibility و سقف notify_count<3.
+  // موفقیت فقط با تغییر دقیقاً یک ردیف تأیید می‌شود؛ شکست/loss با لاگِ امن (بدون PII) و security_event ثبت می‌شود؛ در غیر این صورت claim به TTL سپرده می‌شود.
+  const releaseClaim = async (cartId: string, notifyCount: number): Promise<boolean> => {
+    const res = await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker), {
       method: 'PATCH',
       body: JSON.stringify({ claimed_by: null, claim_expires_at: null, notify_count: notifyCount + 1, updated_at: nowIso() }),
-      headers: { Prefer: 'return=minimal' },
-    }).catch(() => undefined)
+      headers: { Prefer: 'return=representation' },
+    }).catch(() => null)
+    const rows = res && res.ok ? await res.json().catch(() => null) : null
+    if (!Array.isArray(rows) || rows.length !== 1) {
+      console.error('abandoned release failed/lost claim', cartId)
+      try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'abandoned_cart_release_failed', severity: 'medium', details: 'cart ' + cartId + ' — release PATCH failed or claim lost; claim expires by TTL' }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
+      return false
+    }
+    return true
   }
   const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   let sent = 0
@@ -594,7 +607,11 @@ async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?
     const link = 'https://yehja.ir/checkout?restore=1'
     const sub = Number(cart.subtotal ?? 0) || 0
     const itemCount = Array.isArray(cart.items) ? (cart.items as unknown[]).length : 0
-    let delivered = false
+    // نتیجهٔ هر کانال جدا ردیابی می‌شود — «تحویل» یعنی «حداقل یک کانال موفق»، نه موفقیتِ هر دو کانال.
+    // partial delivery: اگر دقیقاً یک کانال موفق باشد، این اجرا «موفق» حساب می‌شود (نه notified_at برای هر دو ادعا نمی‌شود)؛
+    // کانال ناموفق در اجرای بعدی retry نمی‌شود (notified_at ثبت شده و eligibility فاصلهٔ ۷ روز می‌خواهد) — محدودیت صریح و مستند.
+    let emailDelivered = false
+    let smsDelivered = false
     const email = String(cart.email ?? '').trim().toLowerCase()
     if (EMAIL_RE.test(email) && !email.endsWith('@otp.yehja.ir')) {
       const subject = 'سبد خرید شما در یه جا هنوز منتظرته'
@@ -605,11 +622,20 @@ async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?
         + '<p><a href="' + link + '" style="color:#b45309;font-weight:bold">برگشت به سبد و تکمیل خرید ←</a></p>'
       const r = await sendResend([email], subject, emailShell(subject, bodyHtml))
       await logEmail(email, subject, 'abandoned_cart', r.ok ? 'sent' : 'failed', r.ok ? null : r.error ?? 'unknown')
-      if (r.ok) delivered = true
+      if (r.ok) emailDelivered = true
     }
     const sms = await sendKaveNegar(cart.phone, 'یه جا: سبدت منتظرته! با کد ' + code + ' از ۱۰٪ تخفیف استفاده کن (۷ روز معتبر): ' + link, 'abandoned_cart')
-    if (sms.ok) delivered = true
-    // ۳) finalize فقط با مالکیت claim (compare-and-set) — اگر کارگر دیگری سبد را بازیابی کرده باشد، چیزی نمی‌نویسیم
+    if (sms.ok) smsDelivered = true
+    const delivered = emailDelivered || smsDelivered
+    if (!delivered) {
+      // هر دو کانال شکست خوردند — notified_at هرگز تنظیم نمی‌شود؛ claim با CAS آزاد (شرط claimed_by=<worker>)؛
+      // notify_count یک واحد افزایش می‌یابد (تلاش مصرف‌شده)؛ retry طبق eligibility و سقف notify_count<3 باقی می‌ماند.
+      await releaseClaim(cartId, notifyCount)
+      failed++
+      continue
+    }
+    // ۳) finalize فقط با حداقل یک کانال موفق و فقط با مالکیت claim (CAS) — اگر کارگر دیگری سبد را بازیابی کرده باشد، چیزی نمی‌نویسیم؛
+    //    NOT notified_at اگر claim را از دست داده‌ایم؛ NOT released (ارسال انجام شده؛ release باعث ارسال دوبارهٔ فوری می‌شد).
     const finRes = await rest('yehja_abandoned_carts?id=eq.' + encodeURIComponent(cartId) + '&claimed_by=eq.' + encodeURIComponent(worker), {
       method: 'PATCH',
       body: JSON.stringify({ notified_at: nowIso(), notify_count: notifyCount + 1, coupon_code: code, updated_at: nowIso(), claimed_by: null, claim_expires_at: null }),
@@ -617,13 +643,14 @@ async function processAbandonedCarts(actor: Record<string, unknown> | null, ids?
     }).catch(() => null)
     const finRows = finRes && finRes.ok ? await finRes.json().catch(() => []) : []
     if (!Array.isArray(finRows) || finRows.length !== 1) {
-      // ارسال ممکن است انجام شده باشد ولی ثبت با شکست مواجه شد — provider idempotency ندارد؛ لاگ بدون PII
+      // ارسال ممکن است انجام شده باشد ولی ثبت با شکست مواجه شد — provider idempotency ندارد؛ لاگ بدون PII؛ claim به TTL سپرده می‌شود (بدون release)
       console.error('abandoned finalize lost claim or failed', cartId)
+      try { await rest('yehja_security_events', { method: 'POST', body: JSON.stringify({ id: 'sec-' + crypto.randomUUID().slice(0, 8), event_type: 'abandoned_cart_finalize_lost', severity: 'medium', details: 'cart ' + cartId + ' — finalize CAS failed/lost claim after send; claim expires by TTL' }), headers: { Prefer: 'return=minimal' } }) } catch (_) { /* best effort */ }
       failed++
       continue
     }
-    await audit(actor, 'cart_remind', cartId, { code, phone: cart.phone, subtotal: sub, delivered })
-    if (delivered) sent++; else failed++
+    await audit(actor, 'cart_remind', cartId, { code, subtotal: sub, email_delivered: emailDelivered, sms_delivered: smsDelivered })
+    sent++
   }
   return { total: carts.length, sent, failed }
 }
