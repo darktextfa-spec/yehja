@@ -42,7 +42,7 @@ npm test                     # تست‌های واحد (vitest) — به شبک
 npm run test:admin-api       # تست‌های Deno برای Edge Function — به شبکهٔ واقعی وصل نمی‌شود
 ```
 
-تأیید عملی پس از build: رشتهٔ `mxoklchpsqhkzanaxcxt` (یا هر ref پروژهٔ دیگر) نباید در `dist/assets/*.js` وجود داشته باشد؛ `service_role` نیز نباید در bundle ظاهر شود.
+تأیید عملی پس از build: رشتهٔ ref پروژهٔ واقعی (همان `YOUR-PROJECT-REF` که در build استفاده شده) نباید در `dist/assets/*.js` به‌صورت هاردکد وجود داشته باشد (یعنی bundle فقط از env خوانده باشد)؛ `service_role` نیز نباید در bundle ظاهر شود.
 
 ## مهاجرت‌های مرتبط (AUDIT-02/03/04 — فقط فایل؛ اجرا نشده)
 
