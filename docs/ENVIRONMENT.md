@@ -37,12 +37,25 @@
 
 ```bash
 cp .env.example .env.local   # مقدارهای محیط توسعه را بنویسید
-npm run build                # bundle همین محیط را embed می‌کند
-npm test                     # تست‌های واحد (vitest) — به شبکه/پروژهٔ واقعی وصل نمی‌شود
+npm run build                # اول دروازهٔ check-public-env سپس bundle همین محیط را می‌سازد
+npm test                     # تست‌های واحد (deno) — به شبکه/پروژهٔ واقعی وصل نمی‌شود
 npm run test:admin-api       # تست‌های Deno برای Edge Function — به شبکهٔ واقعی وصل نمی‌شود
 ```
 
-تأیید عملی پس از build: رشتهٔ ref پروژهٔ واقعی (همان `YOUR-PROJECT-REF` که در build استفاده شده) نباید در `dist/assets/*.js` به‌صورت هاردکد وجود داشته باشد (یعنی bundle فقط از env خوانده باشد)؛ `service_role` نیز نباید در bundle ظاهر شود.
+**دروازهٔ ساخت (`npm run build` → `scripts/check-public-env.mjs`)**: قبل از `vite build`، validator واقعیِ `src/lib/envCore.ts` روی env مؤثر اجرا می‌شود (بارگذاری هم‌خوان با vite: `.env` < `.env.local` < `.env.production` < `.env.production.local`؛ متغیرهای واقعی محیط برنده‌اند). اگر `VITE_SUPABASE_PUBLISHABLE_KEY` (یا URL) تنظیم باشد ولی نامعتبر باشد — مثلاً `sb_secret_…` یا JWT با `role=service_role` — **build متوقف می‌شود** و پیام خطا هیچ مقداری از کلید را افشا نمی‌کند. اگر هیچ `VITE_SUPABASE_*` تنظیم نباشد، build ادامه می‌یابد (bundle فاقد کلید است؛ برنامه در اجرا fail-fast می‌شود). یک منبع حقیقت دارد (validator خالص)؛ هیچ پیاده‌سازی موازی نسخه‌بندی‌شده‌ای وجود ندارد.
+
+تأیید عملی پس از build: هیچ کلید محرمانه‌ای (sb_secret_…/JWT با نقش service_role) در `dist/assets/*.js` ظاهر نمی‌شود — کلید عمومی (publishable/anon) به ازای تعریف VITE_* عمداً inline می‌شود. هیچ literal ref پروژه‌ای در bundle نباید وجود داشته باشد (یعنی bundle فقط از env خوانده باشد).
+
+## قواعد اعتبارسنجی کلید عمومی (fail-closed)
+
+`VITE_SUPABASE_PUBLISHABLE_KEY` فقط در دو شکل پذیرفته می‌شود و در هر شکل دیگر رد می‌شود (build و اجرا هر دو متوقف می‌شوند):
+
+| شکل | شرط پذیرش |
+|---|---|
+| کلید جدید publishable | پیشوند `sb_publishable_` با پسوند حداقل ۱۰ نویسه |
+| JWT قدیمی | ساختار ۳-segment base64url معتبر، `role === 'anon'` (هیچ نقش دیگری)، و اگر `exp` داشته باشد منقضی نشده باشد |
+
+صراحتاً رد می‌شود (بدون چاپ مقدار): `sb_secret_…` (پیشوند محرمانه)، هر JWT با `role === 'service_role'` یا نقش ناشناخته، JWT مالفورم (segment/base64/JSON نامعتبر یا exp نامعتبر)، پسوندهای `sb_` ناشناخته، طول > ۵۱۲ یا حضور فاصله/نویسهٔ کنترلی. پیام‌های خطا هیچ مقداری از کلید را افشا نمی‌کنند. در کلاینت فقط `role`/`exp` بررسی می‌شود؛ امضای JWT سمت سرور بررسی می‌شود — هدف، جلوگیری از ورود کلید محرمانه به bundle است، نه احراز هویت.
 
 ## مهاجرت‌های مرتبط (AUDIT-02/03/04 — فقط فایل؛ اجرا نشده)
 
