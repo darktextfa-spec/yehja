@@ -177,6 +177,17 @@
 
 ---
 
+## ۰Quater/ب) Murghzaneh — تلاش دوم با فایل‌های رمز مالک (2026-12-29 ~21:45 UTC) — **BLOCKED: هر دو رمز رد شد**
+
+> تلاش واقعی با مجوز مالک. هیچ dump/restore انجام نشد؛ Production فقط handshake احراز هویت (بدون query)؛ هیچ secret در هیچ لاگ/فایلی ذخیره نشد.
+- `prod-dbpass.txt` (chmod 600): shard `aws-0-us-east-2` صحیح (tenant found) ولی **password rejected** (۲ تلاش، سپس توقف).
+- `staging-dbpass.txt` (chmod 600): `aws-0-eu-west-1` ⇒ tenant not found؛ `aws-1-eu-west-1` ⇒ tenant found ولی **password rejected** (۱ تلاش). shard صحیح staging کشف شد.
+- هر دو فایل اندازه یکسان (46 بایت) و محتوای متفاوت؛ هر دو رد شدند ⇒ رمزها صحیح نیستند (یا منسوخ/اشتباه‌پروژه).
+- هیچ عملیات دیتابیسی انجام نشد؛ V-gateها BLOCKED؛ migrations 1–9 اجرا نشدند؛ Migration ۱۰ ممنوع.
+- اقدام لازم مالک: Reset database password در Dashboard برای هر دو پروژه + بازنویسی فایل‌ها → «آماده است».
+
+---
+
 ## ۰Quater/الف) تلاش اجرایی Dump/Restore (2026-12-29 ~21:1x UTC) — **متوقف در گیت اعتبارنامه**
 
 > لاگ واقعی تلاش — نه موفقیت. هیچ dump/restore/migration اجرا نشد؛ Production دست‌نخورده ماند؛ هیچ V-checkی PASS اعلام نمی‌شود (همه BLOCKED).

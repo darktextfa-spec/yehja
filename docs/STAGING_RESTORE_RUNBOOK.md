@@ -365,3 +365,19 @@ Dump · انتقال · restore · V-1..V-13 · ACL gate · migrationهای 1–
 3. پنجرهٔ off-peak (Asia/Tehran) برای dump از prod.
 4. تأیید مقصد پس از انجام کار: من post-restore با metadata (list_migrations/health/inventory SQL فقط‌خواندنی روی استیج) شواهد می‌گیرم و فقط پس از PASS کامل V-1..V-13 و ACL gate، migrations ۱ تا ۹ مجاز می‌شوند — Migration ۱۰ همچنان ممنوع تا اثبات مستقل `issuedCartId = 0` روی هر دو محیط.
 5. Production پس از هر مرحله فقط read-only راستی‌آزمایی می‌شود.
+
+## پیوست ب — اجرای واقعی با فایل‌های رمز مالک (2026-12-29 ~21:45 UTC) — **توقف: رمزها رد شدند**
+
+> نوع: تلاش اجرایی با مجوز مالک — **ناموفق در گیت احراز هویت**. هیچ dump/restore انجام نشد؛ Production صفر تغییر (فقط handshake احراز هویت، بدون هیچ query)؛ هیچ credential در هیچ فایلی ذخیره نشد.
+
+- فایل‌ها: `/home/user/uploads/prod-dbpass.txt` و `staging-dbpass.txt` — مالک ساخت (chmod 600 توسط من؛ 0 خط، 46 بایت هر دو؛ FILES_DIFFER ولی اندازه/ساختار یکسان؛ بدون هیچ کاراکتر غیر [A-Za-z0-9_] — فقط 43 alnum + 3 underscore).
+- **Production** (`mxok…cxt` @ `aws-0-us-east-2.pooler.supabase.com:5432`، session pooler): tenant یافت شد؛ `password authentication failed` — **دو تلاش (با و بدون trim فاصله)** — بیش از این تلاش نشد (بدون brute-force).
+- **Staging** (`cmxl…sib`): روی `aws-0-eu-west-1.pooler.supabase.com:5432` ⇒ `tenant/user not found` (shard اشتباه) ⇒ DNS discovery shardها؛ روی `aws-1-eu-west-1.pooler.supabase.com:5432` ⇒ tenant یافت شد ولی `password authentication failed` — **یک تلاش**.
+- نتیجه: **هر دو رمز ارائه‌شده رد می‌شوند.** اما shardهای صحیح کشف شد: prod → `aws-0-us-east-2`، staging → `aws-1-eu-west-1`.
+- هیچ dump/restore/migration اجرا نشد؛ V-1..V-13 و ACL gate همه **BLOCKED**؛ Migrationهای 1–9 اجرا نشدند؛ Migration ۱۰ همچنان ممنوع.
+- فایل‌های رمز (نامعتبر) untouched باقی ماندند (mode 600)؛ حذف/تعویض آن‌ها فقط توسط مالک.
+
+### اقدام مالک (لازم برای ادامه)
+1. در Supabase Dashboard هر پروژه → Project Settings → Database → **Reset database password** (prod و staging جداگانه)، یا تأیید رمز فعلی صحیح؛
+2. بازنویسی دو فایل با رمزهای جدید (plain text، یک خط)؛
+3. اعلام «آماده است» — سپس من بدون هیچ تلاش اضافه، sequence کامل (dump→encrypt→pg_restore --list verify→restore روی استیج→V-1..V-13+ACL gate→prechecks→migrations ۱ تا ۹ به‌ترتیب) را اجرا می‌کنم.
