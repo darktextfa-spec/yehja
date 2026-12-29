@@ -191,7 +191,9 @@ SELECT proname FROM pg_proc WHERE proname='yehja_admin_update_coupon';
 
 -- (ب-۵) پیش‌بررسی AUDIT-01: کوپن‌های مخاطب «phone» با phones مفقود/NULL/غیرآرایه/خالی/عضو غیر canonical —
 --       باید توسط مالک بررسی شوند (صفر ردیف ایده‌آل نیست؛ «تشخیص» کافی است — این کوئری چیزی را تغییر نمی‌دهد).
---       نکته: predicateها به‌گونه‌ای نوشته شده‌اند که NULL هرگز ردیفی را حذف نمی‌کند (سه‌-حالتیِ NULL بی‌اثر است).
+--       نکته ۱ (NULL): predicateها به‌گونه‌ای نوشته شده‌اند که NULL هرگز ردیفی را حذف نمی‌کند.
+--       نکته ۲ (ترتیب ارزیابی): هیچ تابعی آرایه‌ای خارج از «CASE» صدا زده نمی‌شود؛ بنابراین صحت کوئری
+--       وابسته به ترتیبِ ارزیابیِ AND/OR در WHERE نیست و روی ورودی غیرآرایه ERROR نمی‌دهد.
 SELECT id, code, 'audience_missing_phones' AS issue
 FROM public.yehja_coupons
 WHERE data IS NOT NULL
@@ -199,21 +201,30 @@ WHERE data IS NOT NULL
   AND jsonb_typeof(data->'audience') = 'string'
   AND data->>'audience' = 'phone'
   AND (
-        NOT (data ? 'phones')                      -- کلید مفقود (IS NULL با data ? 'phones' = false قابل فیلتر نیست)
-        OR data->'phones' IS NULL                  -- JSON null (jsonb_typeof = NULL => IS NULL)
+        NOT (data ? 'phones')                      -- کلید مفقود
+        OR data->'phones' IS NULL                  -- JSON null
         OR jsonb_typeof(data->'phones') IS DISTINCT FROM 'array'
-        OR jsonb_typeof(data->'phones') = 'array' AND jsonb_array_length(data->'phones') = 0
+        OR CASE WHEN jsonb_typeof(data->'phones') = 'array'
+                THEN jsonb_array_length(data->'phones') = 0
+                ELSE false END                      -- آرایهٔ خالی (CASE ⇒ jsonb_array_length فقط روی آرایه اجرا می‌شود)
       );
 
 SELECT c.id, c.code, 'phone_member[' || a.ord || ']' AS issue
 FROM public.yehja_coupons c
-CROSS JOIN LATERAL jsonb_array_elements(c.data->'phones') WITH ORDINALITY AS a(value, ord)
+CROSS JOIN LATERAL (
+  SELECT value, ord
+  FROM jsonb_array_elements(
+         CASE WHEN jsonb_typeof(c.data->'phones') = 'array'
+              THEN c.data->'phones' ELSE '[]'::jsonb END   -- هرگز روی غیرآرایه اجرا نمی‌شود
+       ) WITH ORDINALITY AS x(value, ord)
+) AS a(value, ord)
 WHERE jsonb_typeof(c.data) = 'object'
   AND jsonb_typeof(c.data->'audience') = 'string'
   AND c.data->>'audience' = 'phone'
-  AND jsonb_typeof(c.data->'phones') = 'array'      -- فقط وقتی واقعاً آرایه است تا CROSS JOIN LATERAL خطا ندهد
   AND (jsonb_typeof(a.value) <> 'string'
-       OR (a.value #>> '{}') !~ '^09[0-9]{9}$');
+       OR (a.value #>> '{}') !~ '^09[0-9]{9}$'
+       OR char_length(a.value #>> '{}') <> 11
+       OR octet_length(a.value #>> '{}') <> 11);
 
 -- (ب-۶) پیش‌بررسی AUDIT-01 (لایهٔ audience): مقدار audience موجود که رشتهٔ معتبر نباشد یا ناشناخته باشد —
 --       این کوپن‌ها پس از اعمال migration شمارهٔ ۶ «نامعتبر» اعلام می‌شوند (fail-closed) — قبل از اعمال باید مشخص شوند.
@@ -237,7 +248,8 @@ ORDER BY used_count DESC NULLS LAST;
 
 > توجه:
 > - کوئری‌های (ب-۲ تا ب-۴) هیچ casting کور ندارند: اول `jsonb_typeof` بررسی می‌شود و cast فقط روی مقادیری انجام می‌شود که نوعشان `number` است. این کوئری‌ها روی دادهٔ خراب **ارور نمی‌دهند** و ردیف پرمسئله را برمی‌گردانند.
-> - **(ب-۵/ب-۶ — AUDIT-01)** این پیش‌بررسی‌ها از الگوی `NOT (data ? 'phones')` استفاده می‌کنند؛ چون `data ? 'phones'` برای مفقود بودن FALSE است، سه‌-حالتیِ NULL نمی‌تواند ردیفی را از گزارش بیرون کند. همچنین در شاخهٔ دوم (`jsonb_array_elements`)، شرط `jsonb_typeof(c.data->'phones') = 'array'` با AND صریح قبل از CROSS JOIN نوشته شده تا روی دادهٔ غیرآرایه خطا ندهد. اگر کوئری (ب-۵/ب-۶) ردیفی برگرداند، اعمال migration شمارهٔ ۶ باعث می‌شود آن کوپن‌ها (فقط آن‌ها) دیگر قابل مصرف نباشند — **این همان هدف fail-closed است**؛ تصمیم با مالک است که قبل از اعمال، دادهٔ آن کوپن‌ها اصلاح شود یا خروجی migration همان‌گونه پذیرفته شود. هیچ‌کدام از این کوئری‌ها داده‌ای را تغییر نمی‌دهند.
+> - **(ب-۵/ب-۶ — AUDIT-01)** پیش‌بررسی‌ها از الگوی `NOT (data ? 'phones')` استفاده می‌کنند؛ چون `data ? 'phones'` برای مفقود بودن FALSE است، سه‌-حالتیِ NULL نمی‌تواند ردیفی را از گزارش بیرون کند. **نکتهٔ مهم (ترتیب ارزیابی)**: `jsonb_array_length`/`jsonb_array_elements` فقط داخل شاخهٔ درستِ `CASE` صدا زده می‌شوند؛ چون در SQL ترتیب ارزیابیٔ شرط‌های WHERE تضمین‌شده نیست، این CASE امنیت اجرای کوئری را روی دادهٔ غیرآرایه تضمین می‌کند (این نسخهٔ جدید، معادل قدیمی که `jsonb_array_elements` را در FROM با فیلتر WHERE محافظت می‌کرد، بازنویسی‌شدهٔ امن‌تر است). اگر کوئری (ب-۵/ب-۶) ردیفی برگرداند، اعمال migration شمارهٔ ۶ باعث می‌شود آن کوپن‌ها (فقط آن‌ها) دیگر قابل مصرف نباشند — **این همان هدف fail-closed است**؛ تصمیم با مالک است که قبل از اعمال، دادهٔ آن کوپن‌ها اصلاح شود یا خروجی migration همان‌گونه پذیرفته شود. هیچ‌کدام از این کوئری‌ها داده‌ای را تغییر نمی‌دهند.
+> - **سخت‌گیری canonical (نسخهٔ strict)**: عضویت/canonical بودن شمارهٔ همراه اکنون دقیقاً «۱۱ نویسهٔ ASCII» است (`char_length = 11` و `octet_length = 11` به‌همراه `^09[0-9]{9}$`)؛ newline/CR/TAB/U+2028 پایانی، فاصلهٔ ابتدایی/انتهایی، ارقام غیرASCII و طول ≠ ۱۱ همه رَد می‌شوند — هم در لایهٔ SQL (کوئری بالا و تابع migration شمارهٔ ۶) و هم در لایهٔ TS (`isCanonicalPhone`).
 > - **دو مرز مختلف**: `usedCount` باید صحیح نامنفی ≤ ۲٬۱۴۷٬۴۸۳٬۶۴۷ (سقف int4) باشد، ولی هر مقدار `usedByPhoneCounts` باید صحیح نامنفی ≤ **۱٬۰۰۰٬۰۰۰** باشد (همان مرزی که `yehja_quote_coupon`، `yehja_place_order_transactional` و `yehja_admin_update_coupon` بررسی می‌کنند).
 > - کوئری (ب-۲) کوپن‌های متداول با شمارندهٔ بالا را «خراب» اعلام نمی‌کند؛ ولی هر `usedCount` خارج از int4 (مثلاً ۲٬۱۴۷٬۴۸۳٬۶۴۹) یا غیرصحیح/منفی/رشته‌ای را می‌گیرد.
 

@@ -362,7 +362,7 @@ Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'stub-service')
 Deno.env.delete('OWNER_PHONE')
 installFetchStub()
 
-const { handler } = await import('../functions/admin-api/index.ts')
+const { handler, isCanonicalPhone, couponQuote } = await import('../functions/admin-api/index.ts')
 
 const RESET = () => {
   stubState.rpcMode = 'ok'
@@ -728,6 +728,11 @@ Deno.test('۲۷) لغو سفارشِ پرداخت‌شده (P0009 از RPC) ⇒ 
 
 const couponCheck = (subtotal: number, code: string) =>
   postAdmin('tok-user1', 'coupon_check', { code, subtotal, phone: '09121234567' })
+
+// کاپن phone-audience با phones سفارشی برای تست‌های مرزی — برای فراخوانی مستقیم couponQuote
+const seedAudienceCoupon = (code: string, data: Record<string, unknown>) => {
+  stubState.coupons = [{ id: 'q-' + code, code, is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [], audience: 'phone', ...data } }]
+}
 
 Deno.test('۲۸) couponQuote — شمارندهٔ پایدار usedByPhoneCounts مبناست؛ fallback به آرایهٔ قدیمی', async () => {
   RESET()
@@ -1881,4 +1886,63 @@ Deno.test('AUDIT-01/TS-13) audience=phone با مقدار "phone " (فاصلهٔ
   assertEquals((await audCheck('AUDSPAUD')).status, 400)
   audCoupon('a13b', 'AUDNULAUD', { audience: null as unknown as string })
   assertEquals((await audCheck('AUDNULAUD')).status, 400)
+})
+
+// ---------- AUDIT-01 (Strict Canonical): phone دقیقاً ۱۱ نویسهٔ ASCII — newline/CR/TAB/فاصلهٔ انتهایی/ابتدایی/بیش از ۱۱ کاراکتر رد می‌شود ----------
+// «$» در regex جاوااسکریپت قبل از پایانهٔ خط پایانی هم match می‌کند؛ به همین دلیل طول دقیق رشته + regex ASCII اعمال می‌شود.
+Deno.test('AUDIT-01/STRICT-1) isCanonicalPhone (همان Predicate مصرفی در couponQuote): مرزهای کنترلی', () => {
+  assertEquals(isCanonicalPhone('09121234567'), true)             // شمارهٔ دقیق معتبر ⇒ پذیرش
+  assertEquals(isCanonicalPhone('09121234567\n'), false)          // newline انتهایی ⇒ رد
+  assertEquals(isCanonicalPhone('09121234567\r'), false)          // carriage return انتهایی ⇒ رد
+  assertEquals(isCanonicalPhone('09121234567\t'), false)          // tab انتهایی ⇒ رد
+  assertEquals(isCanonicalPhone('09121234567 '), false)           // فاصلهٔ انتهایی ⇒ رد
+  assertEquals(isCanonicalPhone(' 09121234567'), false)           // فاصلهٔ ابتدایی ⇒ رد
+  assertEquals(isCanonicalPhone('091212345678'), false)           // ۱۲ کاراکتر ⇒ رد
+  assertEquals(isCanonicalPhone('0912123456'), false)             // ۱۰ کاراکتر ⇒ رد
+  assertEquals(isCanonicalPhone('09121234567\u2028'), false)      // U+2028 انتهایی ⇒ رد
+  assertEquals(isCanonicalPhone('09121234567\u2029'), false)      // U+2029 انتهایی ⇒ رد
+  assertEquals(isCanonicalPhone('۰۹۱۲۱۲۳۴۵۶۷'), false)            // ارقام غیرASCII ⇒ رد
+  assertEquals(isCanonicalPhone('+989121234567'), false)          // فرمت بین‌المللی ⇒ رد (canonical ایران ۰۹… است)
+  assertEquals(isCanonicalPhone(123), false)                      // غیررشته ⇒ رد
+  assertEquals(isCanonicalPhone(null), false)
+  assertEquals(isCanonicalPhone(undefined), false)
+})
+
+Deno.test('AUDIT-01/STRICT-2) couponQuote مستقیم (مسیر واقعی): audience=phone با p_phone کنترلی ⇒ ok:false — حتی با coupon معتبر', async () => {
+  const badPhones = ['09121234567\n', '09121234567\r', '09121234567\t', '09121234567 ', ' 09121234567', '091212345678', '0912123456', '09121234567\u2028']
+  for (const p of badPhones) {
+    RESET()
+    seedAudienceCoupon('STRICTP', { phones: ['09121234567'] })
+    const q = await couponQuote('STRICTP', 100000, p)
+    assertEquals(q.ok, false, 'p_phone باید رد شود: ' + JSON.stringify(p))
+  }
+  // شمارهٔ دقیق معتبر ⇒ پذیرش
+  RESET()
+  seedAudienceCoupon('STRICTP', { phones: ['09121234567'] })
+  const okq = await couponQuote('STRICTP', 100000, '09121234567')
+  assertEquals(okq.ok, true)
+})
+
+Deno.test('AUDIT-01/STRICT-3) handler/coupon_check: عضو phones با کنترلی/فاصله/طول غلط ⇒ ۴۰۰؛ عضو دقیق معتبر ⇒ ۲۰۰', async () => {
+  const badMembers = ['09121234567\n', '09121234567\r', '09121234567\t', '09121234567 ', ' 09121234567', '091212345678', '0912123456']
+  for (const m of badMembers) {
+    RESET()
+    seedAudienceCoupon('STRICTM', { phones: [m] })
+    const r = await couponCheck(100000, 'STRICTM')
+    assertEquals(r.status, 400, 'عضو باید رد شود: ' + JSON.stringify(m))
+  }
+  // عضو دقیق معتبر (شمارهٔ کاربر) ⇒ پذیرش
+  RESET()
+  seedAudienceCoupon('STRICTM', { phones: ['09129998877', '09121234567'] })
+  assertEquals((await couponCheck(100000, 'STRICTM')).status, 200)
+})
+
+Deno.test('AUDIT-01/STRICT-4) couponQuote مستقیم: عضو phones کنترلی ولی حاوی شمارهٔ کاربرِ تمیز ⇒ رد (کنترلیٔ عضو، کل کوپن را fail-closed می‌کند)', async () => {
+  const dirty = ['09121234567\n', '09121234567\r', '09121234567\t', '09121234567 ', ' 09121234567']
+  for (const m of dirty) {
+    RESET()
+    seedAudienceCoupon('STRICTD', { phones: ['09121234567', m] })
+    const q = await couponQuote('STRICTD', 100000, '09121234567')
+    assertEquals(q.ok, false, 'عضو کثیف باید کل کوپن را رد کند: ' + JSON.stringify(m))
+  }
 })

@@ -28,6 +28,14 @@ function corsFor(req: Request): Record<string, string> {
 const jsonWith = (c: Record<string, string>, body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...c, 'Content-Type': 'application/json; charset=utf-8' } })
 
+// canonical phone — دقیقاً ۱۱ نویسهٔ ASCII: «09» + ۹ رقم.
+// نکتهٔ حیاتی: در جاوااسکریپت، anchor «$» قبل از پایانهٔ خط پایانی (بک‌اسلش-n / بک‌اسلش-r / U+2028 / U+2029) هم match می‌کند؛
+// پس صرفاً regex کافی نیست — طول دقیق رشته صریحاً کنترل می‌شود (و regex فقط ASCII [0-9] را قبول می‌کند).
+// همین قرارداد در لایهٔ SQL نیز با «char_length = 11» + regex هم‌تراز اعمال می‌شود.
+export function isCanonicalPhone(p: unknown): p is string {
+  return typeof p === 'string' && p.length === 11 && /^09[0-9]{9}$/.test(p)
+}
+
 function normalizePhone(p?: string | null): string | null {
   if (!p) return null
   let s = String(p).replace(/[^0-9+]/g, '')
@@ -674,9 +682,9 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
     return { ok: false, error: 'کد تخفیف نامعتبر است.' }
   }
 
-  // شماره کاربر برای مخاطب‌های وابسته به شماره باید canonical (^09 + ۹ رقم — همان قرارداد normalizePhone) باشد
+  // شماره کاربر برای مخاطب‌های وابسته به شماره باید canonical (دقیقاً ۱۱ نویسهٔ ASCII: «09» + ۹ رقم — همان قرارداد normalizePhone) باشد
   if (audience === 'new' || audience === 'phone') {
-    if (!/^09[0-9]{9}$/.test(phone)) {
+    if (!isCanonicalPhone(phone)) {
       return { ok: false, error: 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.' }
     }
   }
@@ -695,7 +703,7 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
     const phones: string[] = []
     for (const entry of rawPhones) {
       // تطبیق دقیق — بدون trim؛ هم‌ردیف با اعتبارسنجی SQL (اعضای دارای فاصله/نویسهٔ اضافی غیر canonical هستند)
-      if (typeof entry !== 'string' || !/^09[0-9]{9}$/.test(entry)) {
+      if (!isCanonicalPhone(entry)) {
         return { ok: false, error: 'این کد تخفیف در حال حاضر قابل استفاده نیست.' }
       }
       phones.push(entry)
@@ -2601,4 +2609,6 @@ const handler = async (req: Request): Promise<Response> => {
 
 Deno.serve(handler)
 // export handler for the integration tests (deno test supabase/tests/) — entry remains Deno.serve
-export { handler }
+// couponQuote نیز export می‌شود تا تست‌های رگرسیون AUDIT-01 همان مسیر واقعی را مستقیم فراخوانی کنند
+// (isCanonicalPhone در محل تعریف خود export شده است)
+export { handler, couponQuote }

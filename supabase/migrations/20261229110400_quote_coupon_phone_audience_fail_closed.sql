@@ -5,11 +5,11 @@
 --
 -- قانون جدید (هر سه‌حالتهٔ NULL دور می‌شود؛ هر مسیر بازگشت صریح است):
 --   - audience فقط رشتهٔ دقیقِ یکی از {'all','new','phone'}؛ هر مقدار دیگر (عدد/object/رشتهٔ ناشناخته/null-JSON) ⇒ رد.
---   - audience='phone': phones باید (۱) موجود و (۲) jsonb array باشد ((۳) jsonb_typeof = 'array' با IS DISTINCT FROM) (۴) غیرخالی (۵) همهٔ اعضا رشتهٔ canonical ^09[0-9]{9}$ باشند (۶) شماره کاربر عضو باشد (@> روی آرایهٔ ۱۰۰٪ canonical ⇒ نتیجهٔ قطعی و غیر NULL).
+--   - audience='phone': phones باید (۱) موجود و (۲) jsonb array باشد ((۳) jsonb_typeof = 'array' با IS DISTINCT FROM) (۴) غیرخالی (۵) همهٔ اعضا دقیقاً ۱۱ نویسهٔ ASCII (char_length=11 و octet_length=11 برای ردِ چندبایتی‌ها) و مطابق ^09[0-9]{9}$ باشند (۶) شماره کاربر عضو باشد (@> روی آرایهٔ ۱۰۰٪ canonical ⇒ نتیجهٔ قطعی و غیر NULL).
 --     در غیر این صورت ⇒ رد با پیام «این کد تخفیف برای این شمارهٔ همراه صادر نشده است.» یا «…قابل استفاده نیست.».
 --   - audience='new': p_phone باید canonical باشد؛ منطق «اولین خرید» بدون تغییر رفتار حفظ می‌شود.
 --   - audience='all' یا نبودِ کلید audience: رفتار قبلی حفظ می‌شود (بدون مخاطب خاص).
---   - p_phone برای audienceهای 'new'/'phone' باید canonical (^09[0-9]{9}$) باشد.
+--   - p_phone برای audienceهای 'new'/'phone' باید دقیقاً ۱۱ نویسهٔ ASCII (char_length=11 و octet_length=11) و مطابق ^09[0-9]{9}$ باشد — حتی newline/CR/TAB/U+2028 پایانی یا هر نویسهٔ غیرASCII رد می‌شود.
 --
 -- نکات:
 --   - Idempotent: CREATE OR REPLACE؛ اجرای دوباره بدون خطا.
@@ -41,6 +41,7 @@ DECLARE
   v_used_by jsonb;
   v_count integer;
   v_raw jsonb;
+  v_member text;
   v_num numeric;
   v_type text;
   v_val numeric;
@@ -138,7 +139,8 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', 'کد تخفیف نامعتبر است.');
   END IF;
 
-  IF v_audience IN ('new', 'phone') AND (p_phone IS NULL OR p_phone !~ '^09[0-9]{9}$') THEN
+  IF v_audience IN ('new', 'phone')
+     AND (p_phone IS NULL OR char_length(p_phone) <> 11 OR octet_length(p_phone) <> 11 OR p_phone !~ '^09[0-9]{9}$') THEN
     RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.');
   END IF;
 
@@ -160,9 +162,13 @@ BEGIN
     IF jsonb_array_length(v_phones) = 0 THEN
       RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.');
     END IF;
-    -- هر عضو باید رشتهٔ canonical (۰۹ + ۹ رقم — همان قرارداد normalizePhone پروژه) باشد؛ عضو خراب ⇒ کل کوپن رد
+    -- هر عضو باید رشتهٔ دقیقاً ۱۱ نویسهٔ ASCII «09»+۹ رقم باشد؛ پس از این حلقه، @> نتیجهٔ قطعی و عضویت دقیق دارد
     FOR v_raw IN SELECT value FROM jsonb_array_elements(v_phones) LOOP
-      IF jsonb_typeof(v_raw) IS DISTINCT FROM 'string' OR (v_raw #>> '{}') !~ '^09[0-9]{9}$' THEN
+      v_member := v_raw #>> '{}';
+      IF jsonb_typeof(v_raw) IS DISTINCT FROM 'string'
+         OR char_length(v_member) <> 11
+         OR octet_length(v_member) <> 11
+         OR v_member !~ '^09[0-9]{9}$' THEN
         RETURN jsonb_build_object('ok', false, 'error', 'این کد تخفیف در حال حاضر قابل استفاده نیست.');
       END IF;
     END LOOP;
@@ -263,4 +269,4 @@ REVOKE ALL ON FUNCTION public.yehja_quote_coupon(text, bigint, text) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION public.yehja_quote_coupon(text, bigint, text) TO service_role;
 
 COMMENT ON FUNCTION public.yehja_quote_coupon(text, bigint, text) IS
-  'کوپن تراکنشی (fail-closed برای audience=phone: phones آرایهٔ غیرخالیِ رشته‌های canonical ^09[0-9]{9}$ + عضویت دقیق شماره کاربر — در غیر این صورت رد؛ audience فقط all|new|phone). خطاهای کاربر با ok:false برمی‌گردد؛ مصرف واقعی داخل yehja_place_order_transactional همان تراکنش انجام می‌شود.';
+  'کوپن تراکنشی (fail-closed برای audience=phone: phones آرایهٔ غیرخالیِ دقیقاً ۱۱ نویسهٔ ASCII (char_length=11، octet_length=11) مطابق ^09[0-9]{9}$ + عضویت دقیق شماره کاربر — در غیر این صورت رد؛ audience فقط all|new|phone). خطاهای کاربر با ok:false برمی‌گردد؛ مصرف واقعی داخل yehja_place_order_transactional همان تراکنش انجام می‌شود.';

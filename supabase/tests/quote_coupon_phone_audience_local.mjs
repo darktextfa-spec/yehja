@@ -143,6 +143,50 @@ async function main() {
   check('anon اجازهٔ اجرای yehja_quote_coupon را ندارد', anonQuote === true)
   await anonClient.end()
 
+  log('== S18: p_phone کنترلی/مرزی ⇒ رد (quote مستقیم و مسیر place_order) ==')
+  // کوپن phone-audienceِ معتبر، صرفاً با p_phoneِ کثیف — باید fail-closed رد شود
+  const dirtyPhones = ['09121234567\n', '09121234567\r', '09121234567\t', '09121234567 ', ' 09121234567', '091212345678', '0912123456', '09121234567\u2028']
+  for (const [i, dp] of dirtyPhones.entries()) {
+    const r = await admin.query(`SELECT public.yehja_quote_coupon('AUDMEX1', 100000, $1) AS r`, [dp])
+    const ok = r.rows[0].r?.ok === true
+    check(`p_phone مرزی #${i + 1} (${JSON.stringify(String(dp))}) ⇒ رد`, !ok)
+  }
+  const validR = await admin.query(`SELECT public.yehja_quote_coupon('AUDMEX1', 100000, $1) AS r`, ['09121234567'])
+  check('p_phone دقیق معتبر ⇒ پذیرش', validR.rows[0].r?.ok === true)
+  // audience=new با p_phoneِ کثیف ⇒ رد (همین گیت مشترک)
+  const newDirty = await admin.query(`SELECT public.yehja_quote_coupon('AUDNEWX1', 100000, $1) AS r`, ['09121234567\n'])
+  check('audience=new با p_phoneِ newline ⇒ رد', !(newDirty.rows[0].r?.ok === true))
+  // مسیر place_order با p_phoneِ newline ⇒ P0002 و صفر نوشتن
+  const keyDirty = 'idem-audit01-0003-aaaa-bbbb-cccc-dddddddddddd'
+  let dirtyErr = null
+  try {
+    await admin.query(`SELECT public.yehja_place_order_transactional('user-audit01c', 'مشتری تست', $1, '[{"id":"prod-race","qty":1}]'::jsonb, 'تهران، خیابان ولیعصر، پلاک ۱۲', '', '', 'AUDMEX1', $2)`, ['09121234567\n', keyDirty])
+  } catch (e) { dirtyErr = String(e.code ?? '') }
+  check('place_order با p_phoneِ newline ⇒ P0002', dirtyErr === 'P0002')
+  const dirtyCount = (await admin.query(`SELECT count(*)::int AS c FROM public.yehja_orders WHERE data->>'idempotencyKey' = $1`, [keyDirty])).rows[0].c
+  check('سفارش کثیف هم ساخته نشد (rollback)', dirtyCount === 0)
+
+  log('== S19: اعضای phones کنترلی/مرزی ⇒ رد (حتی با حضور شمارهٔ کاربرِ تمیز) ==')
+  const dirtyMembers = [
+    ['STRNL01', '09121234567\n'],
+    ['STRCR01', '09121234567\r'],
+    ['STRTAB01', '09121234567\t'],
+    ['STRTSP01', '09121234567 '],
+    ['STRLSP01', ' 09121234567'],
+    ['STR12C01', '091212345678'],
+    ['STR10C01', '0912123456'],
+    ['STRPS1', '۰۹۱۲۱۲۳۴۵۶۷'],   // ارقام فارسی (چندبایتی) ⇒ نه string-ASCII و نه ۱۱ بایت
+  ]
+  for (const [code, member] of dirtyMembers) {
+    await admin.query(`INSERT INTO public.yehja_coupons (id, code, is_active, data) VALUES ($1, $1, true, $2::jsonb) ON CONFLICT (code) DO NOTHING`,
+      [code, JSON.stringify({ type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [], audience: 'phone', phones: ['09121234567', member] })])
+    const r = await admin.query(`SELECT public.yehja_quote_coupon($1, 100000, '09121234567') AS r`, [code])
+    check(`عضو مرزی (${JSON.stringify(member)}) ⇒ کل کوپن رد`, !(r.rows[0].r?.ok === true))
+  }
+  // عضو دقیق معتبر ⇒ پذیرش
+  const goodMember = await admin.query(`SELECT public.yehja_quote_coupon('AUDMEX1', 100000, '09121234567') AS r`)
+  check('عضو دقیق معتبر ⇒ پذیرش', goodMember.rows[0].r?.ok === true)
+
   await admin.end()
   await pg.stop()
   log(failures === 0 ? '\nAUDIT-01 LOCAL-PG: PASS' : `\nAUDIT-01 LOCAL-PG: FAIL (${failures})`)
