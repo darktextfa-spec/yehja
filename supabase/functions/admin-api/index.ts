@@ -664,14 +664,45 @@ async function couponQuote(codeRaw: string, subtotal: number, phone: string): Pr
   if (subtotal < minOrder) return { ok: false, error: 'حداقل خرید برای این کد ' + minOrder.toLocaleString('en-US') + ' تومان است.' }
   const exp = cd?.expiresAt ? Date.parse(String(cd.expiresAt)) : NaN
   if (Number.isFinite(exp) && exp < Date.now()) return { ok: false, error: 'این کد تخفیف منقضی شده است.' }
-  const audience = String(cd?.audience ?? 'all')
+  // مخاطب (audience): نبودنِ کلید ⇒ پیش‌فرض all؛ هر مقدارِ موجودِ غیررشته (شامل JSON null/عدد/object/آرایه/بولین) ⇒ رد؛ رشتهٔ ناشناخته ⇒ رد (fail-closed)
+  const audienceRaw = cd?.audience
+  if (audienceRaw !== undefined && typeof audienceRaw !== 'string') {
+    return { ok: false, error: 'کد تخفیف نامعتبر است.' }
+  }
+  const audience = audienceRaw === undefined ? 'all' : audienceRaw
+  if (audience !== 'all' && audience !== 'new' && audience !== 'phone') {
+    return { ok: false, error: 'کد تخفیف نامعتبر است.' }
+  }
+
+  // شماره کاربر برای مخاطب‌های وابسته به شماره باید canonical (^09 + ۹ رقم — همان قرارداد normalizePhone) باشد
+  if (audience === 'new' || audience === 'phone') {
+    if (!/^09[0-9]{9}$/.test(phone)) {
+      return { ok: false, error: 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.' }
+    }
+  }
+
   if (audience === 'new') {
     const prior = await rest('yehja_orders?select=id&customer_phone=eq.' + encodeURIComponent(phone) + '&status=not.in.(cancelled,refunded)&limit=1')
     const priorRows = prior.ok ? await prior.json() : []
     if (priorRows.length > 0) return { ok: false, error: 'این کد فقط برای اولین خرید شما معتبر است.' }
   } else if (audience === 'phone') {
-    const phones = Array.isArray(cd?.phones) ? (cd.phones as unknown[]).map(String) : []
-    if (phones.length > 0 && !phones.includes(phone)) return { ok: false, error: 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.' }
+    // fail-closed کامل: «phones» باید آرایهٔ غیرخالیِ رشته‌های canonical باشد و شماره کاربر عضو آن باشد؛
+    // هیچ fallback permissive باقی نمی‌ماند — مفقود/NULL/غیرآرایه/خالی/عضو خراب/عدم عضویت ⇒ رد
+    const rawPhones: unknown = cd?.phones
+    if (!Array.isArray(rawPhones) || rawPhones.length === 0) {
+      return { ok: false, error: 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.' }
+    }
+    const phones: string[] = []
+    for (const entry of rawPhones) {
+      // تطبیق دقیق — بدون trim؛ هم‌ردیف با اعتبارسنجی SQL (اعضای دارای فاصله/نویسهٔ اضافی غیر canonical هستند)
+      if (typeof entry !== 'string' || !/^09[0-9]{9}$/.test(entry)) {
+        return { ok: false, error: 'این کد تخفیف در حال حاضر قابل استفاده نیست.' }
+      }
+      phones.push(entry)
+    }
+    if (!phones.includes(phone)) {
+      return { ok: false, error: 'این کد تخفیف برای این شمارهٔ همراه صادر نشده است.' }
+    }
   }
   // «usedByPhones» در صورت وجود باید آرایهٔ رشته‌ها باشد؛ فقط نبودنِ کامل کلید به آرایهٔ خالی می‌رسد (هر مسیر)
   const usedByRaw = cd?.usedByPhones

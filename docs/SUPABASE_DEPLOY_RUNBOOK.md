@@ -76,13 +76,16 @@ Migrationهای این شاخه **به همین ترتیب** اعمال می‌�
 | 3 | `20261227093000_support_tickets.sql` | افزودن ستون `user_id` و `ticket_number`، حذف policy عمومی INSERT روی `yehja_tickets`، افزودن قید `status` | مورد نیاز مسیر `ticket_create` در `admin-api` |
 | 4 | `20261227094500_rls_tightening.sql` | فعال‌سازی RLS و حذف policyهای عمومی روی `yehja_coupons`/`yehja_misc`/`yehja_reviews` | **کوپن‌محور**: بستن enumeration؛ قبل از استقرار نهایی تابع جدید توصیه می‌شود |
 | 5 | `20261227120000_coupon_admin_update_transactional.sql` | `yehja_admin_update_coupon` (قفل ردیف `FOR UPDATE` + merge؛ `p_expected_used_count` اختیاری) | بهتر است بعد از migration شمارهٔ ۱ اعمال شود (همان جدول `yehja_coupons` و همان دادهٔ کوپن را مصرف می‌کند) |
+| 6 | `20261229110400_quote_coupon_phone_audience_fail_closed.sql` | `yehja_quote_coupon` با مخاطب **fail-closed**: `audience` فقط دقیقاً `all|new|phone` (مقدار موجود غیررشته/ناشناخته/JSON-null ⇒ رد)؛ در `audience='phone'`، `phones` باید آرایهٔ **غیرخالی** با **همهٔ اعضا رشتهٔ canonical `^09[0-9]{9}$`** و **عضویت دقیق** شماره کاربر باشد — در غیر این صورت کوپن «قابل استفاده» اعلام نمی‌شود | بعد از migration شمارهٔ ۱ (همان تابع را با `CREATE OR REPLACE` جایگزین می‌کند؛ اعمال‌نکردن آن یعنی رفتار قبلی باقی می‌ماند)؛ بدون وابستگی به migrationهای ۲ تا ۵؛ هیچ داده‌ای حذف/بازنویسی نمی‌شود (idempotent) |
 
 نکته‌های کلیدی:
 - Migration شمارهٔ **۱** پیش‌بررسی دارد: اگر در `yehja_orders` برای `(user_id, idempotencyKey)` **تکرار وجود داشته باشد**، خطای `migration aborted: % duplicate (user_id, idempotencyKey) group(s) found; no data was changed` رخ می‌دهد و **هیچ تغییری** اعمال نمی‌شود (بدون rollback نیاز است).
+- Migration شمارهٔ **۶** جدید است (رفع AUDIT-01): `yehja_quote_coupon` را فقط با `CREATE OR REPLACE` جایگزین می‌کند؛ **هیچ داده‌ای را لمس نمی‌کند** و هیچ precheck لازم ندارد. اعمال آن «رفتار امن» برای کوپن‌های phone-audience با `phones` خراب/مفقود/خالی فعال می‌کند؛ تا **قبل** از اعمال آن، کوپن‌های خراب همچنان توسط تابع فعلی «قابل‌مصرف» اعلام می‌شوند — به همین دلیل پیش‌بررسی (ب-۵) باید **قبل** از تصمیمِ اعمال اجرا شود.
 - Migration شمارهٔ ۳ هم در صورت وجود تیکت با `status` خارج از `open/answered/closed` abort می‌شود — قبل از اعمال باید با کوئری بخش ۶ بررسی شود.
 - Migrationها `CREATE OR REPLACE`/`IF EXISTS`/`ADD COLUMN IF NOT EXISTS`-محورند و **ارجاع‌پذیر به عقب نیستند** (بخش ۹).
 - اعمال دوبارهٔ Migrationها idempotent است (تست محلی روی اسکیمای پاک آن را تأیید کرده است).
 - هیچ‌کدام از Migrationها دادهٔ کاربر را پاک نمی‌کند؛ فقط schema/policy/تابع و حذف کنترل‌شدهٔ ایندکس/تابع legacy را انجام می‌دهند.
+- **لایهٔ TypeScript (`admin-api`)**: اصلاح AUDIT-01 در `couponQuote` همراه همین PR در `supabase/functions/admin-api/index.ts` است؛ اثر واقعی آن با **deploy جداگانهٔ Edge Function** اعمال می‌شود. migration شمارهٔ ۶ مستقل از deploy است؛ هر دو (SQL + Edge) لازم‌اند؛ deploy فقط با تصمیم مالک.
 
 ## ۵. توابع Edge Function — نسخه‌ها، تنظیمات و تفکیک مسئولیت‌ها
 
@@ -186,6 +189,42 @@ WHERE schemaname='public' AND tablename IN ('yehja_coupons','yehja_misc','yehja_
 -- (هـ) وجود RPC (باید قبل از استقرار صفر ردیف باشد — مطابق گزارش مالک)
 SELECT proname FROM pg_proc WHERE proname='yehja_admin_update_coupon';
 
+-- (ب-۵) پیش‌بررسی AUDIT-01: کوپن‌های مخاطب «phone» با phones مفقود/NULL/غیرآرایه/خالی/عضو غیر canonical —
+--       باید توسط مالک بررسی شوند (صفر ردیف ایده‌آل نیست؛ «تشخیص» کافی است — این کوئری چیزی را تغییر نمی‌دهد).
+--       نکته: predicateها به‌گونه‌ای نوشته شده‌اند که NULL هرگز ردیفی را حذف نمی‌کند (سه‌-حالتیِ NULL بی‌اثر است).
+SELECT id, code, 'audience_missing_phones' AS issue
+FROM public.yehja_coupons
+WHERE data IS NOT NULL
+  AND jsonb_typeof(data) = 'object'
+  AND jsonb_typeof(data->'audience') = 'string'
+  AND data->>'audience' = 'phone'
+  AND (
+        NOT (data ? 'phones')                      -- کلید مفقود (IS NULL با data ? 'phones' = false قابل فیلتر نیست)
+        OR data->'phones' IS NULL                  -- JSON null (jsonb_typeof = NULL => IS NULL)
+        OR jsonb_typeof(data->'phones') IS DISTINCT FROM 'array'
+        OR jsonb_typeof(data->'phones') = 'array' AND jsonb_array_length(data->'phones') = 0
+      );
+
+SELECT c.id, c.code, 'phone_member[' || a.ord || ']' AS issue
+FROM public.yehja_coupons c
+CROSS JOIN LATERAL jsonb_array_elements(c.data->'phones') WITH ORDINALITY AS a(value, ord)
+WHERE jsonb_typeof(c.data) = 'object'
+  AND jsonb_typeof(c.data->'audience') = 'string'
+  AND c.data->>'audience' = 'phone'
+  AND jsonb_typeof(c.data->'phones') = 'array'      -- فقط وقتی واقعاً آرایه است تا CROSS JOIN LATERAL خطا ندهد
+  AND (jsonb_typeof(a.value) <> 'string'
+       OR (a.value #>> '{}') !~ '^09[0-9]{9}$');
+
+-- (ب-۶) پیش‌بررسی AUDIT-01 (لایهٔ audience): مقدار audience موجود که رشتهٔ معتبر نباشد یا ناشناخته باشد —
+--       این کوپن‌ها پس از اعمال migration شمارهٔ ۶ «نامعتبر» اعلام می‌شوند (fail-closed) — قبل از اعمال باید مشخص شوند.
+SELECT id, code, 'audience_value' AS issue
+FROM public.yehja_coupons
+WHERE data IS NOT NULL
+  AND jsonb_typeof(data) = 'object'
+  AND (data ? 'audience')
+  AND ( jsonb_typeof(data->'audience') IS DISTINCT FROM 'string'
+        OR data->>'audience' NOT IN ('all', 'new', 'phone') );
+
 -- (و) آمار کوپن‌ها برای ممیزی قبل از استقرار (فقط خواندن)
 SELECT code,
        CASE WHEN jsonb_typeof(data) = 'object' AND jsonb_typeof(data->'usedCount') = 'number'
@@ -198,6 +237,7 @@ ORDER BY used_count DESC NULLS LAST;
 
 > توجه:
 > - کوئری‌های (ب-۲ تا ب-۴) هیچ casting کور ندارند: اول `jsonb_typeof` بررسی می‌شود و cast فقط روی مقادیری انجام می‌شود که نوعشان `number` است. این کوئری‌ها روی دادهٔ خراب **ارور نمی‌دهند** و ردیف پرمسئله را برمی‌گردانند.
+> - **(ب-۵/ب-۶ — AUDIT-01)** این پیش‌بررسی‌ها از الگوی `NOT (data ? 'phones')` استفاده می‌کنند؛ چون `data ? 'phones'` برای مفقود بودن FALSE است، سه‌-حالتیِ NULL نمی‌تواند ردیفی را از گزارش بیرون کند. همچنین در شاخهٔ دوم (`jsonb_array_elements`)، شرط `jsonb_typeof(c.data->'phones') = 'array'` با AND صریح قبل از CROSS JOIN نوشته شده تا روی دادهٔ غیرآرایه خطا ندهد. اگر کوئری (ب-۵/ب-۶) ردیفی برگرداند، اعمال migration شمارهٔ ۶ باعث می‌شود آن کوپن‌ها (فقط آن‌ها) دیگر قابل مصرف نباشند — **این همان هدف fail-closed است**؛ تصمیم با مالک است که قبل از اعمال، دادهٔ آن کوپن‌ها اصلاح شود یا خروجی migration همان‌گونه پذیرفته شود. هیچ‌کدام از این کوئری‌ها داده‌ای را تغییر نمی‌دهند.
 > - **دو مرز مختلف**: `usedCount` باید صحیح نامنفی ≤ ۲٬۱۴۷٬۴۸۳٬۶۴۷ (سقف int4) باشد، ولی هر مقدار `usedByPhoneCounts` باید صحیح نامنفی ≤ **۱٬۰۰۰٬۰۰۰** باشد (همان مرزی که `yehja_quote_coupon`، `yehja_place_order_transactional` و `yehja_admin_update_coupon` بررسی می‌کنند).
 > - کوئری (ب-۲) کوپن‌های متداول با شمارندهٔ بالا را «خراب» اعلام نمی‌کند؛ ولی هر `usedCount` خارج از int4 (مثلاً ۲٬۱۴۷٬۴۸۳٬۶۴۹) یا غیرصحیح/منفی/رشته‌ای را می‌گیرد.
 
@@ -240,7 +280,7 @@ supabase db push --remote   # اعمال migrationهای در صف روی مقص
 ```
 
 **مسیر B — اجرای دستی SQL Editor در داشبورد (وقتی CLI در دسترس نیست):**
-1. هر فایل SQL بخش ۴ را **به‌ترتیب** در SQL Editor باز کنید (۱ → ۵).
+1. هر فایل SQL بخش ۴ را **به‌ترتیب** در SQL Editor باز کنید (۱ → ۶).
 2. فایل را **یک‌بار** کامل و به‌صورت atomically اجرا کنید؛ نیمه‌کاره رها نکنید.
 3. **نکتهٔ حیاتی**: اجرای دستی در SQL Editor نسخه‌ها را در تاریخچهٔ migrationهای CLI **ثبت نمی‌کند**. در اجرای بعدی `db push --remote`، CLI همان migrationها را دوباره می‌بیند و ممکن است دوباره اجرا کند (هرچند `CREATE OR REPLACE`/`IF NOT EXISTS`-محورند، ایندکس‌حذفِ legacy و قیدها re-entrant هستند ولی ریسک بی‌معنی نیست).
 4. پس از اجرای دستی، تاریخچه را برای **هر** migration اعمال‌شده با `supabase migration repair <MIGRATION_TIMESTAMP> --status applied --remote` ثبت کنید تا بعد از آن `supabase migration list --remote` و `supabase db push --remote` یک‌دست شوند. این مرحله را حتماً با مالک تأیید کنید.
@@ -342,7 +382,7 @@ npm run test:admin-api                                                # انتظ
 - [ ] بخش ۶ (الف تا ج) بدون ردیف اجرا و تأیید شد.
 - [ ] بخش ۶ (د و هـ) مطابق انتظار است (policyهای عمومی باز؛ RPC غایب).
 - [ ] `supabase migration list --remote` یکدستی Local/Remote را تأیید کرد؛ در صورت ناسازگاری، `migration repair … --remote` با تصمیم مالک انجام شد.
-- [ ] `supabase db push --dry-run --remote` دقیقاً migrationهای بخش ۴ را به‌همان ترتیب نشان داد.
+- [ ] `supabase db push --dry-run --remote` دقیقاً migrationهای بخش ۴ را به‌همان ترتیب نشان داد (در نسخهٔ فعلی «۶» migration).
 - [ ] مسیر اجرا (A یا B) با دلیل انتخاب شد؛ اگر B، ثبت تاریخچه با `migration repair … --remote` برنامه‌ریزی شد.
 - [ ] `OWNER_PHONE` و سایر ENVها بدون تغییر باقی می‌مانند؛ هیچ secret جدیدی ساخته/حذف نمی‌شود.
 - [ ] `verify_jwt` تابع `admin-api` در داشبورد بررسی و تأیید شد (بدون تغییر).

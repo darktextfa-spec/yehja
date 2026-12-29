@@ -7,7 +7,9 @@
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
-    "test:admin-api": "deno test --allow-env --allow-net supabase/tests/admin_api_place_order_test.ts"
+    "test": "deno test --allow-env --allow-net --allow-read supabase/tests/",
+    "test:admin-api": "deno test --allow-env --allow-net supabase/tests/admin_api_place_order_test.ts",
+    "test:coupon-audience": "node supabase/tests/quote_coupon_phone_audience_local.mjs"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.1.0",

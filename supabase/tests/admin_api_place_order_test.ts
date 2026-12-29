@@ -1790,3 +1790,95 @@ Deno.test('P14 سفارش ذخیره‌شده با اقلام ادغام‌شد�
   assertEquals(stubState.rpcCalls, rpcBefore)
   assertEquals(stubState.orders.length, 1)
 })
+
+// ---------- AUDIT-01: couponQuote — audience='phone' fail-closed (هر دو لایه) ----------
+// هر تست از «coupon_check» می‌گذرد: handler واقعی → couponQuote واقعی → stub REST.
+const audCoupon = (id: string, code: string, data: Record<string, unknown>) => {
+  RESET()
+  stubState.coupons = [{ id, code, is_active: true, data: { type: 'percent', value: 10, usedCount: 0, minOrderAmount: 0, maxUsesPerPhone: 0, usedByPhones: [], ...data } }]
+  return code
+}
+const audCheck = (code: string) => couponCheck(100000, code)
+
+Deno.test('AUDIT-01/TS-1) audience=phone بدون کلید phones ⇒ 400؛ کوپن قابل استفاده اعلام نمی‌شود', async () => {
+  audCoupon('a1', 'AUDMISSING', { audience: 'phone' })
+  assertEquals((await audCheck('AUDMISSING')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-2) audience=phone با phones=null (JSON null) ⇒ 400', async () => {
+  audCoupon('a2', 'AUDNULL', { audience: 'phone', phones: null as unknown as string[] })
+  assertEquals((await audCheck('AUDNULL')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-3) audience=phone با phones=[] (آرایهٔ خالی) ⇒ 400', async () => {
+  audCoupon('a3', 'AUDEMPTY', { audience: 'phone', phones: [] })
+  assertEquals((await audCheck('AUDEMPTY')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-4) audience=phone با phones از نوع رشته ⇒ 400', async () => {
+  audCoupon('a4', 'AUDSTR', { audience: 'phone', phones: '09121234567' as unknown as string[] })
+  assertEquals((await audCheck('AUDSTR')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-5) audience=phone با phones از نوع object ⇒ 400', async () => {
+  audCoupon('a5', 'AUDOBJ', { audience: 'phone', phones: { '09121234567': true } as unknown as string[] })
+  assertEquals((await audCheck('AUDOBJ')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-6) audience=phone؛ آرایهٔ معتبر ولی بدون شماره کاربر ⇒ 400', async () => {
+  audCoupon('a6', 'AUDNOTME', { audience: 'phone', phones: ['09129998877', '09128887766'] })
+  assertEquals((await audCheck('AUDNOTME')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-7) audience=phone؛ آرایهٔ معتبر با شماره کاربر ⇒ 200 با تخفیف', async () => {
+  audCoupon('a7', 'AUDME', { audience: 'phone', phones: ['09129998877', '09121234567'] })
+  const r = await audCheck('AUDME')
+  assertEquals(r.status, 200)
+  const body = await r.json()
+  assertEquals(body.ok, true)
+  assertEquals(Number(body.discount), 10000) // ۱۰٪ از ۱۰۰٬۰۰۰
+})
+
+Deno.test('AUDIT-01/TS-8) کوپن عمومی (audience=all یا نبودِ audience) ⇒ رفتار قبلی حفظ می‌شود (200)', async () => {
+  audCoupon('a8a', 'AUDPALL', { audience: 'all' })
+  assertEquals((await audCheck('AUDPALL')).status, 200)
+  audCoupon('a8b', 'AUDNOAUD', {})
+  assertEquals((await audCheck('AUDNOAUD')).status, 200)
+})
+
+Deno.test('AUDIT-01/TS-9) audience مقدار غیررشته یا ناشناخته/بزرگ (5 | "PHONE" | "phone ") ⇒ fail-closed 400', async () => {
+  audCoupon('a9a', 'AUDNAUD1', { audience: 5 as unknown as string })
+  assertEquals((await audCheck('AUDNAUD1')).status, 400)
+  audCoupon('a9b', 'AUDNAUD2', { audience: 'PHONE' })
+  assertEquals((await audCheck('AUDNAUD2')).status, 400)
+  audCoupon('a9c', 'AUDNAUD3', { audience: 'phone-e' })
+  assertEquals((await audCheck('AUDNAUD3')).status, 400)
+  audCoupon('a9d', 'AUDNAUD4', { audience: { x: 1 } as unknown as string })
+  assertEquals((await audCheck('AUDNAUD4')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-10) audience=phone؛ عضوی غیررشته یا غیر canonical در آرایه ⇒ کل کوپن رد (حتی اگر شماره کاربر داخل باشد)', async () => {
+  audCoupon('a10a', 'AUDMEMX1', { audience: 'phone', phones: ['09121234567', 123 as unknown as string] })
+  assertEquals((await audCheck('AUDMEMX1')).status, 400)
+  audCoupon('a10b', 'AUDMEMX2', { audience: 'phone', phones: ['09121234567', '0912'] }) // عضو کوتاه ⇒ کل کوپن رد
+  assertEquals((await audCheck('AUDMEMX2')).status, 400)
+  audCoupon('a10c', 'AUDMEMX3', { audience: 'phone', phones: ['09121234567', '+989121234567'] }) // فرمت غیر canonical ⇒ رد
+  assertEquals((await audCheck('AUDMEMX3')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-11) audience=phone؛ دادهٔ «phones» آرایه است ولی شماره کاربر فقط در فرمت غیر canonical ذخیره شده ⇒ 400 (تطبیق دقیق canonical)', async () => {
+  audCoupon('a11', 'AUDCANON', { audience: 'phone', phones: ['+989121234567'] })
+  assertEquals((await audCheck('AUDCANON')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-12) audience=phone؛ عضو آرایه با فاصلهٔ اضافی (غیر canonical) ⇒ 400 — تطبیق دقیق، بدون trim (هم‌ردیف با SQL)', async () => {
+  audCoupon('a12', 'AUDSPACE', { audience: 'phone', phones: ['09121234567 '] })
+  assertEquals((await audCheck('AUDSPACE')).status, 400)
+})
+
+Deno.test('AUDIT-01/TS-13) audience=phone با مقدار "phone " (فاصلهٔ اضافی) ⇒ 400 — تطبیق دقیق audience (هم‌ردیف با SQL)؛ و JSON null در audience ⇒ 400 (مقدار موجود غیررشته ⇒ رد؛ هم‌ردیف با SQL)', async () => {
+  audCoupon('a13a', 'AUDSPAUD', { audience: 'phone ' })
+  assertEquals((await audCheck('AUDSPAUD')).status, 400)
+  audCoupon('a13b', 'AUDNULAUD', { audience: null as unknown as string })
+  assertEquals((await audCheck('AUDNULAUD')).status, 400)
+})
