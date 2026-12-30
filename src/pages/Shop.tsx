@@ -159,7 +159,7 @@ export default function Shop() {
                 {pageItems.map((p) => <ProductCard key={p.id} product={p} />)}
               </div>
               {totalPages > 1 && (
-                <nav className="mt-5 flex items-center justify-center gap-1.5" aria-label="صفحه‌بندی">
+                <nav className="mt-5 flex max-w-full flex-wrap items-center justify-center gap-1.5 px-2" aria-label="صفحه‌بندی">
                   {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
                     <button key={n} onClick={() => setPage(n)} aria-current={n === page ? 'page' : undefined}
                       className={cx('h-9 w-9 rounded-xl text-[12px] font-black transition', n === page ? 'bg-brand-900 text-saffron-300' : 'bg-white text-brand-900 hover:bg-brand-100 border border-brand-900/10')}>
