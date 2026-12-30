@@ -13,7 +13,16 @@ const faToInt = (s) => {
 
 function guards(page) {
   const bad = { writes: [], failedResponses: [], couponCalls: 0, consoleErrors: [], pageErrors: [], adminApi404: 0 }
-  page.on('console', (m) => { if (m.type() === 'error') bad.consoleErrors.push(m.text()) })
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return
+    const text = m.text()
+    // همان 404 شناخته‌شدهٔ استیج: کروم برای هر پاسخ ۴۰۴ خودش هم console.error تولید می‌کند.
+    // فقط پیام «Failed to load resource … 404» که location آن دقیقاً همان Edge Function است نادیده گرفته می‌شود.
+    let loc = ''
+    try { loc = m.location()?.url ?? '' } catch { /* ignore */ }
+    if (/^Failed to load resource/i.test(text) && loc.includes('/functions/v1/admin-api')) { bad.adminApi404 += 1; return }
+    bad.consoleErrors.push(text)
+  })
   page.on('pageerror', (e) => bad.pageErrors.push(String(e?.message ?? e)))
   page.on('response', (res) => {
     try {
