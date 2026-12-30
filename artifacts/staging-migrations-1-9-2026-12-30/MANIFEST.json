@@ -1,0 +1,169 @@
+{
+  "artifact_version": "1.0.0",
+  "created": "2026-12-30T00:00:00Z",
+  "purpose": "Owner-reviewed, staging-only migration artifact containing migrations 1 through 9. Preparation only; nothing herein authorizes SQL execution.",
+  "target": "staging_ref_cmxl...sib (full ref held only in owner-controlled connection details; not required to verify this artifact)",
+  "production_excluded": true,
+  "migration_10_excluded": true,
+  "forbidden_migration": {
+    "version": "20261230100000",
+    "filename": "20261230100000_abandoned_cart_coupon_issue_unique.sql",
+    "reason": "OUT OF SCOPE IN THIS MISSION; independent strict migration; do not execute, edit, or bundle."
+  },
+  "execution": {
+    "status": "NOT_EXECUTED",
+    "requires_owner_approval": true,
+    "requires_fresh_verified_backup": true,
+    "requires_artifact_verification": true,
+    "blind_db_push_allowed": false,
+    "migration_runner": "approved migration runner or CI with explicit artifact handoff and migration_history bookkeeping",
+    "hand_psql_allowed": false,
+    "postcheck_required": true,
+    "stop_on_first_failure": true
+  },
+  "apply_sequence": [
+    {
+      "step": 1,
+      "version": "20261227081555",
+      "path": "phase-a/migrations/20261227081555_place_order_transactional.sql",
+      "sha256": "711d7e47dd99c1a51e0ed543bb7333bc8d0332a9d426af49b0f0e3c01e45e0bf"
+    },
+    {
+      "step": 2,
+      "version": "20261227091500",
+      "path": "phase-a/migrations/20261227091500_cancel_order_transactional.sql",
+      "sha256": "b82477bf057bfa4d492a4902607c4ecc23c8bc5b14b6d6881a631c4bff5ac6a6"
+    },
+    {
+      "step": 3,
+      "version": "20261227093000",
+      "path": "phase-a/migrations/20261227093000_support_tickets.sql",
+      "sha256": "9206566d339a57745b35498c301240c72d37f184224c43c9822b0b92bc95545a"
+    },
+    {
+      "step": 4,
+      "version": "20261227120000",
+      "path": "phase-a/migrations/20261227120000_coupon_admin_update_transactional.sql",
+      "sha256": "d21209c4dd6759ec1a023cbf512de5bf80a198a83c0c2d3b7f4a037cfa894fdf"
+    },
+    {
+      "step": 5,
+      "version": "20261229110400",
+      "path": "phase-a/migrations/20261229110400_quote_coupon_phone_audience_fail_closed.sql",
+      "sha256": "291278b14f75483f4f4bb06ba4c018003287cd00869c3ef64a938be01825aecd"
+    },
+    {
+      "step": 6,
+      "version": "20261229210000",
+      "path": "phase-a/migrations/20261229210000_coupon_check_rate_limit.sql",
+      "sha256": "78439eb62a693a7d17bcda6e6e43c44aad893c13b5278fe054ba5ec6ace99c32"
+    },
+    {
+      "step": 7,
+      "version": "20261229211000",
+      "path": "phase-a/migrations/20261229211000_ticket_append_reply.sql",
+      "sha256": "bcc0d231b2d509cd940bea27064a0b22d01fd540d107dbea71317d39b2cbc632"
+    },
+    {
+      "step": 8,
+      "version": "20261229212000",
+      "path": "phase-a/migrations/20261229212000_abandoned_cart_claim.sql",
+      "sha256": "1629bc995f6cd149dc2348e2d74f74b5d1344681dd33902603ab7a354f32178a"
+    },
+    {
+      "step": 9,
+      "version": "20261227094500",
+      "path": "phase-b/migrations/20261227094500_rls_tightening.sql",
+      "sha256": "97de9e81437ccefc075ded89fdbfb8ee7b660e2669f1e428150ea89ab5690368"
+    }
+  ],
+  "dependencies": {
+    "1->6": "required (6 replaces yehja_quote_coupon created by 1)",
+    "3->8": "required (8 appends to yehja_tickets contract from 3)",
+    "5->admin_api_deploy": "required for coupon toggle/save paths",
+    "7->admin_api_deploy": "required for coupon_check",
+    "8->admin_api_deploy": "required for ticket_reply paths",
+    "9->admin_api_deploy": "required for abandoned_cart_run / cart_remind",
+    "phase_a->admin_api_deploy": "required before the new admin-api is deployed",
+    "phase_b->admin_api_health": "phase B (migration 4) is deliberately held until admin-api is healthy",
+    "10->NONE_OF_THIS_ARTIFACT": "forbidden and absent"
+  },
+  "files": [
+    {
+      "step": 1,
+      "version": "20261227081555",
+      "filename": "20261227081555_place_order_transactional.sql",
+      "path": "phase-a/migrations/20261227081555_place_order_transactional.sql",
+      "sha256": "711d7e47dd99c1a51e0ed543bb7333bc8d0332a9d426af49b0f0e3c01e45e0bf",
+      "bytes": 42161
+    },
+    {
+      "step": 2,
+      "version": "20261227091500",
+      "filename": "20261227091500_cancel_order_transactional.sql",
+      "path": "phase-a/migrations/20261227091500_cancel_order_transactional.sql",
+      "sha256": "b82477bf057bfa4d492a4902607c4ecc23c8bc5b14b6d6881a631c4bff5ac6a6",
+      "bytes": 6323
+    },
+    {
+      "step": 3,
+      "version": "20261227093000",
+      "filename": "20261227093000_support_tickets.sql",
+      "path": "phase-a/migrations/20261227093000_support_tickets.sql",
+      "sha256": "9206566d339a57745b35498c301240c72d37f184224c43c9822b0b92bc95545a",
+      "bytes": 4082
+    },
+    {
+      "step": 4,
+      "version": "20261227120000",
+      "filename": "20261227120000_coupon_admin_update_transactional.sql",
+      "path": "phase-a/migrations/20261227120000_coupon_admin_update_transactional.sql",
+      "sha256": "d21209c4dd6759ec1a023cbf512de5bf80a198a83c0c2d3b7f4a037cfa894fdf",
+      "bytes": 14738
+    },
+    {
+      "step": 5,
+      "version": "20261229110400",
+      "filename": "20261229110400_quote_coupon_phone_audience_fail_closed.sql",
+      "path": "phase-a/migrations/20261229110400_quote_coupon_phone_audience_fail_closed.sql",
+      "sha256": "291278b14f75483f4f4bb06ba4c018003287cd00869c3ef64a938be01825aecd",
+      "bytes": 16374
+    },
+    {
+      "step": 6,
+      "version": "20261229210000",
+      "filename": "20261229210000_coupon_check_rate_limit.sql",
+      "path": "phase-a/migrations/20261229210000_coupon_check_rate_limit.sql",
+      "sha256": "78439eb62a693a7d17bcda6e6e43c44aad893c13b5278fe054ba5ec6ace99c32",
+      "bytes": 8270
+    },
+    {
+      "step": 7,
+      "version": "20261229211000",
+      "filename": "20261229211000_ticket_append_reply.sql",
+      "path": "phase-a/migrations/20261229211000_ticket_append_reply.sql",
+      "sha256": "bcc0d231b2d509cd940bea27064a0b22d01fd540d107dbea71317d39b2cbc632",
+      "bytes": 7662
+    },
+    {
+      "step": 8,
+      "version": "20261229212000",
+      "filename": "20261229212000_abandoned_cart_claim.sql",
+      "path": "phase-a/migrations/20261229212000_abandoned_cart_claim.sql",
+      "sha256": "1629bc995f6cd149dc2348e2d74f74b5d1344681dd33902603ab7a354f32178a",
+      "bytes": 6654
+    },
+    {
+      "step": 9,
+      "version": "20261227094500",
+      "filename": "20261227094500_rls_tightening.sql",
+      "path": "phase-b/migrations/20261227094500_rls_tightening.sql",
+      "sha256": "97de9e81437ccefc075ded89fdbfb8ee7b660e2669f1e428150ea89ab5690368",
+      "bytes": 3532
+    }
+  ],
+  "artifact_layout": {
+    "phase_a": "phase-a/migrations — steps 1-8; apply only after verified backup and approved prechecks; before admin-api deploy",
+    "phase_b": "phase-b/migrations — step 9 (migration 4 / RLS tightening); hold until admin-api staging is deployed and healthy; separate owner approval"
+  }
+}
