@@ -49,6 +49,10 @@ async function assertClean({ writes, bad, extraAssertion }) {
   if (extraAssertion) await extraAssertion()
 }
 
+// دکمهٔ اصلی CTA در صفحهٔ جزئیات محصول قبل از گرید «محصولات مرتبط» در DOM می‌آید؛
+// کارت‌های مرتبط هم دقیقاً همین accessible name را دارند، پس .first() دکمهٔ اصلی را انتخاب می‌کند.
+const mainAddToCart = (page) => page.getByRole('button', { name: 'افزودن به سبد', exact: true }).first()
+
 test.beforeEach(async ({ page }) => {
   // هر تست با localStorage پاک شروع می‌شود (سبد خالی)
   await page.goto('/')
@@ -69,8 +73,8 @@ test('02 کاتالوگ زندهٔ استیج بارگذاری می‌شود (۵
   const writes = await installWriteBlocker(page)
   const bad = guards(page)
   await page.goto('/#/shop')
-  // اپ ابتدا با دادهٔ bundled رندر می‌کند و پس از رسیدن پاسخ REST به کاتالوگ استیج سوییچ می‌کند؛
-  // چون seed استیج‌محور نیست، عدد «۵۹۰» فقط با دادهٔ زندهٔ استیج ظاهر می‌شود.
+  // seed هم ۵۹۰ کالا دارد، پس این عدد به‌تنهایی ثابت نمی‌کند داده زنده است؛
+  // «زنده بودن» داده را تست‌های ۰۳/۰۴/۰۸ (کالاهای فقط-استیج) اثبات می‌کنند.
   await expect(page.getByText(/۵۹۰ محصول یافت شد/)).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('heading', { name: /فروشگاه/ })).toBeVisible()
   await assertClean({ writes, bad })
@@ -80,6 +84,8 @@ test('03 دسته‌بندی‌های زنده رندر می‌شوند و فی�
   const writes = await installWriteBlocker(page)
   const bad = guards(page)
   await page.goto('/#/shop')
+  // گرید ابتدا با seed رندر می‌شود؛ منتظر می‌مانیم تا کاتالوگ زندهٔ استیج سوار شود
+  await expect(page.getByText(/محصول یافت شد/).first()).toBeVisible({ timeout: 20_000 })
   // این دسته در seed وجود ندارد؛ فقط از کاتالوگ زندهٔ استیج می‌آید
   // در ویوپورت موبایل، پنل فیلتر پشت دکمهٔ «فیلترها» پنهان است؛ اول بازش می‌کنیم
   const filtersToggle = page.getByRole('button', { name: /فیلترها/ })
@@ -114,7 +120,7 @@ test('05 ورود به صفحه جزئیات محصول', async ({ page }) => {
   await page.getByRole('link', { name: /VGR V-140/ }).first().click()
   await expect(page).toHaveURL(/#\/product\/prod-vgr-v-140/)
   await expect(page.getByRole('heading', { name: /VGR V-140/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: /افزودن به سبد/ })).toBeVisible()
+  await expect(mainAddToCart(page)).toBeVisible()
   await assertClean({ writes, bad })
 })
 
@@ -122,7 +128,7 @@ test('06 افزودن محصول به سبد + نشان شمارندهٔ هدر'
   const writes = await installWriteBlocker(page)
   const bad = guards(page)
   await page.goto('/#/product/prod-vgr-v-140')
-  await page.getByRole('button', { name: /افزودن به سبد/ }).click()
+  await mainAddToCart(page).click()
   await expect(page.getByRole('button', { name: 'سبد خرید' }).locator('text=۱')).toBeVisible()
   const cart = await page.evaluate(() => JSON.parse(localStorage.getItem('yehja-cart') || '[]'))
   expect(cart).toEqual([{ productId: 'prod-vgr-v-140', qty: 1 }])
@@ -133,7 +139,7 @@ test('07 افزایش/کاهش تعداد؛ «کم کردن» تا صفر کال
   const writes = await installWriteBlocker(page)
   const bad = guards(page)
   await page.goto('/#/product/prod-vgr-v-140')
-  await page.getByRole('button', { name: /افزودن به سبد/ }).click()
+  await mainAddToCart(page).click()
   await page.getByRole('button', { name: 'سبد خرید' }).click()
   const drawer = page.getByRole('complementary', { name: 'سبد خرید' })
   await expect(drawer).toBeVisible()
@@ -154,8 +160,10 @@ test('08 افزودن دو کالای واقعی و تطبیق مبلغ قابل
   const writes = await installWriteBlocker(page)
   const bad = guards(page)
   await page.goto('/#/shop?q=VGR%20V-140')
+  await expect(page.getByRole('link', { name: /VGR V-140/ }).first()).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: /افزودن به سبد/ }).first().click()
   await page.goto('/#/shop?q=Kemei%20KM-2299')
+  await expect(page.getByRole('link', { name: /Kemei KM-2299/ }).first()).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: /افزودن به سبد/ }).first().click()
   await page.getByRole('button', { name: 'سبد خرید' }).click()
   const drawer = page.getByRole('complementary', { name: 'سبد خرید' })
@@ -174,7 +182,7 @@ test('09 سبد پس از Refresh حفظ می‌شود (localStorage)', async ({
   const writes = await installWriteBlocker(page)
   const bad = guards(page)
   await page.goto('/#/product/prod-vgr-v-140')
-  await page.getByRole('button', { name: /افزودن به سبد/ }).click()
+  await mainAddToCart(page).click()
   await expect(page.getByRole('button', { name: 'سبد خرید' }).locator('text=۱')).toBeVisible()
   await page.reload()
   await expect(page.getByRole('button', { name: 'سبد خرید' }).locator('text=۱')).toBeVisible()
