@@ -1,5 +1,8 @@
 // Admin API for Yehja store — owner-only management + self-service profile API.
-// Auth: caller presents a Supabase Auth access_token (phone OTP). Verified via /auth/v1/user.
+// Auth: caller presents a Supabase Auth access_token (phone OTP یا ایمیل). Verified via /auth/v1/user.
+// G18 — مدل هویت دوگانه (fail-closed): JWT معتبر برای همهٔ اکشن‌ها الزامی است؛ اکشن‌های وابسته به هویت تلفنی
+// برای کاربر ایمیلی با 403 (code PHONE_REQUIRED) رد می‌شوند؛ مالکیت مالک فقط با شماره تأییدشدهٔ مطابق OWNER_PHONE؛
+// نقش‌ها هرگز از ایمیل/نبودن شماره استنتاج نمی‌شوند؛ اکشن ناشناخته پس از احراز هویت معتبر با 404 برگردانده می‌شود.
 // Management actions require yehja_users.role === 'owner' AND the authenticated phone to equal the
 // ENV-configured OWNER_PHONE allow-list (fail-closed: when unset/invalid, no account is owner).
 // profile_* actions work for any signed-in user; each can only read/update their own row.
@@ -971,6 +974,14 @@ async function autoProvision(userId: string, phone: string) {
   return rows[0]
 }
 
+// G18 — مدل هویت دوگانه، fail-closed:
+//  - JWT معتبر Supabase همیشه اجباری است.
+//  - شمارهٔ همراه تأییدشده برای هیچ‌چیز «دانشگاهی» اختیاری نیست؛ اکشن‌های نیازمند به هویت تلفنی
+//    (place_order, coupon_check, سبدها، تیکت‌ها، دیدگاه‌ها، profile_update/sync_phone و غیره) برای
+//    کاربر ایمیلی با 403 (code PHONE_REQUIRED) رد می‌شوند.
+//  - فقط اکشن‌های کاملاً بی‌خطر (مثلاً profile_get با نمای خالی) برای کاربر ایمیلی مجازند.
+//  - نقش‌ها هرگز از ایمیل/JWT/نبودن شماره استنتاج نمی‌شوند؛ OWNER نیازمند phone تأییدشدهٔ تطابق‌یافته با OWNER_PHONE است.
+//  - هیچ پروفایل خودکار برای کاربر بدون شماره ساخته نمی‌شود (yehja_users.phone اجباری است).
 async function authenticate(req: Request, c: Record<string, string>) {
   const token = bearerToken(req)
   const json = (b: unknown, st = 200) => jsonWith(c, b, st)
@@ -978,11 +989,10 @@ async function authenticate(req: Request, c: Record<string, string>) {
   const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` } })
   if (!res.ok) return { error: json({ error: 'invalid token', code: 'UNAUTHORIZED' }, 401) }
   const user = await res.json()
-  const phone = normalizePhone(user?.phone)
-  if (!phone) return { error: json({ error: 'no phone on account', code: 'FORBIDDEN' }, 403) }
+  const phone = normalizePhone(user?.phone) ?? null
   let profile = await findProfile(String(user.id))
-  if (!profile) profile = await autoProvision(String(user.id), phone)
-  return { user, phone, profile, token, ownerPhoneOk: OWNER_PHONE_NORM !== null && phone === OWNER_PHONE_NORM }
+  if (!profile && phone) profile = await autoProvision(String(user.id), phone)
+  return { user, phone, profile, token, ownerPhoneOk: phone !== null && OWNER_PHONE_NORM !== null && phone === OWNER_PHONE_NORM }
 }
 
 const pub = (p: Record<string, unknown>) => ({
@@ -1132,7 +1142,7 @@ const handler = async (req: Request): Promise<Response> => {
     return json({ ok: true, ...result })
   }
 
-  let authRes: { error?: Response; user?: { id: string }; phone?: string; profile?: Record<string, unknown>; token?: string; ownerPhoneOk?: boolean }
+  let authRes: { error?: Response; user?: { id: string }; phone?: string | null; profile?: Record<string, unknown> | null; token?: string; ownerPhoneOk?: boolean }
   try {
     authRes = await authenticate(req, cors)
   } catch (err) {
@@ -1140,9 +1150,48 @@ const handler = async (req: Request): Promise<Response> => {
     return json({ error: 'auth failed' }, 500)
   }
   if (authRes.error) return authRes.error
-  const authCtx = authRes as { user: { id: string }; phone: string; profile: Record<string, unknown>; token: string; ownerPhoneOk?: boolean }
+  const authCtx = authRes as { user: { id: string }; phone: string | null; profile: Record<string, unknown> | null; token: string; ownerPhoneOk?: boolean }
   const { user, phone, profile, token } = authCtx
+  const phoneVerified = isCanonicalPhone(phone)
   const blocked = !!profile?.is_blocked
+  // خطای متمایز برای «نبود شمارهٔ تأییدشده» — مستقل از 401 (توکن نیست/نامعتبر) و 403 (نقش ناکافی)
+  const phoneRequired = () => json({ error: 'این عملیات نیازمند شمارهٔ همراه تأییدشدهٔ متصل به حساب است.', code: 'PHONE_REQUIRED' }, 403)
+  // G18: فهرست نام‌های اکشن‌های مدیریتی — فقط این‌ها برای کاربر غیر Staff با 403 رد می‌شوند؛
+  // اکشن ناشناخته در انتهای زنجیره با 404 برگردانده می‌شود (بدون اینکه هیچ مدیریتی برایش باز شود).
+  const MANAGEMENT_ACTION_NAMES = new Set([
+    'misc_get', 'misc_set', 'settings_get', 'settings_patch',
+    'sms_logs_list', 'security_events_list',
+    'email_status', 'email_send', 'email_broadcast', 'email_broadcast_count', 'email_logs_list',
+    'categories_list', 'category_save', 'category_toggle',
+    'coupons_list', 'coupon_save', 'coupon_toggle', 'coupon_delete',
+    'reviews_list', 'review_set_status', 'review_delete',
+    'audit_logs_list', 'carts_abandoned_list', 'cart_remind',
+    'stats', 'orders', 'update_order', 'update_order_data',
+    'products', 'update_product', 'product_save', 'product_delete',
+    'team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password', 'team_update_permissions',
+    'secrets_list', 'secrets_update', 'secrets_clear',
+    'conversion_funnel', 'tickets_list', 'ticket_admin_reply', 'ticket_admin_close', 'assistant_plan',
+  ])
+  // G18: همهٔ اکشن‌هایی که به هویت تلفنی یا پروفایل خودش (ساخته‌شده با phone) وابسته‌اند؛ برای کاربر ایمیلی fail-closed.
+  // profile_get عمداً خارج از این‌هاست: نمای { profile: null, phoneVerified: false } را برمی‌گرداند (بدون فاش‌کردن هیچ داده‌ای از سایرین).
+  const PHONE_REQUIRED_ACTIONS = new Set([
+    'email_welcome', 'email_order_received',
+    'review_photo_upload', 'review_submit',
+    'ticket_create', 'tickets_my', 'ticket_reply', 'ticket_close',
+    'cart_sync', 'cart_clear', 'cart_my',
+    'profile_update', 'profile_sync_phone',
+    'my_orders', 'place_order', 'coupon_check',
+  ])
+  if (PHONE_REQUIRED_ACTIONS.has(action) && (!phoneVerified || !profile)) return phoneRequired()
+  // G18: کاربر احرازشدهٔ بدون پروفایل (ایمیلیِ بدون self-service) — سطح دسترسی او همین‌جا تمام می‌شود:
+  // profile_get ⇒ نمای خالیِ ۲۰۰ (امن)؛ اکشن مدیریتی ⇒ ۴۰۳ FORBIDDEN_ROLE؛ هر چیز دیگر (شامل ناشناخته) ⇒ ۴۰۴.
+  // هر سه fail-closed؛ هرگز ۵۰۰.
+  if (!profile) {
+    if (action === 'profile_get' && req.method === 'GET') return json({ profile: null, phoneVerified })
+    return MANAGEMENT_ACTION_NAMES.has(action)
+      ? json({ error: 'forbidden', code: 'FORBIDDEN_ROLE' }, 403)
+      : json({ error: 'unknown action' }, 404)
+  }
 
   try {
     // ---------------- خودکار: خوشامدگویی و تأیید ثبت سفارش (هر کاربر واردشده؛ idempotent) ----------------
@@ -1422,8 +1471,8 @@ const handler = async (req: Request): Promise<Response> => {
       const row = {
         id: 'cart-' + crypto.randomUUID().slice(0, 10),
         user_id: String(profile.id),
-        phone,
-        email: typeof profile.email === 'string' ? profile.email : null,
+        phone: phone ?? '',
+        email: typeof profile?.email === 'string' ? profile.email : null,
         name: String(profile.name ?? '').slice(0, 120),
         items,
         item_count: itemCount,
@@ -1454,6 +1503,8 @@ const handler = async (req: Request): Promise<Response> => {
 
     // ---------------- self-service profile (any signed-in user) ----------------
     if (action === 'profile_get' && req.method === 'GET') {
+      // کاربر ایمیلیِ بدون پروفایل: نمای صریحِ خالی؛ هیچ داده‌ای از حساب خودش یا دیگران افشا نمی‌شود و پروفایلی ساخته نمی‌شود
+      if (!profile) return json({ profile: null, phoneVerified })
       if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
       return json({ profile: pub(profile) })
     }
@@ -1619,7 +1670,7 @@ const handler = async (req: Request): Promise<Response> => {
       const rpcPayload = {
         p_user_id: String(profile.id),
         p_customer_name: String(profile.name ?? '').slice(0, 120),
-        p_customer_phone: phone,
+        p_customer_phone: phone ?? '',
         p_items: [...qtyById].map(([id, qty]) => ({ id, qty })),
         p_address_line: addressLine,
         p_note: note,
@@ -1695,7 +1746,7 @@ const handler = async (req: Request): Promise<Response> => {
       // کد خوشامدگویی یک‌بارمصرف برای اولین خرید این شماره (۱۰٪، ۱۴ روز، یک‌بارمصرف)
       let welcomeCode: string | null = null
       try {
-        const firstRes = await rest('yehja_orders?select=id&customer_phone=eq.' + encodeURIComponent(phone) + '&status=not.in.(cancelled,refunded)&limit=2')
+        const firstRes = await rest('yehja_orders?select=id&customer_phone=eq.' + encodeURIComponent(phone ?? '') + '&status=not.in.(cancelled,refunded)&limit=2')
         const firstRows = firstRes.ok ? await firstRes.json() : []
         if (Array.isArray(firstRows) && firstRows.length === 1) {
           const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -1726,7 +1777,7 @@ const handler = async (req: Request): Promise<Response> => {
               const r = await sendResend([email], subject, emailShell(subject, bodyHtml))
               await logEmail(email, subject, 'welcome_coupon', r.ok ? 'sent' : 'failed', r.ok ? null : r.error ?? 'unknown')
             }
-            await sendKaveNegar(phone, 'یه جا: از اولین خریدت ممنونیم! با کد ' + wc + '، ۱۰٪ تخفیف روی خرید بعدی (یک‌بارمصرف، ۱۴ روز معتبر).', 'first_purchase')
+            await sendKaveNegar(phone ?? '', 'یه جا: از اولین خریدت ممنونیم! با کد ' + wc + '، ۱۰٪ تخفیف روی خرید بعدی (یک‌بارمصرف، ۱۴ روز معتبر).', 'first_purchase')
           } else {
             console.error('welcome coupon create failed', await cRes.text().catch(() => ''))
           }
@@ -1762,7 +1813,7 @@ const handler = async (req: Request): Promise<Response> => {
         // پیام یکسان برای «عبور از سقف» و «قفل زمانی» — بدون افشای حالت داخلی
         return json({ error: 'تلاش‌های شما بیش از حد مجاز است؛ چند دقیقه دیگر دوباره تلاش کنید.' }, 429)
       }
-      const q = await couponQuote(code, subtotal, phone)
+      const q = await couponQuote(code, subtotal, phone ?? '')
       // ثبت نتیجه — fail-closed: اگر RPC نتیجه در دسترس نباشد، پاسخ کوپن هرگز افشا نمی‌شود (۵۰۳)
       // (موفقیت و شکست هر دو همین رفتار را دارند ⇒ ۵۰۳ هیچ oracle وجود/اعتبار کد نمی‌سازد)؛
       // rate-check اصلی (بالا) اتمیک و فعال می‌ماند؛ قفلِ ده شکست بدون ثبت outcome فعال نمی‌شد — این مسیر آن را برطرف می‌کند.
@@ -1788,7 +1839,9 @@ const handler = async (req: Request): Promise<Response> => {
     }
     const isAdmin = isOwner || role === 'admin'
     const isSeller = role === 'seller'
-    if (!isOwner && !isAdmin && !isSeller) return json({ error: 'forbidden' }, 403)
+    if (!isOwner && !isAdmin && !isSeller && MANAGEMENT_ACTION_NAMES.has(action)) {
+      return json({ error: 'forbidden', code: 'FORBIDDEN_ROLE' }, 403)
+    }
     const PERMISSION_KEYS = ['reports', 'orders', 'products', 'products_manage', 'categories', 'coupons', 'reviews', 'content', 'settings', 'email', 'logs'] as const
     const DEFAULT_PERMS: Record<string, string[]> = {
       admin: ['reports', 'orders', 'products', 'products_manage', 'categories', 'coupons', 'reviews', 'content', 'settings', 'email', 'logs'],

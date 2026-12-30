@@ -1,0 +1,322 @@
+// G18 — آزمون مدل احراز هویت admin-api: کاربر ایمیلی (بدون شماره) + کاربر تلفنی — fail-closed.
+// بدون دیتابیس، بدون شبکهٔ واقعی، بدون secret. اجرا:
+//   deno test --allow-env --allow-net supabase/tests/admin_api_auth_model_test.ts
+// این فایل عمداً stub مستقل خودش را دارد و بعد از هر تست، fetch قبلی را برمی‌گرداند.
+
+import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert'
+
+const jsonRes = (body: unknown, status = 200) =>
+  (status === 204 || status === 205 || status === 304)
+    ? new Response(null, { status, headers: { 'content-type': 'application/json' } })
+    : new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const profileRow = (over: Record<string, unknown>) => ({
+  id: 'prof-x', auth_user_id: 'auth-x', phone: '09121234567', name: 'تست', first_name: 'تست', last_name: 'مدل',
+  email: 'x@example.invalid', role: 'customer', wallet_balance: 0, is_blocked: false,
+  province: '', city: '', address: '', postal_code: '', data: {}, ...over,
+})
+
+// پروفایل‌های تلفنی (شماره در /auth/v1/user برگردانده می‌شود)
+const PHONE_PROFILES: Record<string, { authId: string; row: Record<string, unknown> }> = {
+  'tok-p1': { authId: 'auth-p1', row: profileRow({ id: 'prof-p1', auth_user_id: 'auth-p1', phone: '09121234567', name: 'مشتری یک', role: 'customer' }) },
+  'tok-owner1': { authId: 'auth-o1', row: profileRow({ id: 'prof-o1', auth_user_id: 'auth-o1', phone: '09120000000', name: 'مالک تست', role: 'owner' }) },
+  'tok-owner2': { authId: 'auth-o2', row: profileRow({ id: 'prof-o2', auth_user_id: 'auth-o2', phone: '09128888888', name: 'مالک بدون شماره مجاز', role: 'owner' }) },
+  'tok-admin1': { authId: 'auth-a1', row: profileRow({ id: 'prof-a1', auth_user_id: 'auth-a1', phone: '09127777777', name: 'ادمین تست', role: 'admin' }) },
+  'tok-seller1': { authId: 'auth-s1', row: profileRow({ id: 'prof-s1', auth_user_id: 'auth-s1', phone: '09126666666', name: 'فروشنده تست', role: 'seller' }) },
+  'tok-blocked': { authId: 'auth-b1', row: profileRow({ id: 'prof-b1', auth_user_id: 'auth-b1', phone: '09123334444', name: 'کاربر مسدود', role: 'customer', is_blocked: true }) },
+}
+// کاربران ایمیلی: /auth/v1/user هیچ phone ندارد و هیچ ردیف yehja_users هم ندارند (باید هم نداشته باشند)
+const EMAIL_ONLY: Record<string, string> = { 'tok-email1': 'auth-e1', 'tok-email2': 'auth-e2' }
+
+const stub = {
+  calls: [] as { method: string; path: string }[],
+  writes: [] as string[],          // هر متد غیر GET
+  rpcCalls: [] as string[],        // هر فراخوانی rpc/*
+  securityEvents: 0,
+  auditLogs: 0,
+}
+
+const resetStub = () => { stub.calls = []; stub.writes = []; stub.rpcCalls = []; stub.securityEvents = 0; stub.auditLogs = 0 }
+
+const myFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const url = String(input)
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const u = new URL(url)
+  const path = u.pathname
+  const qs = u.searchParams
+  const bodyText = init?.body ? String(init.body) : ''
+  stub.calls.push({ method, path })
+  if (method !== 'GET') stub.writes.push(method + ' ' + path)
+  if (path.startsWith('/rest/v1/rpc/')) stub.rpcCalls.push(path)
+
+  // --- auth ---
+  if (path === '/auth/v1/user') {
+    const auth = (init?.headers as Record<string, string> | undefined)?.Authorization ?? ''
+    const tok = auth.replace(/^Bearer\s+/i, '')
+    if (PHONE_PROFILES[tok]) {
+      const p = PHONE_PROFILES[tok]
+      return Promise.resolve(jsonRes({ id: p.authId, phone: '+98' + String(p.row.phone).slice(1) }))
+    }
+    if (EMAIL_ONLY[tok]) {
+      // کاربر ایمیلی Supabase: بدون هیچ کلید phone/phone_confirmed_at
+      return Promise.resolve(jsonRes({ id: EMAIL_ONLY[tok], email: tok + '@example.invalid', aud: 'authenticated', role: 'authenticated' }))
+    }
+    return Promise.resolve(jsonRes({ message: 'invalid token' }, 401))
+  }
+
+  // --- rest: پروفایل (findProfile — فقط خواندنی) ---
+  if (path === '/rest/v1/yehja_users' && method === 'GET') {
+    const a = qs.get('auth_user_id') ?? ''
+    const m = a.match(/^eq\.(.+)$/)
+    const authId = m ? m[1] : ''
+    const rows = Object.values(PHONE_PROFILES).map((p) => p.row).filter((r) => r.auth_user_id === authId)
+    return Promise.resolve(jsonRes(rows))
+  }
+  // AUTO-provision هرگز نباید برای کاربر ایمیلی رخ دهد؛ اگر رخ دهد این‌جا ثبت می‌شود
+  if (path === '/rest/v1/yehja_users' && method !== 'GET') {
+    return Promise.resolve(jsonRes({ message: 'yehja_users write attempted' }, 500))
+  }
+
+  if (path === '/rest/v1/yehja_user_permissions' && method === 'GET') {
+    return Promise.resolve(jsonRes([])) // هیچ سند دسترسی دستی در تست نیست ⇒ DEFAULT_PERMS نقش
+  }
+  if (path === '/rest/v1/yehja_user_permissions') return Promise.resolve(jsonRes([]))
+
+  if (path === '/rest/v1/yehja_tickets' && method === 'GET') return Promise.resolve(jsonRes([]))
+  if (path === '/rest/v1/yehja_abandoned_carts' && method === 'GET') return Promise.resolve(jsonRes([]))
+  if (path === '/rest/v1/yehja_orders' && method === 'GET') return Promise.resolve(jsonRes([]))
+  if (path === '/rest/v1/yehja_products' && method === 'GET') return Promise.resolve(jsonRes([]))
+  if (path === '/rest/v1/yehja_settings' && method === 'GET') return Promise.resolve(jsonRes([{ data: {} }]))
+  if (path === '/rest/v1/yehja_secrets' && method === 'GET') return Promise.resolve(jsonRes([]))
+  if (path === '/rest/v1/yehja_security_events') { stub.securityEvents++; return Promise.resolve(jsonRes([{ id: 'sec-stub' }], 201)) }
+  if (path === '/rest/v1/yehja_audit_logs') { stub.auditLogs++; return Promise.resolve(jsonRes([{ id: 'aud-stub' }], 201)) }
+  if (path === '/rest/v1/yehja_email_logs') return Promise.resolve(jsonRes(null, 201))
+  if (path === '/rest/v1/yehja_sms_logs') return Promise.resolve(jsonRes(null, 201))
+
+  return Promise.resolve(jsonRes({ message: 'stub: unhandled ' + method + ' ' + path }, 500))
+}
+
+const ORIGINAL_FETCH = globalThis.fetch
+const call = async (action: string, opts: { method?: string; tok?: string | null; body?: unknown } = {}) => {
+  const method = opts.method ?? 'GET'
+  const headers: Record<string, string> = {}
+  if (opts.tok) headers['Authorization'] = 'Bearer ' + opts.tok
+  if (opts.body !== undefined) headers['content-type'] = 'application/json'
+  globalThis.fetch = myFetch
+  try {
+    const res = await handler(new Request('https://stub.invalid/functions/v1/admin-api?action=' + action, {
+      method, headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    }))
+    const text = await res.text()
+    let json: unknown = null
+    try { json = JSON.parse(text) } catch { /* body غیر JSON */ }
+    return { status: res.status, json: json as Record<string, unknown> | null }
+  } finally {
+    globalThis.fetch = ORIGINAL_FETCH
+  }
+}
+
+// خاموش‌کردن کش secret و پیکربندی stub — قبل از import تابع
+Deno.env.set('YEHJA_DISABLE_SECRET_CACHE', '1')
+Deno.env.set('SUPABASE_URL', 'https://stub.invalid')
+Deno.env.set('SUPABASE_ANON_KEY', 'stub-anon')
+Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'stub-service')
+Deno.env.set('OWNER_PHONE', '09120000000') // فقط برای allow-list تست؛ نه مقدار واقعی
+
+const { handler } = await import('../functions/admin-api/index.ts')
+
+Deno.test('۰) بدون توکن → ۴۰۱ UNAUTHORIZED (نه ۴۰۳)', async () => {
+  resetStub()
+  const r = await call('profile_get', { tok: null })
+  assertEquals(r.status, 401)
+  assertEquals((r.json as Record<string, unknown>)?.code, 'UNAUTHORIZED')
+  assertEquals(stub.writes, [])
+})
+
+Deno.test('۱) توکن نامعتبر → ۴۰۱ UNAUTHORIZED', async () => {
+  resetStub()
+  const r = await call('profile_get', { tok: 'tok-nope' })
+  assertEquals(r.status, 401)
+  assertEquals((r.json as Record<string, unknown>)?.code, 'UNAUTHORIZED')
+  assertEquals(stub.writes, [])
+})
+
+Deno.test('۲) کاربر ایمیلی روی endpoint امن احرازشده (profile_get) → ۲۰۰ با نمای خالی؛ بدون ساخت پروفایل', async () => {
+  resetStub()
+  const r = await call('profile_get', { tok: 'tok-email1' })
+  assertEquals(r.status, 200)
+  assertEquals((r.json as Record<string, unknown>)?.profile, null)
+  assertEquals((r.json as Record<string, unknown>)?.phoneVerified, false)
+  assertEquals(stub.writes, [])   // هیچ POST/INSERT به yehja_users یا جداول دیگر
+  assertEquals(stub.rpcCalls, [])
+})
+
+Deno.test('۳) کاربر ایمیلی روی همهٔ endpointهای نیازمند شماره → ۴۰۳ با code=PHONE_REQUIRED', async () => {
+  resetStub()
+  const phoneRequired: Array<[string, string, unknown?]> = [
+    ['place_order', 'POST', { items: [{ id: 'prod-1', qty: 1 }], addressLine: 'تهران، ولیعصر، کوچه بهار، پلاک ۱', idempotencyKey: 'idem-email-0001-aaaa-bbbb-cccc' }],
+    ['coupon_check', 'POST', { code: 'ANYCODE1', subtotal: 100000 }],
+    ['tickets_my', 'GET'],
+    ['my_orders', 'GET'],
+    ['profile_update', 'POST', { first_name: 'تست' }],
+    ['profile_sync_phone', 'POST', {}],
+    ['cart_sync', 'POST', { items: [{ id: 'prod-1', qty: 1 }] }],
+    ['cart_clear', 'POST', {}],
+    ['cart_my', 'GET'],
+    ['ticket_create', 'POST', { subject: 'س', body: 'متن' }],
+    ['ticket_reply', 'POST', { id: 't-1', body: 'پاسخ' }],
+    ['ticket_close', 'POST', { id: 't-1' }],
+    ['review_submit', 'POST', { productId: 'prod-1', rating: 5, title: 'خوب', body: 'توضیح' }],
+    ['review_photo_upload', 'POST', { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }],
+    ['email_welcome', 'POST', {}],
+    ['email_order_received', 'POST', { id: 'o-1' }],
+  ]
+  for (const [action, method, body] of phoneRequired) {
+    const r = await call(action, { tok: 'tok-email1', method, body })
+    assertEquals(r.status, 403, action + ' باید ۴۰۳ باشد')
+    assertEquals((r.json as Record<string, unknown>)?.code, 'PHONE_REQUIRED', action)
+  }
+  // هیچ نوشته/RPC ای نباید رخ داده باشد
+  assertEquals(stub.writes, [])
+  assertEquals(stub.rpcCalls, [])
+  assertEquals(stub.securityEvents, 0)
+})
+
+Deno.test('۴) مشتری تلفنی معمولی روی secrets_list → ۴۰۳ (نقش کافی نیست) با code=FORBIDDEN_ROLE', async () => {
+  resetStub()
+  const r = await call('secrets_list', { tok: 'tok-p1' })
+  assertEquals(r.status, 403)
+  assertEquals((r.json as Record<string, unknown>)?.code, 'FORBIDDEN_ROLE')
+  assertEquals(stub.writes, [])
+})
+
+Deno.test('۵) secrets_list: کاربر ایمیلی → ۴۰۳ FORBIDDEN_ROLE؛ ادمین → ۴۰۳ (فقط مالک)؛ مالکِ خارج از allow-list → ۴۰۳ و ثبت security event؛ مالکِ مجاز → ۲۰۰ بدون مقدار حساس', async () => {
+  resetStub()
+  resetStub()
+  const email = await call('secrets_list', { tok: 'tok-email1' })
+  assertEquals(email.status, 403)
+  assertEquals((email.json as Record<string, unknown>)?.code, 'FORBIDDEN_ROLE')
+
+  resetStub()
+  const admin = await call('secrets_list', { tok: 'tok-admin1' })
+  assertEquals(admin.status, 403)
+
+  resetStub()
+  const outsider = await call('secrets_list', { tok: 'tok-owner2' })
+  assertEquals(outsider.status, 403)
+  assert(stub.securityEvents >= 1, 'owner mismatch باید در security_events ثبت شود')
+
+  resetStub()
+  const owner = await call('secrets_list', { tok: 'tok-owner1' })
+  assertEquals(owner.status, 200)
+  const list = ((owner.json as Record<string, unknown>)?.secrets ?? []) as Array<Record<string, unknown>>
+  assert(Array.isArray(list) && list.length > 0)
+  for (const item of list) {
+    if (item.sensitive === true) assertEquals('value' in item, false, 'مقدار حساس هرگز نباید برگردد: ' + String(item.key))
+  }
+  assertEquals(stub.writes, []) // secrets_list فقط خواندنی است
+})
+
+Deno.test('۶) کاربر ایمیلی هرگز امتیاز owner/admin/seller نمی‌گیرد: stats / team_list / assistant_plan / conversion_funnel / team_set_role همگی ۴۰۳ FORBIDDEN_ROLE', async () => {
+  resetStub()
+  const cases: Array<[string, string, unknown?]> = [
+    ['stats', 'GET'],
+    ['orders', 'GET'],
+    ['products', 'GET'],
+    ['settings_get', 'GET'],
+    ['team_list', 'GET'],
+    ['team_set_role', 'POST', { phone: '09121111111', role: 'admin' }],
+    ['email_broadcast', 'POST', { subject: 's', body: 'b' }],
+    ['coupons_list', 'GET'],
+    ['categories_list', 'GET'],
+    ['audit_logs_list', 'GET'],
+    ['conversion_funnel', 'GET'],
+    ['assistant_plan', 'POST', { message: 'سلام' }],
+    ['tickets_list', 'GET'],
+    ['ticket_admin_reply', 'POST', { id: 't-1', body: 'x' }],
+  ]
+  for (const [action, method, body] of cases) {
+    const r = await call(action, { tok: 'tok-email1', method, body })
+    assertEquals(r.status, 403, action + ' باید ۴۰۳ باشد')
+    assertEquals((r.json as Record<string, unknown>)?.code, 'FORBIDDEN_ROLE', action)
+  }
+  assertEquals(stub.writes, [])
+  assertEquals(stub.rpcCalls, [])
+})
+
+Deno.test('۷) اکشن ناشناخته با JWT معتبر (ایمیلی و تلفنی و مالک) → ۴۰۴', async () => {
+  resetStub()
+  for (const tok of ['tok-email1', 'tok-p1', 'tok-owner1', 'tok-admin1']) {
+    const r = await call('definitely_not_a_real_action', { tok, method: 'POST', body: {} })
+    assertEquals(r.status, 404, tok)
+    assertEquals((r.json as Record<string, unknown>)?.error, 'unknown action')
+  }
+  // seller: رفتار موجود حفظ شده — اکشن ناشناخته عمداً ۴۰۳ (allowlist فقط self-service)
+  const sellerUnknown = await call('definitely_not_a_real_action', { tok: 'tok-seller1', method: 'POST', body: {} })
+  assertEquals(sellerUnknown.status, 403)
+  assertEquals(stub.writes, [])
+})
+
+Deno.test('۸) رفتار مشتری تلفنیِ موجود دست‌نخورده: profile_get ۲۰۰، tickets_my ۲۰۰، کاربر مسدود ۴۰۳ FORBIDDEN', async () => {
+  resetStub()
+  const pg = await call('profile_get', { tok: 'tok-p1' })
+  assertEquals(pg.status, 200)
+  assertEquals((pg.json as Record<string, unknown>)?.profile
+    ? ((pg.json as { profile: { id: string } }).profile.id)
+    : 'missing', 'prof-p1')
+
+  const tm = await call('tickets_my', { tok: 'tok-p1' })
+  assertEquals(tm.status, 200)
+  assertEquals((tm.json as Record<string, unknown>)?.tickets, [])
+
+  const blockedGet = await call('profile_get', { tok: 'tok-blocked' })
+  assertEquals(blockedGet.status, 403)
+  assertEquals((blockedGet.json as Record<string, unknown>)?.code, 'FORBIDDEN')
+
+  const blockedOrder = await call('place_order', {
+    tok: 'tok-blocked', method: 'POST',
+    body: { items: [{ id: 'prod-1', qty: 1 }], addressLine: 'تهران، ولیعصر، کوچه بهار، پلاک ۱۲', idempotencyKey: 'idem-blocked-0001-aaaa-bbbb-cccc' },
+  })
+  assertEquals(blockedOrder.status, 403)
+  assertEquals((blockedOrder.json as Record<string, unknown>)?.code, 'FORBIDDEN')
+  assertEquals(stub.rpcCalls, [])
+})
+
+Deno.test('۹) نقش‌های تلفنی موجود دست‌نخورده: ادمین stats ۲۰۰، فروشنده stats ۴۰۳ ولی tickets_my ۲۰۰، مالک stats ۲۰۰', async () => {
+  resetStub()
+  const adminStats = await call('stats', { tok: 'tok-admin1' })
+  assertEquals(adminStats.status, 200)
+  assertEquals((adminStats.json as Record<string, unknown>)?.orders, 0)
+
+  const sellerStats = await call('stats', { tok: 'tok-seller1' })
+  assertEquals(sellerStats.status, 403)
+
+  const sellerSelf = await call('tickets_my', { tok: 'tok-seller1' })
+  assertEquals(sellerSelf.status, 200)
+
+  const ownerStats = await call('stats', { tok: 'tok-owner1' })
+  assertEquals(ownerStats.status, 200)
+})
+
+Deno.test('۱۰) هیچ کاربر/پروفایل/سفارش/تیکت/کوپنی در کل این مجموعه ساخته نمی‌شود (writes و rpcCalls خالی)', async () => {
+  resetStub()
+  // مجموعه‌ای از درخواست‌های بی‌خطر روی هر دو نوع کاربر؛ سپس شمارش کامل اثرها
+  await call('profile_get', { tok: 'tok-email1' })
+  await call('profile_get', { tok: 'tok-p1' })
+  await call('tickets_my', { tok: 'tok-email1' })
+  await call('my_orders', { tok: 'tok-email1' })
+  await call('place_order', { tok: 'tok-email1', method: 'POST', body: { items: [{ id: 'prod-1', qty: 1 }], addressLine: 'تهران، ولیعصر، کوچه بهار، پلاک ۱۲', idempotencyKey: 'idem-nocreate-0001-aaaa-bbbb' } })
+  await call('ticket_create', { tok: 'tok-email1', method: 'POST', body: { subject: 'x', body: 'y' } })
+  assertEquals(stub.writes, [])
+  assertEquals(stub.rpcCalls, [])
+  // فقط auth و findProfile خوانده شده‌اند
+  const userWrites = stub.calls.filter((c) => c.path === '/rest/v1/yehja_users' && c.method !== 'GET')
+  assertEquals(userWrites, [])
+})
+
+Deno.test('۱۱) health عمومی بدون JWT همچنان باز است', async () => {
+  resetStub()
+  const r = await call('health', { tok: null })
+  assertEquals(r.status, 200)
+  assertEquals((r.json as Record<string, unknown>)?.ok, true)
+})
