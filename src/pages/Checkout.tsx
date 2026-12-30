@@ -14,7 +14,10 @@ import {
   type OrderKeyInfo,
 } from '../lib/idempotency'
 import { couponCheckRemote } from '../lib/storefrontApi'
-import { SHIPPING_METHODS, PROVINCES } from '../data/seed'
+import { useStoreInfo } from '../lib/useStoreInfo'
+import { ADMIN_API_URL } from '../lib/env'
+import { computeShipping, findShippingMethod, getStoreInfo } from '../lib/storeInfo'
+import { PROVINCES } from '../data/seed'
 import ProductArt from '../components/ProductArt'
 import { cx, formatToman, toFaDigits, uid } from '../lib/format'
 import type { Address } from '../types'
@@ -22,14 +25,15 @@ import type { Address } from '../types'
 export default function Checkout() {
   const {
     currentUser, cart, products, completeOrder, saveAddresses,
-    gateways, content, toast,
+    gateways, toast,
   } = useApp()
   const navigate = useNavigate()
 
   const [selectedAddressId, setSelectedAddressId] = useState<string>('')
   const [showNewAddr, setShowNewAddr] = useState(false)
   const [newAddr, setNewAddr] = useState({ title: 'خانه', receiver: '', phone: '', province: 'تهران', city: 'تهران', line: '', postal: '' })
-  const [shippingId, setShippingId] = useState(SHIPPING_METHODS[1].id)
+  const [shippingId, setShippingId] = useState('')
+  const storeInfo = useStoreInfo()
   const [couponCode, setCouponCode] = useState('')
   const [appliedCode, setAppliedCode] = useState('')
   const [couponInfo, setCouponInfo] = useState<{ code: string; discount: number } | null>(null)
@@ -152,14 +156,35 @@ export default function Checkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderReady, effectiveOrderJson, userId])
 
+  const siInfo = storeInfo.status === 'ready' ? storeInfo.info : null
+  useEffect(() => {
+    if (!siInfo) return
+    if (!siInfo.shippingMethods.some((m) => m.id === shippingId)) {
+      setShippingId(siInfo.shippingMethods[0]?.id ?? '')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siInfo])
+
   const lines = useMemo(() => cart.map((l) => ({ l, p: products.find((x) => x.id === l.productId)! })).filter((x) => x.p), [cart, products])
   const subtotal = lines.reduce((s, { p, l }) => s + (p.salePrice ?? p.price) * l.qty, 0)
-  const freeShip = subtotal >= content.freeShippingMin
-  const shipping = SHIPPING_METHODS.find((s) => s.id === shippingId)!
-  const shippingCost = freeShip ? 0 : shipping.cost
   // «couponInfo» همیشه از پاسخِ coupon_check سرور می‌آید؛ با تغییر سبد/جمع، دوباره استعلام می‌شود.
   // تخفیف قطعی فقط داخل RPC ثبت سفارش محاسبه می‌شود.
   const discount = couponInfo?.discount ?? 0
+  const freeThreshold = siInfo?.freeShippingThreshold ?? 0
+  const selectedMethod = siInfo ? findShippingMethod(siInfo.shippingMethods, shippingId) : null
+  const shipCalc = siInfo ? computeShipping(siInfo, shippingId, subtotal, discount) : null
+  const freeShip = !!shipCalc && shipCalc.ok && shipCalc.free
+  const shippingCost = shipCalc && shipCalc.ok ? shipCalc.cost : 0
+  // هیچ روش ارسالی هرگز «به‌صورت پیش‌فرض معتبر» تلقی نمی‌شود: نبودِ روش یا حذف‌شدن آن ثبت سفارش را مسدود می‌کند.
+  const shippingProblem: string | null = storeInfo.status === 'error'
+    ? storeInfo.error
+    : !siInfo
+      ? null
+      : siInfo.shippingMethods.length === 0
+        ? 'هیچ روش ارسال فعالی تعریف نشده است؛ با پشتیبانی تماس بگیرید.'
+        : !selectedMethod
+          ? 'روش ارسال انتخاب‌شده دیگر در دسترس نیست؛ دوباره انتخاب کنید.'
+          : null
   const total = Math.max(0, subtotal + shippingCost - discount)
 
   useEffect(() => {
@@ -244,8 +269,18 @@ export default function Checkout() {
   const handlePlaceOrder = async () => {
     if (placing) return
     if (!currentUser) { toast('برای ثبت سفارش وارد حساب شوید.', 'warn'); return }
+    if (storeInfo.status !== 'ready') { toast('اطلاعات ارسال هنوز آماده نیست؛ چند لحظه دیگر تلاش کنید.', 'warn'); return }
     if (idemUnavailable || !keyInfo) { toast(idemUnavailable ?? 'در حال آماده‌سازی کلید ثبت سفارش… چند لحظه دیگر تلاش کنید.', 'warn'); return }
     if (!addressLine) { toast('ابتدا یک نشانی انتخاب یا ثبت کنید.', 'warn'); return }
+    // تطبیق نهایی روش ارسال با دادهٔ تازهٔ فروشگاه (نه کش قدیمی و نه مقدار محلی)
+    const fresh = await getStoreInfo(ADMIN_API_URL, { forceRefresh: true }).catch(() => null)
+    if (!fresh) { toast('بررسی روش‌های ارسال ممکن نشد؛ درگاه ارسال پاسخ نداد. دوباره تلاش کنید.', 'warn'); return }
+    const freshMethod = findShippingMethod(fresh.shippingMethods, shippingId)
+    if (!freshMethod) {
+      toast('روش ارسال انتخاب‌شده دیگر در دسترس نیست؛ دوباره انتخاب کنید.', 'warn')
+      setShippingId(fresh.shippingMethods[0]?.id ?? '')
+      return
+    }
     setPlacing(true)
     const store = getSessionStore()
     try {
@@ -287,7 +322,7 @@ export default function Checkout() {
       const res = await completeOrder({
         addressLine,
         note: note.trim() || undefined,
-        shippingMethodId: shipping.id,
+        shippingMethodId: freshMethod.id,
         couponCode: appliedCode || undefined,
         idempotencyKey: sendKey,
       })
@@ -424,21 +459,38 @@ export default function Checkout() {
           {/* ۲. روش ارسال */}
           <section className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm sm:p-5">
             <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><Truck size={17} className="text-saffron-600" /> ۲. روش ارسال</h2>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              {SHIPPING_METHODS.map((s) => {
-                const free = freeShip
-                const active = shippingId === s.id
-                return (
-                  <label key={s.id} className={cx('flex cursor-pointer flex-col gap-1 rounded-2xl border p-3 transition', active ? 'border-saffron-500 bg-saffron-400/10 ring-2 ring-saffron-400/40' : 'border-brand-900/12 hover:border-brand-800/30')}>
-                    <input type="radio" name="ship" disabled={awaitingAttempt} className="sr-only" checked={active} onChange={() => setShippingId(s.id)} />
-                    <span className="text-[11px] font-black leading-5 text-brand-950">{s.name}</span>
-                    <span className="text-[9.5px] text-brand-800/60">{s.time}</span>
-                    <span className="mt-auto text-[11px] font-black text-saffron-700">{free ? 'رایگان 🎉' : formatToman(s.cost)}</span>
-                  </label>
-                )
-              })}
-            </div>
-            {freeShip && <p className="mt-2 text-[10px] font-bold text-emerald-700">🎉 چون سبدت بالای {formatToman(content.freeShippingMin)} است، ارسال رایگان شد.</p>}
+            {storeInfo.status === 'loading' && (
+              <div className="mt-3 rounded-2xl border border-brand-900/10 bg-cream p-4 text-center text-[11px] font-bold text-brand-800/70">در حال بارگذاری روش‌های ارسال فروشگاه…</div>
+            )}
+            {storeInfo.status === 'error' && (
+              <div role="alert" className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-[11px] font-bold text-rose-900">
+                <p>بارگذاری روش‌های ارسال ممکن نشد: {storeInfo.error}</p>
+                <button onClick={() => storeInfo.retry()} className="mt-2 rounded-xl bg-rose-700 px-4 py-1.5 text-[10px] font-black text-white hover:bg-rose-800">تلاش دوباره</button>
+              </div>
+            )}
+            {siInfo && siInfo.shippingMethods.length === 0 && (
+              <div role="alert" className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-[11px] font-bold text-amber-900">هیچ روش ارسال فعالی تعریف نشده است؛ ثبت سفارش تا تعریف روش ارسال در فروشگاه ممکن نیست. با پشتیبانی تماس بگیرید.</div>
+            )}
+            {siInfo && siInfo.shippingMethods.length > 0 && (
+              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                {siInfo.shippingMethods.map((s) => {
+                  const free = freeShip
+                  const active = shippingId === s.id
+                  return (
+                    <label key={s.id} className={cx('flex cursor-pointer flex-col gap-1 rounded-2xl border p-3 transition', active ? 'border-saffron-500 bg-saffron-400/10 ring-2 ring-saffron-400/40' : 'border-brand-900/12 hover:border-brand-800/30')}>
+                      <input type="radio" name="ship" disabled={awaitingAttempt} className="sr-only" checked={active} onChange={() => setShippingId(s.id)} />
+                      <span className="text-[11px] font-black leading-5 text-brand-950">{s.title}</span>
+                      <span className="text-[9.5px] text-brand-800/60">{s.estimatedDays ?? 'زمان ارسال نامشخص'}</span>
+                      <span className="mt-auto text-[11px] font-black text-saffron-700">{free || s.cost === 0 ? 'رایگان 🎉' : formatToman(s.cost)}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+            {freeShip && siInfo && <p className="mt-2 text-[10px] font-bold text-emerald-700">🎉 چون سبدت بالای {formatToman(freeThreshold)} است، ارسال رایگان شد.</p>}
+            {shippingProblem && (
+              <p role="alert" className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[10px] font-bold leading-5 text-rose-900">{shippingProblem}</p>
+            )}
           </section>
 
           {/* ۳. کد تخفیف */}
@@ -509,7 +561,7 @@ export default function Checkout() {
           </ul>
           <dl className="mt-4 space-y-1.5 border-t border-dashed border-brand-900/15 pt-3 text-[11.5px]">
             <div className="flex justify-between"><dt className="text-brand-800/70">جمع جزء</dt><dd>{formatToman(subtotal)}</dd></div>
-            <div className="flex justify-between"><dt className="text-brand-800/70">ارسال ({shipping.name.split(' (')[0]})</dt><dd>{shippingCost === 0 ? 'رایگان' : formatToman(shippingCost)}</dd></div>
+            <div className="flex justify-between"><dt className="text-brand-800/70">ارسال{selectedMethod ? ` (${selectedMethod.title})` : ''}</dt><dd>{shippingCost === 0 ? 'رایگان' : formatToman(shippingCost)}</dd></div>
             {discount > 0 && <div className="flex justify-between text-emerald-700"><dt>تخفیف کد {appliedCode}</dt><dd>−{formatToman(discount)}</dd></div>}
             <div className="flex justify-between border-t border-brand-900/10 pt-2 text-[15px] font-black text-brand-950"><dt>جمع تقریبی</dt><dd>{formatToman(total)}</dd></div>
           </dl>
@@ -533,7 +585,7 @@ export default function Checkout() {
               <p className="mt-0.5">فرم تا تعیین تکلیف تلاش قبلی <b>قفل</b> است. با «تلاش دوباره» همان کلید امن با همان محتوا فرستاده می‌شود و سفارش تکراری ساخته نمی‌شود — حتی بعد از تازه‌کردن صفحه. اگر تلاش قبلی با محتوای متفاوت ثبت شده باشد، پاسخ «تعارض محتوا» برمی‌گردد و هیچ سفارش جدیدی ساخته نمی‌شود؛ در این صورت پشتیبانی وضعیت را بررسی می‌کند.</p>
             </div>
           )}
-          <button onClick={handlePlaceOrder} disabled={placing || !!idemUnavailable || !keyInfo || storageStuck} className="mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70">
+          <button onClick={handlePlaceOrder} disabled={placing || !!idemUnavailable || !keyInfo || storageStuck || !siInfo || !!shippingProblem} className="mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-4 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70">
             <ShieldCheck size={19} /> {placing ? 'در حال ثبت سفارش…' : 'ثبت سفارش — پرداخت درب محل'}
           </button>
           <p className="mt-2 flex items-center justify-center gap-1 text-center text-[9px] text-brand-800/55"><AlertTriangle size={10} /> پرداخت درب محل؛ مبلغ هنگام تحویل گرفته می‌شود و سفارش تا آن زمان «در انتظار» می‌ماند.</p>

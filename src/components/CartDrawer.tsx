@@ -2,11 +2,13 @@ import { useMemo } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { X, Trash2, ShoppingBag, Truck } from 'lucide-react'
 import { useApp } from '../store/AppContext'
+import { useStoreInfo } from '../lib/useStoreInfo'
 import ProductArt from './ProductArt'
 import { cx, formatToman, toFaDigits } from '../lib/format'
 
 export default function CartDrawer() {
-  const { cart, cartOpen, closeCart, products, setQty, removeFromCart, content } = useApp()
+  const { cart, cartOpen, closeCart, products, setQty, removeFromCart } = useApp()
+  const storeInfo = useStoreInfo()
   const navigate = useNavigate()
 
   const { subtotal, count } = useMemo(() => {
@@ -18,9 +20,9 @@ export default function CartDrawer() {
     return { subtotal: s, count: n }
   }, [cart, products])
 
-  const freeMin = content.freeShippingMin
-  const remaining = Math.max(0, freeMin - subtotal)
-  const progress = Math.min(100, (subtotal / freeMin) * 100)
+  const freeMin = storeInfo.status === 'ready' && storeInfo.info.freeShippingThreshold > 0 ? storeInfo.info.freeShippingThreshold : null
+  const remaining = freeMin !== null ? Math.max(0, freeMin - subtotal) : 0
+  const progress = freeMin !== null && freeMin > 0 ? Math.min(100, (subtotal / freeMin) * 100) : 0
 
   return (
     <>
@@ -38,18 +40,20 @@ export default function CartDrawer() {
           <button onClick={closeCart} aria-label="بستن سبد" className="rounded-xl p-2 text-cream/80 transition hover:bg-white/10 hover:text-white"><X size={20} /></button>
         </div>
 
-        {/* نوار ارسال رایگان */}
-        <div className="border-b border-brand-900/10 bg-saffron-400/15 px-5 py-2.5">
-          <p className="flex items-center gap-1.5 text-[11px] font-bold text-brand-950">
-            <Truck size={13} />
-            {remaining > 0
-              ? <>تا <b className="text-saffron-700">ارسال رایگان</b> فقط <b>{formatToman(remaining)}</b> مانده!</>
-              : <span className="text-brand-800">🎉 تبریک! ارسال شما رایگان شد.</span>}
-          </p>
-          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-brand-900/10">
-            <div className="h-full rounded-full bg-gradient-to-l from-saffron-600 to-saffron-400 transition-all duration-500" style={{ width: `${progress}%` }} />
+        {/* نوار ارسال رایگان — فقط با آستانهٔ واقعیِ سرور (store_info)؛ در نبودش نمایش داده نمی‌شود */}
+        {freeMin !== null && (
+          <div className="border-b border-brand-900/10 bg-saffron-400/15 px-5 py-2.5">
+            <p className="flex items-center gap-1.5 text-[11px] font-bold text-brand-950">
+              <Truck size={13} />
+              {remaining > 0
+                ? <>تا <b className="text-saffron-700">ارسال رایگان</b> فقط <b>{formatToman(remaining)}</b> مانده!</>
+                : <span className="text-brand-800">🎉 تبریک! ارسال شما رایگان شد.</span>}
+            </p>
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-brand-900/10">
+              <div className="h-full rounded-full bg-gradient-to-l from-saffron-600 to-saffron-400 transition-all duration-500" style={{ width: `${progress}%` }} />
+            </div>
           </div>
-        </div>
+        )}
 
         {/* اقلام */}
         <div className="flex-1 overflow-y-auto p-4">

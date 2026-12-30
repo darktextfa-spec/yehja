@@ -9,21 +9,48 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 
-const ALLOWED_ORIGINS = new Set([
-  'https://yehja.ir',
-  'https://www.yehja.ir',
-])
+// ---------- CORS: allow-list صریح و محدود ----------
+// پروداکشن: فقط Originهای رسمی فروشگاه (هویت عمومی دامنه؛ نه Secret).
+// هر Origin دیگر — از جمله لوکال CI/E2E — فقط با تنظیم صریح YEHJA_EXTRA_ALLOWED_ORIGINS
+// به‌عنوان Secret/ENV روی همان پروژه (مثلاً فقط Staging) اضافه می‌شود؛ wildcard مجاز نیست؛
+// بیش از ۸ Origin اضافی یا ورودی نامعتبر نادیده گرفته می‌شود.
+// درخواست بدون Origin (curl/سرور به سرور) از محدودیت CORS مستثناست چون CORS مفهومی مرورگری است.
+const PRODUCTION_ORIGINS: readonly string[] = ['https://yehja.ir', 'https://www.yehja.ir']
+const MAX_EXTRA_ORIGINS = 8
+// https با دامنهٔ معتبرِ مشخص، یا http فقط روی localhost/127.0.0.1 (CI/E2E). هیچ wildcard/path مجاز نیست.
+const ORIGIN_RE = /^(https:\/\/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+|http:\/\/(localhost|127\.0\.0\.1)(:[0-9]{1,5})?)$/
+const normalizeOrigin = (raw: string): string | null => {
+  const o = raw.trim().toLowerCase().replace(/\/+$/g, '')
+  if (!o || o.length > 120 || o.includes('*')) return null
+  return ORIGIN_RE.test(o) ? o : null
+}
+const allowedOrigins = (): Set<string> => {
+  const out = new Set<string>(PRODUCTION_ORIGINS)
+  const extra = Deno.env.get('YEHJA_EXTRA_ALLOWED_ORIGINS') ?? ''
+  for (const part of extra.split(',')) {
+    if (out.size >= PRODUCTION_ORIGINS.length + MAX_EXTRA_ORIGINS) break
+    const o = normalizeOrigin(part)
+    if (o) out.add(o)
+  }
+  return out
+}
+/** true یعنی مسیر درخواست مجاز است (بدون Origin ⇒ مسیر غیرمرورگریِ مجاز). */
+export function isOriginAllowed(origin: string | null): boolean {
+  if (origin === null) return true
+  const o = normalizeOrigin(origin)
+  return o !== null && allowedOrigins().has(o)
+}
 
 function corsFor(req: Request): Record<string, string> {
-  const origin = req.headers.get('origin') ?? ''
-  return {
-    ...(ALLOWED_ORIGINS.has(origin)
-      ? { 'Access-Control-Allow-Origin': origin }
-      : {}),
-    'Access-Control-Allow-Headers': 'authorization, content-type',
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Headers': 'authorization, content-type, x-cron-secret',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     Vary: 'Origin',
   }
+  const origin = req.headers.get('origin')
+  const o = origin ? normalizeOrigin(origin) : null
+  if (o && allowedOrigins().has(o)) headers['Access-Control-Allow-Origin'] = o
+  return headers
 }
 const jsonWith = (c: Record<string, string>, body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...c, 'Content-Type': 'application/json; charset=utf-8' } })
@@ -1023,6 +1050,15 @@ const isEmail = (e: string): boolean => {
 }
 
 const handler = async (req: Request): Promise<Response> => {
+  // گیتِ اول: Origin ناشناخته — قبل از OPTIONS و قبل از هر مسیر؛ پاسخ ۴۰۳ بدون ACAO.
+  // (درخواست بدون Origin — curl/سرور به سرور — از این گیت مستثناست.)
+  const requestOrigin = req.headers.get('origin')
+  if (!isOriginAllowed(requestOrigin)) {
+    return new Response(JSON.stringify({ error: 'forbidden origin', code: 'ORIGIN_NOT_ALLOWED' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', Vary: 'Origin' },
+    })
+  }
   const cors = corsFor(req)
   const json = (b: unknown, st = 200) => jsonWith(cors, b, st)
 
