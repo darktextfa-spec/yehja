@@ -281,3 +281,18 @@
 ### ۷) گیت‌ها و ادعاهای درست
 - restore/V-gateهای 2026-12-30 معتبر می‌مانند (docs `49cdc0f`؛ CI سبز) — اما V-1/V-2 (row-count equality با scratch) پس از purge/reset scratch دیگر قابل بازاجرا نیستند ⇒ در این مرز به‌طور صریح «**superseded by purge**» ثبت می‌شود؛ ساختار/RLS/ACL/grants (V-13) سالم و اثبات‌شده‌اند.
 - **این مأموریت Production readiness اعلام نمی‌کند.** G2/G3 ادامه دارند؛ Migration ۱۰ ممنوع؛ migrations ۱–۹ نیازمند مجوز جدا.
+
+---
+
+## ۰Quater/هـ — راستی‌آزمایی پس از پاک‌سازی (بازصدور مأموریت، 2026-12-30)
+
+> نوع: راستی‌آزمایی فقط‌خواندنی روی Staging پس از اجرای ۰Quater/د — هیچ جهش داده‌ای اجرا نشد؛ فقط کنترل صحت و ثبت. refها ماسک‌شده؛ شمارگان فقط تجمعی.
+
+- **هویت/سلامت (connector، 2026-12-30):** Staging `cmxl…sib` = ACTIVE_HEALTHY — auth(GoTrue v2.201.0) · db · db_postgres_user · pooler · realtime · rest(`public,graphql_public`) · storage · pg_bouncer — **همه healthy**. Production `mxok…cxt` = ACTIVE_HEALTHY (فقط health فقط‌خواندنی؛ صفر تغییر).
+- **بازشمارش داده‌های حذف‌شده (همگی ۰):** `auth.users` · `auth.sessions` · `auth.identities` · `auth.refresh_tokens` · `auth.mfa_amr_claims` · `yehja_users` · `yehja_orders` · `yehja_sms_logs` · `yehja_email_logs` · `yehja_reviews` · `yehja_audit_logs` · `yehja_security_events` · `yehja_abandoned_carts` · `yehja_tickets` · `yehja_ai_chats` · `yehja_user_permissions` · `yehja_secrets`.
+- **نگه‌داری‌شده (تأیید مجدد):** products=۵۹۴ · categories=۱۳ · coupons=۲ · settings=۱ · misc=۶ · تاریخچهٔ migration=**۱۶** · vault=۰ · Edge Functions=**۰**.
+- **اسکن هدفمند PII باقی‌مانده (فقط تجمعی؛ بدون چاپ مقادیر):** الگوی موبایل ایرانی در products/categories/coupons/misc/settings = **۰**؛ الگوی IP در misc/settings = **۰**؛ الگوی email در products/categories/coupons = **۰**؛ در `yehja_misc`: ردیف‌های حاوی-email = `faqs` و `pages` (تماس عمومی فروشگاه — غیرشخصی مشتری)؛ `otpStore` = ۲ بایت (خالی)؛ در `yehja_settings`: `main` شامل ایمیل/تلفنِ تماسِ فروشگاه (اطلاعات عمومی فروشگاه؛ غیرشخصی مشتری). **هیچ PII مشتری باقی نمانده.**
+- **صحت ساختار/FK/RLS/ACL (دقیقاً یکسان با وضعیت مرجع «پس از restore»):** ۱۷ جدول app · RLS **۱۷/۱۷** · policies=**۴** · trigger app=**۱** (`yehja_orders_decrement_stock`) · توابع app=**۴** · contype (PG17): p=17 · u=6 · f=1 · c=1 (f=۱ همان FK ساختاری `yehja_user_permissions→yehja_users` است؛ ردیف‌ها=۰ ⇒ هیچ یتیم/orphan‌ای ممکن نیست) · ستون‌های not-null=**۲۱۲** (برابر با قبل) · migration history=**۱۶** · GRANT به PUBLIC روی `yehja_*` = **۰** · anon/authenticated = فقط SELECT ×۲ جدول (products/categories) · service_role = **۱۱۹** grant روی ۱۷ جدول · vault=۰ · cron/net غایب (سابق) · storage.objects = **۶۰** (بدون PII؛ تصاویر محصول).
+- **بار HTTP (وضعیت ۲۰۲۶-۱۲-۳۰، بدون تکرار تست):** آخرین تست واقعی کلید anon (همین تاریخ): catalog `206`، private tables `401`/`42501` — مستند در ۰Quater/د. **V-12 همچنان BLOCKED** (فقط ثبت پیش از #4؛ تست پس از Migration ۴ با پیش‌نیازهای مستند در §۵-۰Quater/د لازم است).
+- **فایل‌های حساس:** هر چهار فایل رمز shred شده؛ `prod.custom.gpg` (sandbox `/tmp` ریست شد) یافت نمی‌شود؛ `gh-token.txt` باقی ماند (mode ۶۰۰؛ لازم برای push این گزارش)؛ هیچ نسخهٔ dump/پسورد/token در Git یا docs نیست.
+- **گیت‌ها:** هیچ migration/deploy/تغییر Production/PR/main؛ Migration ۱۰ همچنان **ممنوع**؛ migrations ۱–۹ اجرا نشده‌اند؛ G2/G3 باز؛ **این بازصدور Production-readiness اعلام نمی‌کند.**
