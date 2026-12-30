@@ -14,7 +14,7 @@
 **موجودی پیش (before):**
 - public: `yehja_products` (594 ردیف، RLS فعال بدون policy) · `yehja_categories` (13 ردیف، RLS فعال بدون policy) — داده‌های prod-derived روز ساخت («catalog import»)
 - هیچ FKey/view/وابسته‌ای روی این دو جدول نبود (فقط pkey خودشان)؛ vault خالی (0 secret)؛ صفر تابع app؛ صفر policy؛ کلیدها: default + legacy
-- storage: باکت private `yehja-product-images` با **59 object** (تصاویر prod-derived)
+- storage: باکت private `yehja-product-images` با **60 object** (تصاویر prod-derived)
 - تاریخچه: 2 migration (`20261216143141 create_catalog_import_tables` · `20261216143157 copy_catalog_from_source`)
 - function: `public.rls_auto_enable()` + event trigger `ensure_rls` (الگوی خودکار-فعال‌سازی RLS)
 
@@ -26,7 +26,7 @@
 | C-2 | `DROP TABLE public.yehja_categories;` (13 ردیف) | همان | همان |
 | C-3 | `DELETE FROM supabase_migrations.schema_migrations WHERE version IN ('20261216143141','20261216143157');` | تاریخچه باید با واقعیت همخوان باشد؛ آن 2 migration دیگر هیچ شیئی ندارند | `count(*)` ⇒ **0**؛ `list_migrations` ⇒ items خالی |
 | — | تابع `public.rls_auto_enable()` و event trigger `ensure_rls` **نگه داشته شدند** | الگوی ایمنی (auto-RLS روی جدول‌های public جدید)؛ حذف آن هیچ «پاکیِ» معناداری اضافه نمی‌کند و یک شبکهٔ ایمنی را کم می‌کند؛ Supabase-managed نیست ولی project-data هم نیست؛ تصمیم: retain | `information_schema.routines` public ⇒ هنوز فقط `rls_auto_enable` |
-| — | باکت `yehja-product-images` (private، 59 object) **نگه داشته شد — اقدام مالک لازم** | کانکتور/مجوز فعلی فقط SQL دارد؛ حذف ردیف‌های `storage.objects` با SQL، blobهای بک‌اند را یتیم می‌کند و «تمیز و سازگار» نیست؛ سیاست «narrowly scoped deletion» رعایت شد | count=59 ثبت شد؛ حذف در Dashboard توسط مالک توصیه می‌شود |
+| — | باکت `yehja-product-images` (private، 60 object) **نگه داشته شد — اقدام مالک لازم** | کانکتور/مجوز فعلی فقط SQL دارد؛ حذف ردیف‌های `storage.objects` با SQL، blobهای بک‌اند را یتیم می‌کند و «تمیز و سازگار» نیست؛ سیاست «narrowly scoped deletion» رعایت شد | count=59 ثبت شد؛ حذف در Dashboard توسط مالک توصیه می‌شود |
 | — | پلتفرم Supabase (auth/storage/realtime/vault/extensions/graphql_public/pg_stat_statements، event triggerهای pgrst_*/issue_*) | system schemas/managed — **لم نشده** | بعد از ops: health همهٔ 7 سرویس **ACTIVE_HEALTHY** |
 
 **موجودی پس (after):** public = **۰ جدول، ۰ policy، ۰ تابع app** (به‌جز `rls_auto_enable` retained) · تاریخچهٔ app = **۰** · vault = 0 · استیج = stock+rls_auto_enable، **بدون هیچ دادهٔ اپلیکیشن** · سرویس‌ها healthy · تاریخچه قابل خواندن (خالی).
@@ -66,7 +66,7 @@
 | API Keys | default (publishable+secret) + legacy `anon`/`service_role`؛ بدون کلید سفارشی؛ هیچ تغییری در این مأموریت |
 | Auth | `site_url=localhost:3000` · allow-list خالی · email فقط · phone off · SMS hook off · `password_min_length=6` · HIBP off · rotation on · smtp/sms خالی |
 | Vault | 0 secret |
-| Storage | باکت private `yehja-product-images` — 59 object (**اقدام مالک: حذف از Dashboard**) |
+| Storage | باکت private `yehja-product-images` — 60 object (**اقدام مالک: حذف از Dashboard**) |
 | Extensions | http · pgcrypto · pg_stat_statements · plpgsql · supabase_vault · uuid-ossp (بدون تغییر) |
 
 ### ۲.۲) همچنان نامعلوم/خارج از اختیار
@@ -107,7 +107,7 @@
 | Edge Functions | ✖ صفر در استیج | deploy از repo فقط با مجوز، پس از baseline |
 | Secrets | ✔ صفر برنامه‌ای در استیج | ست Secretهای مجزا (نام‌ها: `OWNER_PHONE` تست · `ABANDONED_CART_CRON_SECRET` جدید · SMS/ایمیل sandbox) |
 | Auth/Callback | ✔ بدون callback prod | تنظیم `site_url`/redirect استیج پیش از smoke |
-| Storage | ⚠ باکت 59 object prod-derived باقی مانده | مالک: حذف از Dashboard هنگام آماده‌سازی smoke images |
+| Storage | ⚠ باکت 60 object prod-derived باقی مانده | مالک: حذف از Dashboard هنگام آماده‌سازی smoke images |
 | Organization | ⚠ مشترک با prod، Owner بدون MFA | L-17 باز است |
 
 قاعده (بدون تغییر): هیچ secret پروداکشن در هیچ زمانی در استیج کپی نشود.
@@ -157,9 +157,9 @@
 | S-07 | Secretهای برنامه‌ای استیج نیستند | آماده‌سازی | ست مجزا با CLI |
 | S-08 | provenance پایه | مستند | تصمیم مالک |
 | S-09 | SMTP/SMS واقعی نیست | آماده‌سازی | sandbox/test-OTP |
-| S-11 | ~~جداول catalog-import~~ | **بسته شد (C-1..C-3)** | باکت 59 object باقی مانده → اقدام دستی مالک (Dashboard) |
+| S-11 | ~~جداول catalog-import~~ | **بسته شد (C-1..C-3)** | باکت 60 object باقی مانده → اقدام دستی مالک (Dashboard) |
 | S-12 | **جدید:** هیچ baseline تأییدشده‌ای وجود ندارد (repo فاقد schema پایه؛ dump prod نیازمند مجوز جدا) | **BLOCKER برای هر migration** | مالک: یکی از مسیرهای §7-۳ را انتخاب کند |
-| S-13 | **جدید:** باکت `yehja-product-images` با 59 object prod-derived | ریسک/احتیاط | حذف از Dashboard (مالک) — SQL آن‌ها را حذف نکند |
+| S-13 | **جدید:** باکت `yehja-product-images` با 60 object prod-derived | ریسک/احتیاط | حذف از Dashboard (مالک) — SQL آن‌ها را حذف نکند |
 
 ---
 
@@ -172,7 +172,7 @@
 - Retain شده: باکت images (reason ثبت شد)؛ پلتفرم Supabase (auth/storage/realtime/vault/extensions/cron/net — لم نشدند؛ `cron`/`net` در استیج وجود ندارند).
 - Restore prod→staging **اثبات شد** (V-1..V-11 PASS؛ V-10: ۱۶≡۱۶≡list_migrations؛ SHA256های dump/gpg ثبت؛ roundtrip تأیید شد).
 
-**⚠️ نامعلوم/ادعا نشده:** محتوای 59 object باکت؛ وضعیت RLS پس از #4 و تأیید HTTP با anon key (migration ۴ و کلید anon هر دو pending)؛ parity رفتار runtime (فقط ساختار/داده اثبات‌شده)؛ هزینه/ظرفیت واقعی smoke.
+**⚠️ نامعلوم/ادعا نشده:** محتوای 60 object باکت؛ وضعیت RLS پس از #4 و تأیید HTTP با anon key (migration ۴ و کلید anon هر دو pending)؛ parity رفتار runtime (فقط ساختار/داده اثبات‌شده)؛ هزینه/ظرفیت واقعی smoke.
 
 **حکم امنیت:** هیچ secret چاپ/commit نشد؛ هیچ عملیاتی روی prod؛ هیچ migration ریپو apply نشد؛ هیچ merge؛ `main` دست‌نخورده.
 
@@ -227,4 +227,57 @@
 - **انحراف ثبت‌شده:** یک اجرای `-L` با گرانج اشتباه دستور data-only را برای همهٔ schemaها صادر کرد — ~۱۱۱ خطا، **همه** روی اشیای Supabase-managed با «owner/permission denied» رد شدند؛ هیچ ساختار managed ساخته/تغییر/حذف نشد؛ `vault.secrets`=۰ باقی ماند. (اثر فقط روی استیج بود.)
 - **Migrations ۱–۹: اجرا نشدند** (خارج از مجوز ACL). **Migration ۱۰: همچنان ممنوع** تا اثبات مستقل `issuedCartId=0` روی هر دو محیط. **`issuedCartId` در این مأموریت خوانده/ثبت نشد.**
 - **Production:** صفر تغییر (dump فقط‌خواندنی؛ تأیید مجدد health پس از dump سبز). **G2/G3:** همچنان BLOCKED تا تکمیل gateها. **`main`:** دست‌نخورده. **هیچ merge/rebase/force-push/reset انجامنشد.**
-- **پاک‌سازی:** plaintext/keyfile/scratch passphrase/scratch-db پاک شدند (پس از ثبت این سند)؛ `prod.custom.gpg` رمزشده در `/tmp` باقی ماند (خارج از snapshot؛ تصمیم مالک)؛ فایل‌های credential موقت → حذف فقط با تأیید مالک.
+- **پاک‌سازی:** plaintext/keyfile/scratch passphrase/scratch-db پاک شدند؛ `/tmp` ریست شد و `prod.custom.gpg` دیگر وجود ندارد (2026-12-30)؛ **هر چهار فایل credential موقت و قدیمی shred شدند** (پس از تأیید صحت restore + V-gateها)؛ docs commit `49cdc0f`.
+
+---
+
+## ۰Quater/د — Post-Restore Security Closure (2026-12-30، Production حذف نشد؛ فقط استیج)
+
+> نوع: مأموریت امنیتی پس از restore — **پیش از هر migration**. refها ماسک‌شده‌اند؛ شمارگان فقط تجمعی؛ هیچ secret/کلید/رمز/دادهٔ شخصی در این سند نیست.
+> قانون: **هیچ migration / deploy / تغییر Production / PR / main تغییر نکرد. ACLهای تأییدشده دست نخوردند.**
+
+### ۱) توقف عملیات توسعه‌ای
+هیچ migration، deployment، تغییر Production، تغییر PR/branch/main انجام نشد. `fix/coupon-production-parity` همچنان @ `49cdc0f` با CI سبز (PR Verify). Migration ۱۰ همچنان **ممنوع**؛ migrations ۱–۹ همچنان **اجرا نشده** (نیازمند مجوز جدا).
+
+### ۲) وضعیت داده‌های واقعی Auth در Staging — یافته‌ها (پیش از پاک‌سازی) و اقدام انجام‌شده
+| موضوع | یافته (پیش از purge) | اقدام |
+|---|---|---|
+| `auth.users` | ۲ حساب واقعی prod-derived (شماره تلفن‌دار؛ `email` خالی — phone-auth؛ `encrypted_password` پر) | **حذف شد (Batch B)** → ۰ |
+| `auth.sessions` | ۷ نشست واقعی (IP و user-agent ثبت‌شده؛ `not_after` NULL؛ AMR=password) | **حذف شد (Batch C)** → ۰ |
+| `auth.identities` | ۲ identity (phone) وابسته به همان حساب‌ها | **حذف شد (Batch C)** → ۰ |
+| `auth.refresh_tokens` | **۷ refresh token فعال (نه revoked)** — کلیدنامهٔ اعتبار نشست؛ تاریخ‌ها از 2026-12-17 | **حذف شد (Batch C)** → ۰ |
+| tokenهای بازیابی/تأیید | recovery/confirmation/email_change/phone_change/reauth = **طول ۰** (خالی؛ غیرقابل استفاده) | حذف همراه users (Batch C) |
+| `mfa_amr_claims` | ۷ ردیف (AMR=password) | **حذف شد (Batch C)** → ۰ |
+| audit/other auth tables | همگی ۰ | دست‌نخورد |
+
+ترتیب حذف با رعایت وابستگی‌ها (فرزند→والد، یک transaction): mfa_amr_claims → refresh_tokens → sessions → identities → users؛ تأیید ref `cmxl…sib` با connector بلافاصله پیش از هر Batch انجام شد. **نتیجه: هیچ چیزی از داده‌های واقعی Auth prod-derived در استیج باقی نمانده ⇒ خطر استفاده از session/refresh token منتقل‌شده: حذف کامل.**
+
+### ۳) داده‌های شخصی/اپلیکیشن در جداول عمومی — حذف شد (Batch A؛ فرزند→والد؛ یک transaction)
+حذف شدند: `yehja_user_permissions`(0) · `yehja_reviews`(1) · `yehja_ai_chats`(0) · `yehja_tickets`(0) · `yehja_abandoned_carts`(0) · `yehja_orders`(1 — شامل `customer_name`/`customer_phone`) · `yehja_sms_logs`(6 — گیرنده واقعی) · `yehja_email_logs`(2) · `yehja_audit_logs`(0) · `yehja_security_events`(0) · `yehja_secrets`(1 ردیف شامل مقدار واقعی secret اپلیکیشن) · `yehja_users`(2 — نام/تلفن/نشانی).
+**حفظ شدند:** ۱۷ جدول + schema/constraint/index/trigger/RPC/RLS/policy/ACL · کاتالوگ (products ۵۹۴ · categories ۱۳ — **بدون PII**) · coupons(۲؛ کدهای واقعی ولی غیرشخصی — طبق انتخاب مالک) · settings(۱) · misc(۶) · تاریخچهٔ **۱۶** migration · vault=0.
+یادداشت: stock یک محصول پس از حذف سفارش real تغییر نمی‌کند (trigger فقط روی INSERT است) — انحراف کاتالوگ ۱ واحدی، بی‌اثر برای rehearsal.
+
+### ۴) ایزوله‌سازی Staging — وضعیت فعلی (بدون تغییر تنظیمات؛ مالک «بدون تغییر تنظیمات» را تأیید کرد)
+- **قابلیت دسترسی عمومی:** بله — زیردامنهٔ پیش‌فرض `*.supabase.co` عمومی و قابل‌مشاهده است؛ هیچ IP allowlist تنظیم نشده؛ هیچ دامنهٔ سفارشی نیست؛ **تست HTTP واقعی (2026-12-30، anon key از منبع معتبر استیج) اثبات کرد:** products/categories ⇒ `206` (محدود به visible=590/594 به‌خاطر RLSِ «مخفی کردن قیمت صفر») · بقیهٔ جداول ⇒ `401`/`42501` (orders/coupons/misc/reviews/users/sms_logs/email_logs/audit_logs/secrets). هیچ فرانت‌اند/Edge Function/env استیج‌به‌وب وصل نیست (Edge Functions استیج = **۰**) ⇒ هیچ اپلیکیشن عمومی به استیج متصل نیست.
+- **ارسال پیام واقعی:** SMS ⇒ **غیرفعال/غیرممکن** (provider=twilio ولی **صفر** credential؛ hook ارسال SMS غیرفعال؛ `external_phone_enabled=false`) · ایمیل ⇒ custom SMTP تنظیم نشده (`smtp_host=null`)؛ ارسال از طریق mailer پیش‌فرض میزبانی محدود است (rate_limit_email_sent=2/h) و **قابل اثبات نیست که خاموش است** — هیچ اپلیکیشنی در استیج برای تریگر ایمیل وجود ندارد · `mailer_autoconfirm=false` · `rate_limit_sms_sent=30` ولی بدون creds عملیاتی نیست.
+- **وضعیت فرانت‌اند/کاربران:** هنوز هیچ کاربر/فروشنده‌ای به استیج هدایت نشده؛ پیشنهاد: تا پیش از smoke، disable کردن signup (`disable_signup=true`) — **تغییر نکرد (نیازمند مجوز جداگانه)** · حذف bucket تصاویر prod-derived (**۶۰** object) فقط از Dashboard مالک — SQL عمداً انجام نشد.
+- **هیچ credential مربوط به Production در استیج نیست:** secrets صرفاً ۷ پیش‌فرض پلتفرم `SUPABASE_*` (۲۰۲۶-۱۲-۲۹/۳۰، ایجادشده توسط مالک/این تعامل؛ همگی به‌صورت masked ثبت) · هیچ کلید PSP/SMS/email/prod API در استیج وجود ندارد · service_role/password استیج جدا است و در Git/repo/docs نیست.
+
+### ۵) V-12 — وضعیت دقیق و پیش‌نیازهای پس از Migration 4
+**نتیجه: BLOCKED (فقط ثبت پیش از #4)؛ PASS اعلام نمی‌شود.**
+- شواهد امروز: catalog read با کلید anon (products/categories `206`) · private denial (`401`/`42501` روی orders/coupons/misc/reviews/users/secrets/sms/email/audit) · `SET ROLE` emulation هم‌راستا (deny) — **به‌عنوان PASS پذیرفته نمی‌شود.**
+- پیش‌نیازهای V-12 پس از اجرای migration ۴ (هیچ‌کدام هنوز فراهم نیست): ① migration ۴ روی **استیج فقط** اعمال و تأیید شود؛ ② کلید anon از منبع معتبر استیج (connector `list_api_keys` — امروز به‌صورت transient مصرف و در هیچ فایلی ذخیره نشد)؛ ③ مسیر شبکه‌ای `https://<stage-ref>.supabase.co/rest/v1` (2026-12-30 تأیید شد: `206`/`401`)؛ ④ محیط ایزوله برای تست HTTP؛ ⑤ انتظارات پس از #۴: products/categories ⇒ `200`+ردیف؛ **coupons/misc/reviews ⇒ `200` با ۰ ردیف (deny-by-RLS، نه auth error)**؛ orders طبق سیاست قدیمی؛ ⑥ ثبت نتایج بدون هیچ کلید/token. **تا اجرای migration ۴ + تست HTTP واقعی، V-12 = BLOCKED.**
+
+### ۶) فایل‌های حساس — فهرست بدون محتوا و تعیین تکلیف (پس از اثبات صحت restore/CI/docs)
+| فایل | مسیر | perm | اندازه | وضعیت 2026-12-30 |
+|---|---|---|---|---|
+| encrypted dump | `/tmp/yehja-rehearsal-1798611313/prod.custom.gpg` | 644 (dir 700) | 448,309 B | **دیگر وجود ندارد** (sandbox `/tmp` ریست شد؛ بررسی مجدد: یافت نشد) — شواهد restore مستقل ثبت‌شده؛ هیچ نسخه‌ای در Git/Library/فضای عمومی نیست |
+| پسورد موقت prod | `/home/user/uploads/prod-dbpass-2.txt` | 600 | 16 B | **shred شد** |
+| پسورد موقت staging | `/home/user/uploads/staging-dbpass-2.txt` | 600 | 16 B | **shred شد** |
+| پسورد قدیمی prod | `/home/user/uploads/prod-dbpass.txt` | 600 | 46 B | **shred شد** (هرگز باز/چاپ نشد؛ publishable keys) |
+| پسورد قدیمی staging | `/home/user/uploads/staging-dbpass.txt` | 600 | 46 B | **shred شد** (همان) |
+| GitHub token | `/home/user/uploads/gh-token.txt` | 644→**600** | 40 B | باقی ماند (برای push لازم است) — از محدودهٔ حذف این مأموریت خارج است |
+
+### ۷) گیت‌ها و ادعاهای درست
+- restore/V-gateهای 2026-12-30 معتبر می‌مانند (docs `49cdc0f`؛ CI سبز) — اما V-1/V-2 (row-count equality با scratch) پس از purge/reset scratch دیگر قابل بازاجرا نیستند ⇒ در این مرز به‌طور صریح «**superseded by purge**» ثبت می‌شود؛ ساختار/RLS/ACL/grants (V-13) سالم و اثبات‌شده‌اند.
+- **این مأموریت Production readiness اعلام نمی‌کند.** G2/G3 ادامه دارند؛ Migration ۱۰ ممنوع؛ migrations ۱–۹ نیازمند مجوز جدا.

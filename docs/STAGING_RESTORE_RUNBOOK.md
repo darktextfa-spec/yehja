@@ -435,10 +435,10 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES 
 - هیچ GRANT به PUBLIC ساخته نشد؛ anon/authenticated هیچ دسترسی نوشتن ندارند؛ هیچ policy/RLS حذف/تضعیف نشد؛ هیچ شیء غیر-app یا schema مدیریت‌شده مجوز نگرفت؛ `schema public` USAGE از قبل برای سه نقش وجود داشت (از مرحلهٔ reset).
 - **migrationهای ۱ تا ۹ اجرا نشدند** (مجوز مالک فقط ACL استیج را پوشش می‌داد) — نیازمند sign-off جدا. **migration ۱۰ همچنان ممنوع** (تا اثبات مستقل `issuedCartId = 0` روی هر دو محیط).
 
-### پاک‌سازی (پس از تأیید این سند)
+### پاک‌سازی (وضعیت نهایی پس از مأموریت 2026-12-30 — Post-Restore Security Closure)
 - shred: `prod.custom` (plaintext) · `.gpgpass` · `.scratch_pass` · `toc.filtered` · `staging_restore_*.err` — scratch-db (`/tmp/yehja-rehearsal-1798611313/scratch-pg2`, PG19) متوقف و پاک شده است.
-- `prod.custom.gpg` (رمزشده) در `/tmp/yehja-rehearsal-1798611313/` باقی می‌ماند (خارج از snapshot workspace؛ گذرا) — تصمیم با مالک.
-- فایل‌های credential موقت در `/home/user/uploads/` برای چرخش/حذف با تأیید مالک؛ فایل‌های قدیمی `prod-dbpass.txt`/`staging-dbpass.txt` **باز نشده/چاپ نشده** (publishable keys) — shred فقط با تأیید مالک.
+- **⚠️ `/tmp` بین turnها reset شد: مسیر `/tmp/yehja-rehearsal-1798611313/` و فایل `prod.custom.gpg` دیگر وجود ندارند** (بررسی مجدد 2026-12-30: یافته نشد؛ هیچ نسخهٔ اضافه‌ای از dump در Git/workspace نیست). شواهد restore در همین سند و `STAGING_PROJECT_READINESS.md` ثبت شده‌اند.
+- **هر چهار فایل credential shred شدند (2026-12-30، با تأیید مالک پس از اثبات صحت restore):** `prod-dbpass-2.txt` · `staging-dbpass-2.txt` · `prod-dbpass.txt` (قدیمی، publishable keys؛ هرگز باز/چاپ نشد) · `staging-dbpass.txt` (همان). `gh-token.txt` باقی ماند (مورد نیاز push؛ mode به 600 تنگ شد).
 
 ### آنچه هنوز درست است
 Dump≠گواهی sync برنامه؛ restore≠Production-ready؛ G3 منتظر عملیات migration ۴ + V-12 پس از #4 + گیت issuedCartId است؛ G2 BLOCKED؛ هیچ secret/Edge/Auth/site_url در استیج تغییری نکرده؛ `main` دست‌نخورده.
