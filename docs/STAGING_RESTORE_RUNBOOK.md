@@ -1,6 +1,6 @@
 # Runbook Staging — بازیابی Backup و اثبات Restore (یه جا) — دستورالعمل اجرایی فقط برای مالک
 
-> **هیچ‌کدام از دستورها در این سند اجرا نشده‌اند.** هر دستور «OWNER-GATED» است؛ ترتیب را عوض نکنید؛ هر گام فقط پس از ثبت شواهد گام قبلی اجرا می‌شود.
+> این سند دستورالعمل اجرایی است؛ **مسیر dump→restore در 2026-12-30 با مجوز صریح مالک واقعاً اجرا شد** (پیوست ج را ببینید). هر گام فقط پس از ثبت شواهد گام قبلی است؛ ترتیب را عوض نکنید.
 > مرجع تصمیم: `G2_G3_BLOCKER_RESOLUTION_PLAN.md` (+ ضمیمهٔ A). این سند نسخهٔ **بازبینی‌شدهٔ فنی** است (2026-12-29، نسخهٔ 2 — اصلاحات A..G مأموریت FINAL TECHNICAL CORRECTION).
 > refها فقط ماسک‌شده: پروداکشن `mxok…cxt` · مقصد استیج (نمونه): `<stage-ref>` · پسورد/کلید/secret **هرگز** در این سند نوشته نمی‌شوند و نباید commit شوند.
 > **G2 و G3 تا تولید شواهد واقعی اجرا همچنان BLOCKED هستند؛ Migration ۱۰ تا تأیید صریح پیش‌شرط‌های خودش ممنوع است؛ این سند هیچ مجوز ضمنی برای هیچ کاری صادر نمی‌کند.**
@@ -331,7 +331,7 @@ npx supabase --version
 
 ---
 
-**وضعیت: هیچ‌کدام اجرا نشده؛ G2/G3 BLOCKED؛ Migration ۱۰ ممنوع؛ این سند فقط دستورالعمل است و هیچ عملیات واقعی تولید نمی‌کند.**
+**وضعیت: مسیر dump→restore در 2026-12-30 با مجوز مالک اجرا شد — نتیجه و شواهد: پیوست ج. G3 همچنان باز (نیازمند migration ۴ + V-12 پس از #4 + گیت issuedCartId)؛ G2 BLOCKED؛ Migration ۱۰ ممنوع.**
 
 ---
 
@@ -381,3 +381,64 @@ Dump · انتقال · restore · V-1..V-13 · ACL gate · migrationهای 1–
 1. در Supabase Dashboard هر پروژه → Project Settings → Database → **Reset database password** (prod و staging جداگانه)، یا تأیید رمز فعلی صحیح؛
 2. بازنویسی دو فایل با رمزهای جدید (plain text، یک خط)؛
 3. اعلام «آماده است» — سپس من بدون هیچ تلاش اضافه، sequence کامل (dump→encrypt→pg_restore --list verify→restore روی استیج→V-1..V-13+ACL gate→prechecks→migrations ۱ تا ۹ به‌ترتیب) را اجرا می‌کنم.
+
+## پیوست ج — اجرای واقعی: Dump Production (Read-only) + Restore Staging + V-Gateها (2026-12-30، با مجوز صریح مالک)
+
+> نوع: لاگ اجرایی واقعی و شواهد راستی‌آزمایی. refها ماسک‌شده‌اند: پروداکشن `mxok…cxt` · استیج `cmxl…sib`. هیچ secret/کلید/pasیword/دادهٔ شخصی در این سند نیست؛ شمارگان فقط تجمعی است.
+> مجوزها: (۱) dump فقط‌خواندنی از پروداکشن + انتقال رمزشده + restore فقط در استیج (صدور دوبارهٔ مأموریت 2026-12-30)؛ (۲) دو فایل رمز موقت مالک (`prod-dbpass-2.txt` / `staging-dbpass-2.txt` — ۱۶ بایت، chmod 600، فقط از طریق env `PGPASSWORD` مصرف شد؛ هرگز echo/لاگ/commit نشد)؛ (۳) تأیید مالک 2026-12-30 برای اعمال حداقل GRANTهای §۳-۴ **فقط روی استیج** (جزئیات در V-13 همین پیوست). این مجوزها شامل هیچ migration/deploy/تغییر Production/migration ۱۰/secret نبود.
+
+### هویت (دوباره‌تأیید با connector بلافاصله پیش از هر دسته عملیات)
+- Production (source): `mxok…cxt` — us-east-2 — aws-0-us-east-2.pooler.supabase.com — ACTIVE_HEALTHY — PG **17.12.0.002 GA**. **فقط‌خواندنی؛ صفر تغییر.**
+- Staging (destination): `cmxl…sib` — eu-west-1 — aws-1-eu-west-1.pooler.supabase.com — ACTIVE_HEALTHY — PG **17.12.0.009 GA**.
+- ابزار: pg_dump/pg_restore/psql **17.12 (Debian 17.12-0+deb13u1)** · gpg **2.4.7** · openssl 3.5.10 · scratch (کمکی، PG **19.0** — هم‌خوان‌سازی نشده؛ فقط helper زمخت برای شمارش ردیف/DDL تقریبی).
+
+### Dump (فقط خواندن؛ off-peak؛ Production دست‌نخورده)
+- `pg_dump --format=custom --no-owner --no-privileges` → `/tmp/yehja-rehearsal-1798611313/prod.custom` (۴۴۸٬۲۲۵ بایت) — SHA256 `a269b73e9c12b0aa93fa6a5eb22549ee0d1f1611ec5cffdb355efc4df277ed11`
+- رمزگذاری متقارن AES256 (gpg، passphrase مستقل، فایل 600) → `prod.custom.gpg` — SHA256 `c5ed17735cf6ed9572dcfd3868d6d57a69eab3a32d39e664bcb427c97710b8e1` — **roundtrip تأیید شد** (decrypt→sha256 = مقدار بالا). plaintext پس از تأیید حذف شد (بخش cleanup همین پیوست).
+- هیچ SQL/DDL/DML روی Production اجرا نشد؛ پس از dump فقط health فقط‌خواندنی سبز بود.
+
+### Restore روی استیج — توالی دقیق اجرا‌شده
+1. پیش‌پاک‌سازی: staging-only artifacts (`ensure_rls` event trigger و `public.rls_auto_enable()`) که در manifest dump پروداکشن **نیستند** حذف شدند؛ خطای اول `--clean --if-exists` (DROP POLICY روی empty destination) → استراتژی به reset دستی تغییر کرد: `DROP SCHEMA public CASCADE` (۲۱ شیء) + recreate + `GRANT USAGE` به anon/authenticated/service_role. (فقط استیج disposable؛ پروداکشن untouched.)
+2. `pg_restore --schema=public --schema=supabase_migrations --no-owner --no-privileges --exit-on-error` → **exit=0، ~۲۱ ثانیه، stderr صفر خط**. جدول‌های app: ۱۷ عدد (rename شده `yehja_*` در dump).
+3. auth فقط DATA: تلاش اول per-table با `--table=auth.<name>` **بی‌سر و صدا صفر ردیف بارگذاری کرد** (هیچ خطایی چاپ نشد) — درس: هر per-table restore باید با `count(*)` راستی‌آزمایی شود. مسیر نهایی: `-L` با خطوط دقیق `TABLE DATA auth <name>` از manifest، به‌ترتیب وابستگی (instances→users→sessions→mfa_*→identities→refresh_tokens→…) → همهٔ ۲۶ جدول auth بارگذاری شد. (`auth.schema_migrations` بازیابی نشده — owner آن supabase_auth_admin است و توسط پلتفرم مدیریت می‌شود؛ شمارشش ادعا نمی‌شود.)
+4. `supabase_migrations.schema_migrations` از dump → ۱۶ نسخهٔ base (برابری staging≡scratch، و منطبق با `list_migrations` استیج = ۱۶).
+5. انحراف ثبت‌شده: یک اجرای `-L` اشتباه‌گرانج (intended auth data) دستورالعمل data-only را برای همهٔ schemaها صادر کرد؛ ~۱۱۱ خطا که **همه** روی اشیای Supabase-managed بودند با «owner/permission denied» رد شدند؛ هیچ ساختار managed (storage/realtime/vault/mfa/oauth/webauthn) ساخته/تغییر/حذف نشد؛ `vault.secrets` = ۰ باقی ماند؛ `cron.job` در استیج وجود ندارد. فقط استیج بود. درس: فیلتر `-L` باید با `TABLE DATA <schema> <name>` دقیق + شمارش خطوط + مسیر فایل باشد.
+6. نکتهٔ restore=V-gate: شمارش ردیف per-table روی auth بعد از مرحلهٔ ۳ همه برابر scratch است (به «جدول نتایج» پایین).
+
+### جدول نتایج V-1 تا V-13 و گیت ACL (مقایسهٔ الزام runbook: staging == scratch / criteria §۳-۶)
+
+| # | نتیجه | شاهد/یادداشت (فقط تجمعی/نام اشیاء؛ بدون دادهٔ شخصی) |
+|---|---|---|
+| V-1 | **PASS** | count(*) روی همهٔ ۱۷ جدول `yehja_*`: staging ≡ scratch (اپراتور مقایسه کرد؛ اعداد در سند نمی‌آید) |
+| V-2 | **PASS** | `auth.users`: ۲ ≡ ۲ (پس از همگام‌سازی دوبارهٔ ۵ جدول عقب‌مانده با `-L`)؛ دستیابی per-table + تأیید count |
+| V-3 | **N/A (اطلاعاتی)** | scratch سرور PG 19.0 در برابر pg_dump 17 ⇒ schema-dump scratch غیرممکن؛ هش اطلاعات‌سنجی از خود استیج گرفته شد (`d5578125…`) — معیار PASS نبود/نیست |
+| V-4 | **PASS با استثناهای ثبت‌شده** | app set {pg_stat_statements 1.11 · pgcrypto 1.3 · uuid-ossp 1.1} حاضر و برابر؛ managedها ثبت شدند: `pg_cron`/`pg_net` در استیج غایب (قالب تازه؛ نبودن managed شکست نیست)؛ `http 1.6` در استیج **اضافی و موجود از قبل** (نه از restore؛ این مأموریت آن را نساخت)؛ plpgsql/supabase_vault حاضر |
+| V-5 | **PASS** | `relrowsecurity` برابر در هر ۱۷ جدول (همگی `t`) |
+| V-6 | **PASS** | ۴ policy برابر (`yehja_categories/yehja_coupons/yehja_misc/yehja_products` — `public_read`/`public_content`) staging ≡ scratch |
+| V-7 | **PASS** | توابع public (`proname+pronargs`) staging ≡ scratch — ۴ تابع app (`yehja_bump_coupon:1`, `yehja_decrement_stock:0/:2`, `yehja_increment_stock:2`)؛ در scratch باید memberهای extension کنار گذاشته می‌شدند (artifact نصب extension در schema public اسکرچ) |
+| V-8 | **PASS (p/u/f/c/x)** | شمارگان per contype برابر: p=17 · u=6 · f=1 · c=1؛ `n`=110 فقط در scratch (نمایش not-null از PG18 به بعد در pg_constraint است) — خارج از معیار §۳-۶؛ not-null ستونی هم ۲۱۲ ≡ ۲۱۲ |
+| V-9 | **PASS** | ۰ sequence در schema public در هر دو (last_value برابر/N/A)؛ dump نیز sequence عمومی ندارد |
+| V-10 | **PASS** | `supabase_migrations.schema_migrations`: ۱۶ نسخه، staging ≡ scratch؛ منطبق با `list_migrations` استیج (۱۶، آخرین `20261218083612`) و با data TOC dump |
+| V-11 | **PASS (N/A تأییدشده)** | schema های `cron` و `net` در استیج **وجود ندارند** ⇒ `cron.job` و `net.http_request_queue` = N/A (با مدرک موجودیت schema)؛ ۰ تابع public ارجاع‌دهنده به `net.http`/`pg_net`؛ ۰ ارجاع خروجی در source توابع app؛ `vault.secrets`=۰؛ triggerهای non-internal: ۱ trigger app (`yehja_orders_decrement_stock` روی `yehja_orders`؛ بدون ارجاع خروجی) + ۱۲ trigger پلتفرمی storage/realtime (لم نشدند)؛ webhookهای داشبورد از SQL قابل بازرسی نیستند — چون مسیر خروجی DB (net) غایب است، N/A تأییدشده با احتیاط ثبت می‌شود (توصیه: چک دستی داشبورد استیج توسط مالک) |
+| V-12 | **PRE-#۴ ثبت شد؛ PASS اعلام نمی‌شود** | فاز پیش از migration ۴ فقط «ثبت وضعیت» است و ممنوعیت حدس داریم. کلید anon در فایل‌های رمز 2026-12-30 وجود نداشت (فقط DB password) ⇒ تأیید لایهٔ HTTP (status 200) **BLOCKED**؛ جایگزین: `SET ROLE` emulation — anon: `yehja_products`=۵۹۰ و `yehja_categories`=۱۳ خواندنی‌اند؛ `yehja_coupons`/`yehja_misc`/`yehja_reviews`/`yehja_orders` ⇒ permission denied (deny-by-RLS+ACL) — مطابق سیاست‌های قدیمی؛ authenticated نیز همان‌طور؛ service_role همه را می‌خواند. فاز پس از migration ۴ (🔒 deny-by-RLS برای coupons/misc/reviews) **هنوز اجرا نشده** — به‌همراه V-12 کامل با کلید anon باید بعد از اعمال migration ۴ انجام شود |
+| V-13 | **PASS (پس از حداقل GRANTهای استیج-only با تأیید مالک)** | قبل: SELECT روی products/categories برای anon/authenticated = `f`؛ DML service_role = `f`؛ GRANT به PUBLIC روی `yehja_*` = **۰** ✔. پس از اجرا: `anon_products_select=t` · `anon_categories_select=t` · `sr_orders_dml=t` · `sr_coupons_du=t` · `sr_all_17=t` · GRANT به PUBLIC = **۰** ✔ · بدون هیچ چک‌نویس برای anon/authenticated · RLS ۱۷/۱۷ فعال · ۴ policy بدون تغییر |
+
+**گیت ACL (V-13) — SQL دقیق اجراشده (همه با پیش‌تأیید ref `cmxl…sib` و یک transaction؛ کامنت «why» در اسکریپت):**
+```sql
+GRANT SELECT ON public.yehja_products, public.yehja_categories TO anon;            -- کاتالوگ عمومی؛ فقط SELECT
+GRANT SELECT ON public.yehja_products, public.yehja_categories TO authenticated;   -- همان برای کاربران لاگین‌شده؛ فقط SELECT
+GRANT ALL ON <همهٔ ۱۷ جدول app به‌صورت صریح> TO service_role;                      -- مسیر admin-api
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;             -- no-op: ۰ sequence در public (هیچ‌چیزی ساخته/حذف نشد)
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO service_role;  -- جداول آیندهٔ اپ؛ owner واقعی=postgres (تأییدشده)؛ scope فقط public+TABLES
+```
+- `yehja_rate_limits`: در پروداکشن/dump/استیج **وجود ندارد** ⇒ **N/A ثبت شد؛ ساخته نشد**.
+- هیچ GRANT به PUBLIC ساخته نشد؛ anon/authenticated هیچ دسترسی نوشتن ندارند؛ هیچ policy/RLS حذف/تضعیف نشد؛ هیچ شیء غیر-app یا schema مدیریت‌شده مجوز نگرفت؛ `schema public` USAGE از قبل برای سه نقش وجود داشت (از مرحلهٔ reset).
+- **migrationهای ۱ تا ۹ اجرا نشدند** (مجوز مالک فقط ACL استیج را پوشش می‌داد) — نیازمند sign-off جدا. **migration ۱۰ همچنان ممنوع** (تا اثبات مستقل `issuedCartId = 0` روی هر دو محیط).
+
+### پاک‌سازی (پس از تأیید این سند)
+- shred: `prod.custom` (plaintext) · `.gpgpass` · `.scratch_pass` · `toc.filtered` · `staging_restore_*.err` — scratch-db (`/tmp/yehja-rehearsal-1798611313/scratch-pg2`, PG19) متوقف و پاک شده است.
+- `prod.custom.gpg` (رمزشده) در `/tmp/yehja-rehearsal-1798611313/` باقی می‌ماند (خارج از snapshot workspace؛ گذرا) — تصمیم با مالک.
+- فایل‌های credential موقت در `/home/user/uploads/` برای چرخش/حذف با تأیید مالک؛ فایل‌های قدیمی `prod-dbpass.txt`/`staging-dbpass.txt` **باز نشده/چاپ نشده** (publishable keys) — shred فقط با تأیید مالک.
+
+### آنچه هنوز درست است
+Dump≠گواهی sync برنامه؛ restore≠Production-ready؛ G3 منتظر عملیات migration ۴ + V-12 پس از #4 + گیت issuedCartId است؛ G2 BLOCKED؛ هیچ secret/Edge/Auth/site_url در استیج تغییری نکرده؛ `main` دست‌نخورده.

@@ -1,7 +1,7 @@
 # YEHJA — آماده‌سازی پروژهٔ Staging و تعیین هویت (STAGING_PROJECT_READINESS)
 
 > نوع سند: راستی‌آزمایی و پاک‌سازی **محدود و مستندشده، فقط روی Staging**؛ Production مطلقاً دست‌نخورده. هیچ Deploy، Migration اپلیکیشن، یا تغییر auth/secret انجام نشده است.
-> تاریخ‌ها: راستی‌آزمایی اولیه 2026-12-29 · تأیید فعال‌سازی 2026-12-29 · **پاک‌سازی disposable Staging با مجوز صریح مالک 2026-12-29**.
+> تاریخ‌ها: راستی‌آزمایی اولیه 2026-12-29 · تأیید فعال‌سازی 2026-12-29 · **پاک‌سازی disposable Staging با مجوز صریح مالک 2026-12-29** · **Dump (read-only) از Production + Restore به Staging + V-گیت‌ها 2026-12-30 (با مجوز مالک — جزئیات: پیوست ج Runbook)**.
 > Refهای پروژه‌ها فقط **ماسک‌شده** نوشته می‌شوند: Production `mxok…cxt` · Staging `cmxl…sib`. هیچ secret/کلید/pasیword در این سند نیست.
 > مرتبط: `docs/STAGING_RESTORE_RUNBOOK.md` · `docs/SUPABASE_DEPLOY_RUNBOOK.md` · `docs/LAUNCH_CLOSURE_PLAN.md` · `docs/ENVIRONMENT.md`
 
@@ -59,8 +59,8 @@
 |---|---|
 | وضعیت/Region/PG | ACTIVE_HEALTHY · eu-west-1 · PG 17.12.0.009 |
 | سرویس‌ها | auth(GoTrue v2.201.0) · db · db_postgres_user · pooler · realtime · rest(`public,graphql_public`) · storage · pg_bouncer — **همه healthy** |
-| public schema | **۰ جدول** (دو جدول catalog-import حذف شدند) · ۰ policy · فقط `rls_auto_enable()` retained |
-| تاریخچهٔ migration | **۰** (دو رکورد import حذف شدند)؛ `list_migrations` خالی |
+| public schema | **۱۷ جدول `yehja_*`** (restored از dump prod، 2026-12-30؛ V-1..V-13 — پیوست ج Runbook) |
+| تاریخچهٔ migration | **۱۶ نسخهٔ base** (از dump prod؛ V-10؛ منطبق با `list_migrations` استیج) |
 | Edge Functions | صفر |
 | Secrets | فقط ۷ `SUPABASE_*` پیش‌فرض (تنظیم مالک 2026-12-29T20:45Z؛ شناسه‌های متفاوت از prod)؛ **صفر secret برنامه‌ای/پروداکشن** |
 | API Keys | default (publishable+secret) + legacy `anon`/`service_role`؛ بدون کلید سفارشی؛ هیچ تغییری در این مأموریت |
@@ -83,16 +83,16 @@
 
 ## ۳) ماتریس سازگاری Migration (repo در برابر تاریخچه‌ها) — به‌روز
 
-افسانه: ✔ موجود · ✖ غایب · **REPO** = `supabase/migrations/` · **PROD** = live Production · **STG** = Staging (اکنون خالی)
+افسانه: ✔ موجود · ✖ غایب · **REPO** = `supabase/migrations/` · **PROD** = live Production · **STG** = Staging (پایه restored 2026-12-30؛ deltas ریپو ۱–۱۰ اجرا نشده)
 
 | # | فایل (version) | REPO | PROD | STG | وضعیت | اقدام بعدی |
 |---|---|---|---|---|---|---|
 | 1–9 | deltas ریپو (place_order … abandoned_cart_claim) | ✔ | ✖ | ✖ | وابسته به **پایهٔ schema خارج از ریپو** | فقط پس از baseline/restore روی استیج؛ به‌ترتیب فایل |
 | 10 | `20261230100000_abandoned_cart_coupon_issue_unique.sql` | ✔ | ✖ | ✖ | **گیت سخت‌گیر — فقط پس از اثبات issuedCartId=0 روی هر دو محیط** | همچنان ممنوع |
-| — | 16 migration پایهٔ دسامبر (بیرون از repo) | ✖ | ✔ (16) | ✖ | provenance gap — دلیل restore-first | بازیابی از backup prod (نیازمند مجوز جداگانه) یا baseline تأییدشدهٔ مالک |
+| — | 16 migration پایهٔ دسامبر (بیرون از repo) | ✖ | ✔ (16) | ✔ (2026-12-30، restored از dump prod؛ V-10) | provenance gap (baseline repo خارج از repo) | parity از طریق restore ثابت شد؛ برای CI/smoke به‌جای dump دوباره از این restore استفاده می‌شود |
 | — | 2 migration catalog-import (استیج) | ✖ | ✖ | ~~✔~~ → **حذف شد (C-1..C-3)** | اشیاءشان حذف و رکوردها پاک شدند | — |
 
-**نتیجهٔ ماتریس:** استیج اکنون **پایهٔ صفر** است؛ هیچ migration ریپو روی هیچ مقصد apply نشده؛ `db push` مستقیم همچنان شکست می‌خورد (پایه نیست). فقط مسیر مجاز برای parity: **(الف)** backup→restore طبق Runbook (نیازمند مجوز dump از prod) یا **(ب)** یک baseline SQL تأییدشدهٔ مالک؛ سپس ۱–۹ به‌ترتیب؛ سپس gate migration ۱۰.
+**نتیجهٔ ماتریس:** استیج دیگر پایهٔ صفر نیست — **پایهٔ واقعی prod ری‌استور شده (۱۶ migration base + ۱۷ جدول + auth data؛ اثبات‌شده با V-1..V-13)**. migrations ریپو (۱–۹) روی هیچ مقصد apply نشده‌اند؛ `db push` مستقیم همچنان شکست می‌خورد تا ۱–۹ به‌ترتیب روی استیج اعمال شوند (مجوز جدا لازم)؛ سپس gate migration ۱۰.
 
 ---
 
@@ -101,7 +101,7 @@
 | بُعد | وضعیت | نیاز |
 |---|---|---|
 | پروژهٔ مجزا | ✔ متمایز (eu-west-1/us-east-2) | — |
-| دادهٔ اپلیکیشن در استیج | ✔ **صفر** (پس از پاک‌سازی) — هیچ دادهٔ prod در استیج باقی نیست | — |
+| دادهٔ اپلیکیشن در استیج | ⚠ **پر شد (2026-12-30): restore کامل از dump prod (۱۷ جدول؛ V-1..V-13 — پیوست ج)** — دیگر «صفر داده» نیست؛ فقط با مجوز مالک و فقط برای rehearsal | — |
 | Frontend env | ⚠ build استیج وجود ندارد | مقادیر ref استیج + publishable استیج در `.env.production` هاست استیج (fail-fast؛ بدون fallback) |
 | nginx CSP | ❌ ref prod هاردکد | nginx/CSP جدا برای استیج |
 | Edge Functions | ✖ صفر در استیج | deploy از repo فقط با مجوز، پس از baseline |
@@ -117,7 +117,7 @@
 ## ۵) آمادگی Backup / Restore
 
 - Runbook موجود: `docs/STAGING_RESTORE_RUNBOOK.md` (v2) — A→D + V-1..V-13 + ACL gate + scratch ایزوله + GPG/verify-then-shred.
-- **وضعیت پس از پاک‌سازی:** استیج **مقصدِ restore آماده و سالم است** (serviceها healthy؛ عمومی/vault/تاریخچه خالی؛ هیچ تداخل نام شیئی وجود ندارد). این یعنی بخش «مقصد» حل شده؛ بخش «منبع» (backup prod + scratch) هنوز **صفر اجرا شده** و فقط با مجوز اجرایی جدا از مالک مجاز است.
+- **وضعیت پس از 2026-12-30 (اجرای واقعی با مجوز مالک):** Dump فقط‌خواندنی prod گرفته و رمزگذاری شد (SHA256 ثبت) · restore کامل (public+auth data) روی استیج انجام و V-1..V-11 PASS شد (V-3 N/A) · V-12 فقط ثبت پیش از #4 (HTTP blocked — کلید anon در فایل‌ها نبود) · V-13 PASS پس از حداقل GRANTهای استیج-only تأییدشدهٔ مالک · **migrations ۱–۹ اجرا نشدند** · Migration ۱۰ ممنوع · جزئیات کامل: پیوست ج Runbook.
 - **ACL/patches پس از restore:** پس از restore، extensions/public/auth-data per Runbook + side-effect neutralization + V-1..V-13.
 - **checklist مالک (بروز):** ① مجوز dump فقط‌خواندنی prod (off-peak)؛ ② ابزارها (Docker/PG17/GPG/دیسک رمزشده)؛ ③ حذف باکت تصاویر (اختیاری ولی توصیه‌شده قبل از smoke)؛ ④ ساخت scratch/pack؛ ⑤ restore استیج؛ ⑥ V-1..V-13؛ ⑦ migrations ۱–۹؛ ⑧ smoke؛ ⑨ ارائه/commit شواهد G2/G3.
 
@@ -127,7 +127,7 @@
 
 **مثبت:** صفر دادهٔ اپلیکیشن در استیج؛ صفر secret برنامه‌ای؛ صفر callback prod؛ Production بدون تغییر؛ حذف‌ها محدود (نه CASCADE، نه system schemas).
 **باقی‌مانده/ریسک:** Owner org بدون MFA؛ `password_min_length=6`/HIBP off (استیج)؛ باکت images prod-derived (اقدام مالک)؛ `ensure_rls` retained (تصمیم آگاهانه)؛ nginx ref prod هاردکد؛ RLS آینده باید V-check شود؛ `rls_auto_enable` فقط DDL جدید را پوشش می‌دهد.
-**ادعانرشده:** RLS «سالم» هیچ‌جا اثبات نشده؛ هیچ dump/restore/migration/deploy انجام نشده.
+**ادعانرشده/تازه‌شده (2026-12-30):** RLS «سالم پس از #4» ادعا نمی‌شود (migration ۴ اعمال نشده)؛ تأیید لایهٔ HTTP با کلید anon انجام نشد (کلید در فایل‌های رمز نبود — V-12 فقط پیش از #4 ثبت شد)؛ **restore واقعی prod→staging انجام و V-1..V-11 PASS (V-3 N/A) و V-13 PASS شد؛ هیچ migration/deploy انجام نشد** (جزئیات: پیوست ج Runbook).
 
 ---
 
@@ -165,15 +165,16 @@
 
 ## ۹) مرز «واقعیت» (بروز)
 
-**✅ تأیید‌شده (این مأموریت، فقط‌خواندنی metadata + SQL محدود روی استیج):**
-- هویت دو پروژه (دوباره تأیید شد پیش از ops)؛ Production بدون تغییر (health؛ 16 migration؛ admin-api v28؛ send-sms-hook v16).
-- Staging: ACTIVE_HEALTHY؛ همه سرویس‌های اصلی healthy؛ **public=0 جدول/policy**؛ تاریخچهٔ app=**0**؛ vault=0؛ extensions بدون تغییر؛ 0 Edge Function؛ 7 `SUPABASE_*` متفاوت از prod؛ کلیدهای default+legacy؛ Auth localhost:3000/email-only.
-- حذف‌ها: `yehja_products`(594)، `yehja_categories`(13)، 2 رکورد تاریخچه — هر کدام با کوئری پس‌ازاجرا تأیید شد.
-- Retain شده: `rls_auto_enable`/`ensure_rls` (reason ثبت شد)؛ باکت images (reason ثبت شد)؛ پلتفرم Supabase (لم نشد).
+**✅ تأیید‌شده (metadata فقط‌خواندنی + SQL محدود روی استیج؛ 2026-12-29 پاک‌سازی + 2026-12-30 dump/restore):**
+- هویت دو پروژه (دوباره تأیید شد پیش از ops)؛ Production بدون تغییر (health سبز؛ 16 migration؛ admin-api v28؛ send-sms-hook v16؛ صفر query تغییردهنده).
+- Staging: ACTIVE_HEALTHY؛ **پایهٔ prod ری‌استور شده**: ۱۷ جدول `yehja_*` · تاریخچهٔ **۱۶** migration base · auth data (شمارگان فقط تجمعی؛ V-1..V-13) · vault=0 · `public` USAGE برای سه نقش · grants حداقلی app (anon/authenticated فقط SELECT کاتالوگ؛ service_role همه‌چیز روی ۱۷ جدول اپ؛ PUBLIC صفر) — اثبات: V-13 PASS.
+- حذف‌ها (2026-12-29): `yehja_products`(594)، `yehja_categories`(13)، 2 رکورد تاریخچه؛ `rls_auto_enable`/`ensure_rls` staging-only در reset 2026-12-30 حذف شدند (در manifest dump پروداکشن غایب بودند).
+- Retain شده: باکت images (reason ثبت شد)؛ پلتفرم Supabase (auth/storage/realtime/vault/extensions/cron/net — لم نشدند؛ `cron`/`net` در استیج وجود ندارند).
+- Restore prod→staging **اثبات شد** (V-1..V-11 PASS؛ V-10: ۱۶≡۱۶≡list_migrations؛ SHA256های dump/gpg ثبت؛ roundtrip تأیید شد).
 
-**⚠️ نامعلوم/ادعا نشده:** محتوای 59 object باکت؛ هرگونه وضعیت RLS آینده؛ parity با prod (فعلاً صفر است، به‌طور عمدی)؛ بازیابی‌پذیری backup (آزمایش‌نشده).
+**⚠️ نامعلوم/ادعا نشده:** محتوای 59 object باکت؛ وضعیت RLS پس از #4 و تأیید HTTP با anon key (migration ۴ و کلید anon هر دو pending)؛ parity رفتار runtime (فقط ساختار/داده اثبات‌شده)؛ هزینه/ظرفیت واقعی smoke.
 
-**حکم امنیت:** هیچ secret چاپ/commit نشد؛ هیچ عملیاتی روی prod؛ هیچ SQL روی prod؛ هیچ migration ریپو apply نشد؛ هیچ merge؛ `main` دست‌نخورده (`3bd97e1…`).
+**حکم امنیت:** هیچ secret چاپ/commit نشد؛ هیچ عملیاتی روی prod؛ هیچ migration ریپو apply نشد؛ هیچ merge؛ `main` دست‌نخورده.
 
 ---
 
@@ -203,12 +204,27 @@
 
 ---
 
-## ۱۰) حکم نهایی پس از پاک‌سازی
+## ۱۰) حکم نهایی پس از dump/restore اجرایی (2026-12-30)
 
-## **READY FOR REHEARSAL PREPARATION — محیط استیج «پایهٔ صفر تمیز» است**
+## **RESTORE PROVEN — استیج = پایهٔ واقعی prod (schema+data) بازیابی و با V-گیت‌ها اثبات شد؛ فقط migration ۱۰ ممنوع است و migrations ۱–۹ اجرا نشده‌اند**
 
-انجام‌شده: هویت تأییدشده ×۳ · پاک‌سازی کامل اشیاء/دادهٔ اپلیکیشن استیج (با مجوز مالک) · Production untouched (تأیید health) · محیط مقصد برای backup/restore/rehearsal آماده است.
+انجام‌شده: هویت ×۴ (تأیید مجدد پیش از dump و پیش از restore) · dump فقط‌خواندنی prod + رمزگذاری + تأیید roundtrip (SHA256) · بازگردانی کامل public+auth data به استیج · V-1..V-11 PASS (V-3 N/A) · V-12 فقط ثبت پیش از #4 · **V-13 PASS پس از حداقل GRANTهای استیج-only تأییدشدهٔ مالک** · Production untouched (health سبز فقط‌خواندنی) · migrations ۱–۹ اجرا نشدند (خارج از مجوز) · Migration ۱۰ ممنوع.
 
-**هنوز BLOCKED/نیازمند مالک:** ① منبع baseline (مجوز dump از prod یا baseline SQL تأییدشده) — **هیچ migration قبل از این نباید اجرا شود**؛ ② اجرای backup/restore rehearsal با مجوز اجرایی؛ ③ باکت images (دستی مالک)؛ ④ env/domain/secret/auth استیج؛ ⑤ MFA؛ ⑥ ثبت شواهد G2/G3.
+**هنوز BLOCKED/نیازمند مالک:** ① sign-off جدا برای migrations ۱–۹ به‌ترتیب (یا دستور صریح توقف) — Migration ۱۰ همچنان ممنوع و گیت `issuedCartId=0` روی هر دو محیط لازم دارد؛ ② V-12 پس از #4 با کلید anon (کلید در فایل‌های رمز نبود)؛ ③ باکت images (حذف دستی مالک)؛ ④ env/domain/secret/auth استیج برای smoke؛ ⑤ MFA؛ ⑥ ثبت شواهد G2/G3 (G2 همچنان BLOCKED).
 
-این حکم **به‌معنی Production-ready یا حتی «staging آمادهٔ deploy» نیست**؛ فقط یعنی استیج اکنون تمیز، سالم و بدون مانع شیئی برای rehearsal است. Migration 10 همچنان ممنوع.
+این حکم **به‌معنی Production-ready نیست**؛ یعنی «rehearsal روی استیج انجام شد و بازیابی‌پذیری اثبات شد». Migration 10 و هر تغییر پروداکشن همچنان ممنوع‌اند.
+
+---
+
+## ۰Quater/ج — dump (read-only) + restore + V-گیت‌ها (2026-12-30، با مجوز صریح مالک)
+
+> لاگ اجرایی واقعی — نه برنامه. refها ماسک‌شده؛ هیچ secret/دادهٔ شخصی در این سند نیست؛ شمارگان فقط تجمعی. جزئیات فنی کامل در `docs/STAGING_RESTORE_RUNBOOK.md` ← پیوست ج.
+
+- **Dump:** `pg_dump 17.12` `--format=custom --no-owner --no-privileges` از prod (read-only، off-peak) → رمزگذاری AES256 (gpg 2.4.7) → SHA256 ثبت‌شده برای هر دو (`a269b73e…` / `c5ed1773…`) → **roundtrip تأیید شد** → plaintext پاک شد (بخش cleanup).
+- **Restore روی استیج (disposable):** reset دستی (`DROP SCHEMA public CASCADE` + recreate + GRANT USAGE) چون `--clean` روی مقصد خالی غیرقابل استفاده بود؛ `supabase_migrations` + public restore با `--exit-on-error` → exit=0، صفر خطا؛ auth data per-table با `-L` (در وابستگی) — **همه ۲۶ جدول auth بارگذاری شد** (مهم: per-table اولیه با `--table=…` بی‌صدا صفر ردیف داد؛ درس در پیوست ج).
+- **V-gateها:** V-1 **PASS** (۱۷/۱۷ جدول ≡ scratch) · V-2 **PASS** (`auth.users` ۲≡۲ پس از همگام‌سازی) · V-3 **N/A** (اطلاعاتی؛ scratch = PG 19.0 در برابر pg_dump 17) · V-4 **PASS با استثناهای ثبت‌شده** (pg_cron/pg_net غایب — managed؛ `http 1.6` اضافی و از قبل موجود در استیج؛ app set حاضر و برابر) · V-5 **PASS** · V-6 **PASS** (۴ policy برابر) · V-7 **PASS** (۴ تابع app برابر؛ extension-members اسکرچ کنار گذاشته شد) · V-8 **PASS (p/u/f/c/x: 17/6/1/1)** · V-9 **PASS** (۰ sequence عمومی) · V-10 **PASS** (۱۶ نسخه ≡ scratch ≡ `list_migrations`) · V-11 **PASS** (schemaهای `cron`/`net` در استیج وجود ندارند ⇒ cron.job و queue = N/A تأییدشده؛ vault=0؛ ۱ trigger اپ بدون ارجاع خروجی) · V-12 **فقط ثبت پیش از #4** (anon products=۵۹۰/categories=۱۳؛ coupons/misc/reviews/orders deny؛ HTTP-layer BLOCKED چون کلید anon در فایل‌های رمز نبود) · V-13 **PASS** پس از حداقل GRANTهای استیج-only تأییدشدهٔ مالک.
+- **گیت ACL (V-13) پس از اعمال:** anon/authenticated فقط SELECT روی products+categories؛ service_role (119 grant=7×17) همه‌چیز روی ۱۷ جدول اپ؛ GRANT به PUBLIC = **۰**؛ `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public … TO service_role`؛ `yehja_rate_limits` در source/dump/استیج **وجود ندارد → N/A (ساخته نشد)**؛ RLS ۱۷/۱۷ فعال؛ هیچ policy حذف/تضعیف نشد.
+- **انحراف ثبت‌شده:** یک اجرای `-L` با گرانج اشتباه دستور data-only را برای همهٔ schemaها صادر کرد — ~۱۱۱ خطا، **همه** روی اشیای Supabase-managed با «owner/permission denied» رد شدند؛ هیچ ساختار managed ساخته/تغییر/حذف نشد؛ `vault.secrets`=۰ باقی ماند. (اثر فقط روی استیج بود.)
+- **Migrations ۱–۹: اجرا نشدند** (خارج از مجوز ACL). **Migration ۱۰: همچنان ممنوع** تا اثبات مستقل `issuedCartId=0` روی هر دو محیط. **`issuedCartId` در این مأموریت خوانده/ثبت نشد.**
+- **Production:** صفر تغییر (dump فقط‌خواندنی؛ تأیید مجدد health پس از dump سبز). **G2/G3:** همچنان BLOCKED تا تکمیل gateها. **`main`:** دست‌نخورده. **هیچ merge/rebase/force-push/reset انجامنشد.**
+- **پاک‌سازی:** plaintext/keyfile/scratch passphrase/scratch-db پاک شدند (پس از ثبت این سند)؛ `prod.custom.gpg` رمزشده در `/tmp` باقی ماند (خارج از snapshot؛ تصمیم مالک)؛ فایل‌های credential موقت → حذف فقط با تأیید مالک.
