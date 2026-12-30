@@ -12,3 +12,7 @@ yehja-deploy.zip
 
 # محل پیوند پروژهٔ Supabase CLI — هرگز تُرک نشود (شامل شناسهٔ پروژه)
 supabase/.temp/
+
+# Playwright artifacts
+test-results/
+playwright-report/
