@@ -6,29 +6,32 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc --noEmit && node scripts/check-public-env.mjs && vite build",
+    "prebuild": "node scripts/gen-sitemap.mjs",
+    "postbuild": "node scripts/prerender.mjs",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
-    "test": "deno test --allow-env --allow-net --allow-read supabase/tests/",
+    "test": "node scripts/test-order-idempotency.mjs && node scripts/test-service-status.mjs && node scripts/test-refund-recovery.mjs",
+    "test:deno": "deno test --allow-env --allow-net --allow-read supabase/tests/",
     "test:admin-api": "deno test --allow-env --allow-net supabase/tests/admin_api_place_order_test.ts",
     "test:coupon-audience": "node supabase/tests/quote_coupon_phone_audience_local.mjs",
     "test:abandoned-coupon-unique": "node supabase/tests/abandoned_cart_coupon_unique_local.mjs",
     "check:env": "node scripts/check-public-env.mjs"
   },
   "dependencies": {
-    "@fontsource/vazirmatn": "^5.1.0",
+    "@fontsource/readex-pro": "^5.3.1",
     "@supabase/supabase-js": "^2.109.0",
     "lucide-react": "^1.89.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.26.2"
+    "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
     "@types/react": "^18.3.10",
     "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^4.3.2",
+    "@vitejs/plugin-react": "^5.2.0",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.13",
     "typescript": "^5.6.2",
-    "vite": "^5.4.8"
+    "vite": "^6.4.6"
   }
 }

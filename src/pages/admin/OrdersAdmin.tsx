@@ -18,7 +18,8 @@ const OPERATIONAL_OPTS = STATUS_OPTS.filter((s) => ['processing', 'shipped', 'de
 const FINAL_STATUSES = ['cancelled', 'refunded']
 const statusLabel = (s: string) => STATUS_OPTS.find((x) => x.value === s)?.label ?? s
 
-export default function OrdersAdmin() {
+export default function OrdersAdmin({ allowedStatuses }: { allowedStatuses?: string[] }) {
+  const opts = allowedStatuses ? STATUS_OPTS.filter((o) => allowedStatuses.includes(o.value)) : STATUS_OPTS
   const [orders, setOrders] = useState<RemoteOrder[]>([])
   const [filter, setFilter] = useState<string>('all')
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -81,13 +82,13 @@ export default function OrdersAdmin() {
       {state === 'error' && (
         <div className="flex items-start gap-2 rounded-3xl border border-amber-300 bg-amber-50 p-4 text-[11px] leading-7 text-amber-900">
           <ShieldAlert size={18} className="mt-0.5 shrink-0" />
-          <div><b>این بخش فقط با ورود پیامکی مدیر باز می‌شود.</b><br />{error}</div>
+          <div><b>این بخش فقط برای حساب‌های مجاز باز می‌شود.</b><br />{error}</div>
         </div>
       )}
 
       <div className="flex flex-wrap gap-1.5">
         <button onClick={() => setFilter('all')} className={chipCls(filter === 'all')}>همه</button>
-        {STATUS_OPTS.map((s) => (
+        {opts.map((s) => (
           <button key={s.value} onClick={() => setFilter(s.value)} className={chipCls(filter === s.value)}>{s.label}{filter === 'all' && (counts.get(s.value) ?? 0) > 0 ? ` (${toFaDigits(counts.get(s.value) ?? 0)})` : ''}</button>
         ))}
       </div>

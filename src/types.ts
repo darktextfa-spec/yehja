@@ -1,4 +1,4 @@
-export type Role = 'customer' | 'admin'
+export type Role = 'customer' | 'seller' | 'admin' | 'owner'
 
 export interface Address {
   id: string
@@ -18,11 +18,16 @@ export interface User {
   name: string
   email: string
   mobile: string
-  password: string
   wallet: number
   blocked: boolean
   createdAt: number
   addresses: Address[]
+  firstName?: string
+  lastName?: string
+  province?: string
+  city?: string
+  address?: string
+  postalCode?: string
 }
 
 export interface Category {
@@ -51,6 +56,8 @@ export interface Product {
   bestseller: boolean
   model: ModelKind
   hue: [string, string]
+  imageUrl?: string
+  images?: string[]
   short: string
   description: string
   specs: { key: string; value: string }[]
@@ -150,7 +157,7 @@ export interface Txn {
   gateway: string
   amount: number
   refId: string
-  status: 'success' | 'failed' | 'refunded'
+  status: 'pending' | 'success' | 'failed' | 'refunded'
   createdAt: number
 }
 

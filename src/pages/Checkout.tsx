@@ -13,10 +13,10 @@ import {
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
   type OrderKeyInfo,
 } from '../lib/idempotency'
-import { couponCheckRemote } from '../lib/storefrontApi'
+import { couponCheckRemote, fetchPaymentProvidersPublic, createPaymentRedirect, type PublicPaymentProvider } from '../lib/storefrontApi'
 import { useStoreInfo } from '../lib/useStoreInfo'
 import { ADMIN_API_URL } from '../lib/env'
-import { computeShipping, findShippingMethod, getStoreInfo } from '../lib/storeInfo'
+import { computeShipping, findShippingMethod, getStoreInfo, parseShippingMethod, type StoreInfo, type ShippingMethodInfo } from '../lib/storeInfo'
 import { PROVINCES } from '../data/seed'
 import ProductArt from '../components/ProductArt'
 import { cx, formatToman, toFaDigits, uid } from '../lib/format'
@@ -25,15 +25,43 @@ import type { Address } from '../types'
 export default function Checkout() {
   const {
     currentUser, cart, products, completeOrder, saveAddresses,
-    gateways, toast,
+    toast,
   } = useApp()
+  const [payProvider, setPayProvider] = useState<string>('cod')
+  const [publicProviders, setPublicProviders] = useState<PublicPaymentProvider[] | null>(null)
+  useEffect(() => {
+    let alive = true
+    void fetchPaymentProvidersPublic().then((r) => { if (alive && r.ok) setPublicProviders(r.providers) })
+    return () => { alive = false }
+  }, [])
   const navigate = useNavigate()
 
   const [selectedAddressId, setSelectedAddressId] = useState<string>('')
   const [showNewAddr, setShowNewAddr] = useState(false)
   const [newAddr, setNewAddr] = useState({ title: 'خانه', receiver: '', phone: '', province: 'تهران', city: 'تهران', line: '', postal: '' })
   const [shippingId, setShippingId] = useState('')
-  const storeInfo = useStoreInfo()
+  const publicStoreInfo = useStoreInfo() // شکل عمومی فروشگاه (PublicStoreInfo|null) — Header/Home نیز همین hook را می‌خوانند
+  // اقتباس fail-closed برای تسویه‌حساب: روش‌های ارسال فقط اگر همان اعتبارسنجیِ هم‌تراز با RPC را پاس کنند پذیرفته می‌شوند
+  const siInfo: StoreInfo | null = useMemo(() => {
+    if (!publicStoreInfo) return null
+    const shippingMethods = (publicStoreInfo.shippingMethods ?? [])
+      .map((m) => parseShippingMethod(m))
+      .filter((m): m is ShippingMethodInfo => m !== null)
+    const free = Number(publicStoreInfo.freeShippingThreshold)
+    const cost = Number(publicStoreInfo.defaultShippingCost)
+    return {
+      storeName: publicStoreInfo.storeName ?? 'یه جا',
+      shippingMethods,
+      freeShippingThreshold: Number.isFinite(free) && free >= 0 ? Math.round(free) : 0,
+      defaultShippingCost: Number.isFinite(cost) && cost >= 0 ? Math.round(cost) : 0,
+    }
+  }, [publicStoreInfo])
+  // تا پاسخ معتبر نرسد «در حال بارگذاری» است و ثبت سفارش مسدود می‌ماند (fail-closed)
+  const storeInfo = {
+    status: siInfo ? ('ready' as const) : ('loading' as const),
+    error: null as string | null,
+    retry: () => window.location.reload(),
+  }
   const [couponCode, setCouponCode] = useState('')
   const [appliedCode, setAppliedCode] = useState('')
   const [couponInfo, setCouponInfo] = useState<{ code: string; discount: number } | null>(null)
@@ -156,7 +184,6 @@ export default function Checkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderReady, effectiveOrderJson, userId])
 
-  const siInfo = storeInfo.status === 'ready' ? storeInfo.info : null
   useEffect(() => {
     if (!siInfo) return
     if (!siInfo.shippingMethods.some((m) => m.id === shippingId)) {
@@ -176,15 +203,13 @@ export default function Checkout() {
   const freeShip = !!shipCalc && shipCalc.ok && shipCalc.free
   const shippingCost = shipCalc && shipCalc.ok ? shipCalc.cost : 0
   // هیچ روش ارسالی هرگز «به‌صورت پیش‌فرض معتبر» تلقی نمی‌شود: نبودِ روش یا حذف‌شدن آن ثبت سفارش را مسدود می‌کند.
-  const shippingProblem: string | null = storeInfo.status === 'error'
-    ? storeInfo.error
-    : !siInfo
-      ? null
-      : siInfo.shippingMethods.length === 0
-        ? 'هیچ روش ارسال فعالی تعریف نشده است؛ با پشتیبانی تماس بگیرید.'
-        : !selectedMethod
-          ? 'روش ارسال انتخاب‌شده دیگر در دسترس نیست؛ دوباره انتخاب کنید.'
-          : null
+  const shippingProblem: string | null = !siInfo
+    ? null
+    : siInfo.shippingMethods.length === 0
+      ? 'هیچ روش ارسال فعالی تعریف نشده است؛ با پشتیبانی تماس بگیرید.'
+      : !selectedMethod
+        ? 'روش ارسال انتخاب‌شده دیگر در دسترس نیست؛ دوباره انتخاب کنید.'
+        : null
   const total = Math.max(0, subtotal + shippingCost - discount)
 
   useEffect(() => {
@@ -217,8 +242,8 @@ export default function Checkout() {
       <div className="mx-auto max-w-md p-16 text-center">
         <ShieldCheck size={44} className="mx-auto text-brand-800/40" />
         <h1 className="mt-3 text-lg font-black text-brand-950">برای ثبت سفارش وارد شوید</h1>
-        <p className="mt-1 text-[11.5px] text-brand-800/65">ورود با شماره موبایل یا ایمیل — کمتر از یک دقیقه طول می‌کشد.</p>
-        <Link to="/login?next=/checkout" className="mt-4 inline-block rounded-2xl bg-brand-900 px-8 py-3 text-sm font-black text-saffron-300 hover:bg-brand-800">ورود / ثبت‌نام ←</Link>
+        <p className="mt-1 text-[11.5px] text-brand-800/65">ورود با شماره موبایل و رمز عبور — کمتر از یک دقیقه طول می‌کشد.</p>
+        <Link to="/login?next=/checkout" className="mt-4 inline-block rounded-2xl bg-brand-900 px-8 py-3 text-sm font-black text-saffron-300 hover:bg-brand-800">ورود ←</Link>
       </div>
     )
   }
@@ -347,8 +372,22 @@ export default function Checkout() {
         if (fin.info) setKeyInfo(fin.info)
         if (cls.deduplicated) {
           toast(`این سفارش پیش‌تر ثبت شده بود (کد ${res.order.code})؛ سفارش تکراری ثبت نشد.`)
-        } else {
+        } else if (payProvider === 'cod') {
           toast(`سفارش ${res.order.code} ثبت شد؛ مبلغ نهایی ${formatToman(res.order.total)} — پرداخت درب محل هنگام تحویل.`)
+        }
+        if (payProvider !== 'cod') {
+          // سفارش قطعی ثبت شده؛ حالا پرداخت امن سروربه‌سرور ساخته و مشتری به درگاه هدایت می‌شود.
+          // شکست این مرحله سفارش را پرداخت‌شده نمی‌کند؛ سفارش unpaid می‌ماند و قابل پیگیری است.
+          try {
+            const pay = await createPaymentRedirect({ providerId: payProvider, orderId: res.order.id, idempotencyKey: 'pay-' + crypto.randomUUID() })
+            if (pay.ok && pay.redirectUrl) {
+              window.location.assign(pay.redirectUrl)
+              return
+            }
+            toast(pay.ok ? 'سفارش ثبت شد اما لینک پرداخت دریافت نشد؛ از بخش سفارش‌های حساب پیگیری کنید.' : pay.error, 'warn')
+          } catch {
+            toast('سفارش ثبت شد اما اتصال به درگاه ناموفق بود؛ سفارش پرداخت‌نشده باقی ماند.', 'warn')
+          }
         }
         navigate('/account?tab=orders')
         return
@@ -460,12 +499,9 @@ export default function Checkout() {
           <section className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm sm:p-5">
             <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><Truck size={17} className="text-saffron-600" /> ۲. روش ارسال</h2>
             {storeInfo.status === 'loading' && (
-              <div className="mt-3 rounded-2xl border border-brand-900/10 bg-cream p-4 text-center text-[11px] font-bold text-brand-800/70">در حال بارگذاری روش‌های ارسال فروشگاه…</div>
-            )}
-            {storeInfo.status === 'error' && (
-              <div role="alert" className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-[11px] font-bold text-rose-900">
-                <p>بارگذاری روش‌های ارسال ممکن نشد: {storeInfo.error}</p>
-                <button onClick={() => storeInfo.retry()} className="mt-2 rounded-xl bg-rose-700 px-4 py-1.5 text-[10px] font-black text-white hover:bg-rose-800">تلاش دوباره</button>
+              <div className="mt-3 rounded-2xl border border-brand-900/10 bg-cream p-4 text-center text-[11px] font-bold text-brand-800/70">
+                در حال بارگذاری روش‌های ارسال فروشگاه…
+                <button onClick={() => storeInfo.retry()} className="mt-2 rounded-xl border border-brand-900/15 bg-white px-4 py-1.5 text-[10px] font-black text-brand-800 hover:bg-brand-50">تلاش دوباره</button>
               </div>
             )}
             {siInfo && siInfo.shippingMethods.length === 0 && (
@@ -516,7 +552,7 @@ export default function Checkout() {
             <div className="mt-2 space-y-2">
               {/* تنها روش پرداختِ فعال: درب محل. پرداخت آنلاین و کیف پول تا اتصال و راست‌آزمایی واقعیِ درگاه غیرفعال‌اند. */}
               <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-saffron-500 bg-saffron-400/10 p-3 ring-2 ring-saffron-400/40 transition">
-                <input type="radio" name="pay" className="accent-emerald-700" checked readOnly />
+                <input type="radio" name="pay" className="accent-emerald-700" checked={payProvider === 'cod'} onChange={() => setPayProvider('cod')} />
                 <Banknote size={22} className="text-brand-800" />
                 <span className="flex-1">
                   <span className="block text-[11.5px] font-black text-brand-950">پرداخت درب محل (نقدی هنگام تحویل)</span>
@@ -531,16 +567,40 @@ export default function Checkout() {
                   <span className="text-[9.5px] text-brand-800/60">راست‌آزمایی پرداخت کیف پول هنوز سمت سرور پیاده نشده است.</span>
                 </span>
               </label>
-              {gateways.map((g) => (
-                <label key={g.id} className="flex cursor-not-allowed items-center gap-3 rounded-2xl border border-brand-900/12 p-3 opacity-60" aria-disabled="true">
-                  <input type="radio" name="pay" className="accent-emerald-700" checked={false} disabled />
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-900 text-[15px]">{g.kind === 'zarinpal' ? '🟡' : g.kind === 'digipay' ? '🔴' : g.kind === 'snappay' ? '🟣' : g.kind === 'torobpay' ? '🔵' : '🧪'}</span>
-                  <span className="flex-1">
-                    <span className="block text-[11.5px] font-black text-brand-950">{g.name} <span className="mr-1 rounded-full bg-brand-100 px-2 py-0.5 text-[8.5px] font-black text-brand-800">فعلاً در دسترس نیست</span></span>
-                    <span className="text-[9px] text-brand-800/55">پرداخت آنلاین تا راه‌اندازی و راست‌آزماییِ واقعیِ درگاه غیرفعال است.</span>
-                  </span>
-                </label>
-              ))}
+              {(publicProviders ?? [
+                { providerId: 'digipay', titleFa: 'دیجی‌پی', kind: 'installment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+                { providerId: 'snappay', titleFa: 'اسنپ‌پی', kind: 'installment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+                { providerId: 'torobpay', titleFa: 'ترب‌پی', kind: 'installment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+                { providerId: 'zibal', titleFa: 'زیبال', kind: 'online_payment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+                { providerId: 'zarinpal', titleFa: 'زرین‌پال', kind: 'online_payment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+              ]).map((g) => {
+                const emoji = g.providerId === 'digipay' ? '🔴' : g.providerId === 'snappay' ? '🟣' : g.providerId === 'torobpay' ? '🔵' : g.providerId === 'zarinpal' ? '🟡' : '🟢'
+                const condCopy = g.kind === 'installment' && g.providerId !== 'digipay'
+                  ? 'فعال‌سازی خرید اقساطی پس از تکمیل قرارداد و تنظیمات ارائه‌دهنده.'
+                  : 'اتصال درگاه پرداخت پس از تکمیل تنظیمات فعال می‌شود.'
+                if (g.customerAvailable) {
+                  return (
+                    <label key={g.providerId} className={payProvider === g.providerId ? 'flex cursor-pointer items-center gap-3 rounded-2xl border border-saffron-500 bg-saffron-400/10 p-3 ring-2 ring-saffron-400/40 transition' : 'flex cursor-pointer items-center gap-3 rounded-2xl border border-brand-900/12 bg-white p-3 transition hover:border-saffron-500/60'}>
+                      <input type="radio" name="pay" className="accent-emerald-700" checked={payProvider === g.providerId} onChange={() => setPayProvider(g.providerId)} />
+                      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-900 text-[15px]">{emoji}</span>
+                      <span className="flex-1">
+                        <span className="block text-[11.5px] font-black text-brand-950">{g.titleFa}</span>
+                        <span className="text-[9.5px] text-brand-800/60">پرداخت امن از طریق درگاه {g.titleFa}؛ نتیجه پس از بازگشت از درگاه و تأیید سرور ثبت می‌شود.</span>
+                      </span>
+                    </label>
+                  )
+                }
+                return (
+                  <label key={g.providerId} className="flex cursor-not-allowed items-center gap-3 rounded-2xl border border-brand-900/12 p-3 opacity-60" aria-disabled="true">
+                    <input type="radio" name="pay" className="accent-emerald-700" checked={false} disabled />
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-900 text-[15px]">{emoji}</span>
+                    <span className="flex-1">
+                      <span className="block text-[11.5px] font-black text-brand-950">{g.titleFa} <span className="mr-1 rounded-full bg-brand-100 px-2 py-0.5 text-[8.5px] font-black text-brand-800">فعلاً در دسترس نیست</span></span>
+                      <span className="text-[9px] text-brand-800/55">{condCopy}</span>
+                    </span>
+                  </label>
+                )
+              })}
             </div>
             <textarea value={note} onChange={(e) => setNote(e.target.value)} disabled={awaitingAttempt} rows={2} placeholder="یادداشت برای فروشگاه (اختیاری) — مثلاً ساعت تحویل…"
               className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11px] leading-6 outline-none focus:border-saffron-500 disabled:opacity-50" />

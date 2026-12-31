@@ -39,6 +39,24 @@ const toNonNegInt = (v: unknown): number | null => {
   return Math.round(n)
 }
 
+/** نمایش هزینهٔ ارسال پیش‌فرض: فقط عدد صریحِ معتبرِ سرور (۰ = رایگان صریح)؛ نبود/null/نامعتبر ⇒ unknown (هرگز رایگان فرض نمی‌شود). */
+export type DefaultShippingDisplay =
+  | { kind: 'free' }
+  | { kind: 'amount'; cost: number }
+  | { kind: 'unknown' }
+
+export function describeDefaultShippingCost(value: unknown): DefaultShippingDisplay {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return { kind: 'unknown' }
+  const cost = Math.round(value)
+  return cost === 0 ? { kind: 'free' } : { kind: 'amount', cost }
+}
+
+/** آستانهٔ ارسال رایگان فقط وقتی صریحاً معتبر و بزرگ‌تر از صفر باشد؛ در غیر این‌صورت null (بدون ادعای رایگان). */
+export function validFreeShippingThreshold(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
+  return Math.round(value)
+}
+
 // هم‌تراز با RPC: فقط isActive === false (بولین یا رشتهٔ «false») روش را غیرفعال می‌کند؛
 // غیبت یا هر مقدار دیگر مثل دقیقاً همان رفتار سرور فعال فرض می‌شود.
 export function isShippingMethodActive(v: unknown): boolean {

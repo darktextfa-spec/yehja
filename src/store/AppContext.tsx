@@ -5,14 +5,14 @@ import type {
   Address, AuditLog, CartLine, Category, Coupon, GatewaySetting, Order, OrderStatus, Product,
   Review, SiteContent, Ticket, Txn, User, WalletTx,
 } from '../types'
-import {
-  CATEGORIES, COUPONS, GATEWAYS, HERO_SLIDES, ORDERS, PRODUCTS, REVIEWS, TICKETS, TXNS, USERS, WALLET_TXS,
-} from '../data/seed'
+// دادهٔ ثابتِ توسعهٔ محلی (۹۶۵KB) فقط در محیط DEV لود می‌شود و در بیلد تولید حذف می‌شود
 import { uid } from '../lib/format'
-import { supabase, OWNER_PHONE } from '../lib/supabase'
-import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
+import { supabase } from '../lib/supabase'
+import { profileApi, emailApi, cartSyncApi, ticketsApi } from '../lib/adminApi'
+import { track } from '../lib/analytics'
 import { placeOrderRemote } from '../lib/orderApi'
 import { recoverDeduplicatedOrder, cartMatchesServerItems, mergeRecoveredOrder } from '../lib/dedupOrder'
+import { fetchRemoteCatalog } from '../lib/supabaseCatalog'
 
 export interface Toast { id: string; text: string; kind: 'ok' | 'warn' }
 export interface GitCommit { id: string; at: number; message: string; author: string }
@@ -35,67 +35,76 @@ interface SiteState {
   autoCommit: boolean
 }
 
-const STORAGE_KEY = 'yehja-state-v1'
+const STORAGE_KEY = 'yehja-state-v3' // v3: حذف داده‌های نمایشی (favorites/auditLog/gitCommits) از بیلد تولید
 
 const defaultContent: SiteContent = {
   heroTitle: 'همه‌چیز، یه جا',
-  heroSubtitle: 'با ارسال سریع سراسری، ضمانت اصالت و پرداخت اقساطی',
+  heroSubtitle: 'با ارسال مطمئن به سراسر کشور، ضمانت اصالت و پرداخت نقدی هنگام تحویل',
   heroCta: 'شروع خرید',
-  bannerTop: 'ارسال رایگان برای سفارش‌های بالای ۳٫۰۰۰٫۰۰۰ تومان',
-  aboutText: 'یه جا، فروشگاه اینترنتی «همه‌چیز فروشی» است؛ با تمرکز بر کیفیت، قیمت منصفانه و پشتیبانی واقعی. کالکشن فعال: ساعت هوشمند و ۵۰۰+ مدل کیف، کوله، ساک و چمدان به‌صورت تک و عمده (پخش بازار کیف).',
-  contactPhone: '021-9100۹۱۰۰',
+  bannerTop: '✨ به فروشگاه «یه جا» خوش آمدید | ارسال به سراسر کشور (۵ تا ۷ روز کاری) | پرداخت نقدی هنگام تحویل',
+  aboutText: 'یه جا، فروشگاه اینترنتی «همه‌چیز فروشی» است؛ با تمرکز بر کیفیت، قیمت منصفانه و پشتیبانی واقعی. کالکشن فعال: ساعت هوشمند و کیف، کوله، ساک و چمدان به‌صورت تک و عمده (پخش بازار کیف).',
+  contactPhone: '09924965205',
   contactEmail: 'support@yehja.ir',
-  contactAddress: 'تهران، خیابان ولیعصر، بالاتر از پارک ساعی، پلاک ۲۱۰',
+  contactAddress: 'یزد، بلوار نواب، کوچه حضرت امیر، بن‌بست ۱۶',
   socials: { instagram: '@yehja.ir', telegram: 't.me/yehja_ir', linkedin: 'yehja-ir' },
   seoTitle: 'یه جا | همه‌چیز، یه جا — ساعت هوشمند و کیف و کوله',
-  seoDesc: 'خرید اینترنتی ساعت هوشمند نگین X9 و کوله لپ‌تاپ اروند با ارسال سریع، ۷ روز مهلت تست و پرداخت اقساطی با دیجی‌پی، اسنپ‌پی و ترب‌پی.',
-  freeShippingMin: 3000000,
+  seoDesc: 'خرید آنلاین ساعت هوشمند و کیف و کوله با ارسال مطمئن به سراسر کشور (۵ تا ۷ روز کاری)، ضمانت اصالت و پرداخت نقدی هنگام تحویل.',
+  freeShippingMin: 0,
 }
 
-const seedGitCommits: GitCommit[] = [
+const seedGitCommits: GitCommit[] = import.meta.env.DEV ? [
   { id: 'gc-1', at: Date.now() - 14 * 864e5, message: 'feat: راه‌اندازی فروشگاه یه جا', author: 'yehja-bot' },
   { id: 'gc-2', at: Date.now() - 13 * 864e5, message: 'feat: افزودن نمایشگر سه‌بعدی محصول', author: 'yehja-bot' },
   { id: 'gc-3', at: Date.now() - 12 * 864e5, message: 'feat: پنل مدیریت، کیف پول و درگاه‌های پرداخت', author: 'yehja-bot' },
-]
+] : []
 
-function seedState(): SiteState {
+const emptySiteState = (): SiteState => ({
+  users: [], products: [], categories: [], coupons: [], orders: [], walletTxs: [],
+  reviews: [], tickets: [], txns: [], gateways: [],
+  content: structuredClone(defaultContent),
+  favorites: {},
+  auditLog: [],
+  gitCommits: seedGitCommits,
+  autoCommit: import.meta.env.DEV,
+})
+
+/** فقط DEV: فیکسچرهای بسته‌بندی‌شده را به‌صورت async وارد می‌کند (در تولید حذف می‌شود) */
+async function devFixtureState(): Promise<Partial<SiteState>> {
+  if (!import.meta.env.DEV) return {}
+  const m = await import('../data/seed')
   return {
-    users: structuredClone(USERS),
-    products: structuredClone(PRODUCTS),
-    categories: structuredClone(CATEGORIES),
-    coupons: structuredClone(COUPONS),
-    orders: structuredClone(ORDERS),
-    walletTxs: structuredClone(WALLET_TXS),
-    reviews: structuredClone(REVIEWS),
-    tickets: structuredClone(TICKETS),
-    txns: structuredClone(TXNS),
-    gateways: structuredClone(GATEWAYS),
-    content: structuredClone(defaultContent),
+    users: structuredClone(m.USERS),
+    products: structuredClone(m.PRODUCTS),
+    categories: structuredClone(m.CATEGORIES),
+    coupons: structuredClone(m.COUPONS),
+    orders: structuredClone(m.ORDERS),
+    walletTxs: structuredClone(m.WALLET_TXS),
+    reviews: structuredClone(m.REVIEWS),
+    tickets: structuredClone(m.TICKETS),
+    txns: structuredClone(m.TXNS),
+    gateways: structuredClone(m.GATEWAYS),
     favorites: { 'u-demo': ['p-watch'] },
-    auditLog: [
-      { id: uid('al'), at: Date.now() - 2 * 864e5, actor: 'admin@yehja.ir', action: 'ورود به پنل مدیریت' },
-    ],
-    gitCommits: seedGitCommits,
-    autoCommit: true,
+    auditLog: [{ id: uid('al'), at: Date.now() - 2 * 864e5, actor: 'admin@yehja.ir', action: 'ورود به پنل مدیریت' }],
   }
 }
 
 function loadState(): SiteState {
+  if (import.meta.env.PROD) {
+    // بیلد تولید: هیچ وضعیتی از LocalStorage خوانده نمی‌شود (قیمت/کیف پول/سفارش‌ها غیرقابل‌اعتمادند)
+    try { localStorage.removeItem(STORAGE_KEY) } catch { /* ignore */ }
+    // کاتالوگ مرجع فقط از Supabase می‌آید؛ داده‌های بسته‌بندی‌شده در تولید هرگز نمایش داده نمی‌شوند
+    return emptySiteState()
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw) as SiteState
-      // مهاجرت: محصولات/دسته‌بندی‌های جدید «بازار کیف» را بدون دست‌زدن به ویرایش‌های کاربر اضافه کن
-      const haveIds = new Set(parsed.products.map((p) => p.id))
-      const missingProducts = PRODUCTS.filter((p) => !haveIds.has(p.id))
-      if (missingProducts.length) parsed.products = [...parsed.products, ...missingProducts]
-      const haveSlugs = new Set(parsed.categories.map((c) => c.slug))
-      const missingCategories = CATEGORIES.filter((c) => !haveSlugs.has(c.slug))
-      if (missingCategories.length) parsed.categories = [...parsed.categories, ...missingCategories]
-      return parsed
+      const st = JSON.parse(raw) as SiteState
+      // پاک‌سازی یک‌باره: اگر از نسخه‌های قدیمی رمزی در localStorage مانده، همین‌جا حذف شود
+      if (Array.isArray(st?.users)) st.users = st.users.map((u) => { const { password: _drop, ...rest } = u as User & { password?: string }; return rest as User })
+      return st
     }
   } catch { /* ignore */ }
-  return seedState()
+  return emptySiteState()
 }
 
 // قرارداد ثبت سفارش با Edge Function (action=place_order).
@@ -106,7 +115,7 @@ export interface PlaceOrderInput {
   note?: string
   shippingMethodId: string
   couponCode?: string
-  /** کلید یکتای تلاش — باید برای تلاش مجددِ همان سبد/نشانی/کوپن ثابت بماند */
+  /** کلید یکتای تلاش — باید برای تلاش مجددِ همان سبد/نشانی/کوپن ثابت بماند (از Checkout می‌آید) */
   idempotencyKey: string
 }
 
@@ -116,11 +125,11 @@ interface AppContextValue extends SiteState {
   cartOpen: boolean
   toasts: Toast[]
   isAdmin: boolean
+  catalogState: 'loading' | 'ready' | 'error'
+  reloadCatalog: () => void
   openCart: () => void
   closeCart: () => void
   toast: (text: string, kind?: Toast['kind']) => void
-  login: (identifier: string, password: string) => { ok: boolean; error?: string }
-  register: (name: string, email: string, mobile: string, password: string) => { ok: boolean; error?: string }
   logout: () => void
   addToCart: (productId: string, qty?: number) => void
   removeFromCart: (productId: string) => void
@@ -128,7 +137,7 @@ interface AppContextValue extends SiteState {
   clearCart: () => void
   toggleFavorite: (productId: string) => void
   validateCoupon: (code: string, subtotal: number) => { ok: boolean; error?: string; discount: number }
-  completeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; order?: Order; error?: string; ambiguous?: boolean; deduplicated?: boolean; code?: string }>
+  completeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; order?: Order; error?: string; ambiguous?: boolean; deduplicated?: boolean; code?: string; welcomeCode?: string | null }>
   walletCharge: (userId: string, amount: number, title: string) => void
   // ادمین
   saveCategory: (c: Category) => void
@@ -153,6 +162,7 @@ interface AppContextValue extends SiteState {
   updateProfile: (userId: string, patch: Partial<User>) => void
   loginOtpSend: (phone: string) => Promise<{ ok: boolean; error?: string }>
   loginOtpVerify: (phone: string, token: string) => Promise<{ ok: boolean; error?: string }>
+  loginPassword: (phone: string, password: string) => Promise<{ ok: boolean; error?: string }>
   commitNow: (message: string) => void
   toggleAutoCommit: () => void
   resetDemo: () => void
@@ -168,31 +178,71 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   })
   const [sessionId, setSessionId] = useState<string | null>(() => localStorage.getItem('yehja-session'))
   const [cartOpen, setCartOpen] = useState(false)
+  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>(import.meta.env.DEV ? 'ready' : 'loading')
   const [toasts, setToasts] = useState<Toast[]>([])
   const toastId = useRef(0)
 
   useEffect(() => {
+    if (import.meta.env.PROD) return // فقط سبد و نشست در مرورگر نگه داشته می‌شود؛ بقیه سمت سرور است
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* quota */ }
   }, [state])
   useEffect(() => {
     try { localStorage.setItem('yehja-cart', JSON.stringify(cart)) } catch { /* ignore */ }
   }, [cart])
+
+  // همگام‌سازی سبد با سرور برای کاربر واردشده (برای بازیابی سبد رهاشده؛ debounce و بی‌صدا در صورت خطا)
+  const cartSyncTimer = useRef<number | null>(null)
+  const cartRef = useRef(cart)
+  cartRef.current = cart
+  useEffect(() => {
+    if (!sessionId) return
+    if (cartSyncTimer.current) window.clearTimeout(cartSyncTimer.current)
+    cartSyncTimer.current = window.setTimeout(() => {
+      cartSyncApi.sync(cartRef.current.map((l) => ({ id: l.productId, qty: l.qty }))).catch(() => undefined)
+    }, 1500)
+    return () => { if (cartSyncTimer.current) window.clearTimeout(cartSyncTimer.current) }
+  }, [cart, sessionId])
   useEffect(() => {
     if (sessionId) localStorage.setItem('yehja-session', sessionId)
     else localStorage.removeItem('yehja-session')
   }, [sessionId])
 
-  // همگام‌سازی کاتالوگ با Supabase (در نبود آن، داده‌های داخل بستهٔ سایت استفاده می‌شود)
+  // کاتالوگ: مرجع یکتای محصولات و دسته‌ها فقط Supabase است.
+  // در تولید اگر ارتباط برقرار نشود، به‌جای نمایش داده‌های قدیمیِ بسته‌بندی‌شده، فروشگاه با خطای صریح متوقف می‌شود (fail-closed).
+  const applyRemoteCatalog = useCallback((products: Product[], categories: Category[]) => {
+    setState((s) => ({ ...s, products, categories }))
+    setCatalogState('ready')
+  }, [])
+  const applyCatalogFailure = useCallback((e: unknown) => {
+    if (import.meta.env.DEV) {
+      console.warn('[yehja] remote catalog unavailable, using bundled data (DEV only):', (e as Error)?.message ?? e)
+      void devFixtureState().then((fx) => setState((s) => ({ ...s, products: fx.products ?? [], categories: fx.categories ?? [] })))
+      setCatalogState('ready')
+      return
+    }
+    console.error('[yehja] remote catalog unavailable — storefront halted (production):', (e as Error)?.message ?? e)
+    setState((s) => ({ ...s, products: [], categories: [] }))
+    setCatalogState('error')
+  }, [])
+  const reloadCatalog = useCallback(() => {
+    if (import.meta.env.PROD) setCatalogState('loading')
+    fetchRemoteCatalog().then(({ products, categories }) => applyRemoteCatalog(products, categories)).catch(applyCatalogFailure)
+  }, [applyRemoteCatalog, applyCatalogFailure])
+
+  // DEV: فیکسچرهای محلی (کاربران/سفارش‌های نمونه) را یک‌بار وارد می‌کند؛ در تولید حذف می‌شود
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    void devFixtureState().then((fx) => setState((s) => (s.users.length > 0 ? s : { ...s, ...fx })))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   useEffect(() => {
     let alive = true
     fetchRemoteCatalog()
-      .then(({ products, categories }) => {
-        if (!alive) return
-        setState((s) => ({ ...s, products, categories }))
-      })
-      .catch((e) => console.warn('[yehja] remote catalog unavailable, using bundled data:', (e as Error)?.message ?? e))
+      .then(({ products, categories }) => { if (alive) applyRemoteCatalog(products, categories) })
+      .catch((e) => { if (alive) applyCatalogFailure(e) })
     return () => { alive = false }
-  }, [])
+  }, [applyRemoteCatalog, applyCatalogFailure])
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'ok') => {
     const id = `t-${++toastId.current}`
@@ -200,11 +250,91 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), 4200)
   }, [])
 
+  // ادغام پروفایل سروری (yehja_users از طریق admin-api) در وضعیت محلی — منبع حقیقت برای هویت/نقش کاربر OTP
+  const syncRemoteProfile = useCallback(async () => {
+    try {
+      const { data } = await supabase.auth.getSession()
+      if (!data.session) return
+      const authUid = data.session.user.id
+      const { profile } = await profileApi.get()
+      const remoteRole: User['role'] =
+        profile.role === 'owner' ? 'owner' : profile.role === 'admin' ? 'admin' : profile.role === 'seller' ? 'seller' : 'customer'
+      const localMobile = profile.phone ?? ''
+      setState((s) => {
+        const idx = s.users.findIndex((u) => u.id === authUid || (!!localMobile && u.mobile === localMobile))
+        if (idx === -1) {
+          // اولین بازدید روی این مرورگر: کاربر محلی را از پروفایل سروری بساز
+          const u: User = {
+            id: authUid, role: remoteRole,
+            name: profile.name || `کاربر ${localMobile.slice(-4) || ''}`.trim(),
+            firstName: profile.first_name, lastName: profile.last_name,
+            email: profile.email || `${localMobile || authUid.slice(0, 8)}@otp.yehja.ir`,
+            mobile: localMobile, wallet: 0, blocked: profile.is_blocked,
+            createdAt: Date.now(), addresses: [],
+            province: profile.province, city: profile.city, address: profile.address, postalCode: profile.postal_code,
+          }
+          return { ...s, users: [...s.users, u] }
+        }
+        return {
+          ...s,
+          users: s.users.map((u, i) => (i !== idx ? u : {
+            ...u,
+            name: profile.name || u.name,
+            firstName: profile.first_name, lastName: profile.last_name,
+            email: profile.email || u.email,
+            mobile: profile.phone ?? u.mobile,
+            role: remoteRole,
+            blocked: profile.is_blocked,
+            province: profile.province, city: profile.city,
+            address: profile.address, postalCode: profile.postal_code,
+          })),
+        }
+      })
+      if (profile.is_blocked) {
+        await supabase.auth.signOut().catch(() => undefined)
+        setSessionId(null)
+        toast('حساب شما مسدود شده است.', 'warn')
+      } else {
+        setSessionId(authUid)
+      }
+    } catch { /* آفلاین یا توکن نامعتبر — پروفایل محلی بماند */ }
+  }, [toast])
+
+  // نشست Supabase: اگر توکن دیگر معتبر نیست یا کاربر از همه‌جا signOut شد، نشانهٔ محلی هم پاک شود
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session) { void syncRemoteProfile(); return }
+      // اگر خود Supabase نشستی ندارد، نشانهٔ محلی هم باید پاک شود (بدون شرط ایمیل)
+      if (localStorage.getItem('yehja-session')) setSessionId(null)
+    }).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // بارگذاری تیکت‌های سرور برای کاربر واردشده (فقط تولید)
+  useEffect(() => {
+    if (!import.meta.env.PROD || !sessionId) return
+    let alive = true
+    ticketsApi.mine()
+      .then((tickets) => { if (alive) setState((s) => ({ ...s, tickets })) })
+      .catch(() => undefined) // تیکت‌ها اختیاری‌اند؛ خطا نباید سایت را ببندد
+    return () => { alive = false }
+  }, [sessionId])
+
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event !== 'SIGNED_OUT') return
+      // هر خروجی واقعی Supabase باید نشانهٔ محلی نشست را هم پاک کند (بدون شرط ایمیل)
+      setSessionId(null)
+    })
+    return () => sub.subscription.unsubscribe()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const currentUser = useMemo(
     () => state.users.find((u) => u.id === sessionId) ?? null,
     [state.users, sessionId],
   )
-  const isAdmin = currentUser?.role === 'admin'
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'owner'
 
   const log = useCallback((action: string) => {
     setState((s) => ({
@@ -220,30 +350,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       gitCommits: [{ id: uid('gc'), at: Date.now(), message, author: 'yehja-bot' }, ...s.gitCommits].slice(0, 100),
     }
   }, [])
-
-  const login: AppContextValue['login'] = (identifier, password) => {
-    const id = identifier.trim()
-    const u = state.users.find((x) => x.email === id || x.mobile === id)
-    if (!u) return { ok: false, error: 'کاربری با این ایمیل/موبایل پیدا نشد.' }
-    if (u.blocked) return { ok: false, error: 'این حساب مسدود شده است. با پشتیبانی تماس بگیرید.' }
-    if (u.password !== password) return { ok: false, error: 'رمز عبور اشتباه است.' }
-    setSessionId(u.id)
-    toast(`خوش آمدید، ${u.name}`)
-    return { ok: true }
-  }
-
-  const register: AppContextValue['register'] = (name, email, mobile, password) => {
-    if (state.users.some((u) => u.email === email.trim())) return { ok: false, error: 'این ایمیل قبلاً ثبت شده است.' }
-    if (state.users.some((u) => u.mobile === mobile.trim())) return { ok: false, error: 'این شماره موبایل قبلاً ثبت شده است.' }
-    const u: User = {
-      id: uid('u'), role: 'customer', name: name.trim(), email: email.trim(), mobile: mobile.trim(),
-      password, wallet: 0, blocked: false, createdAt: Date.now(), addresses: [],
-    }
-    setState((s) => maybeAutoCommit({ ...s, users: [...s.users, u] }, `feat: ثبت‌نام کاربر ${u.name}`))
-    setSessionId(u.id)
-    toast('حساب شما ساخته شد. خوش آمدید!')
-    return { ok: true }
-  }
 
   const loginOtpSend: AppContextValue['loginOtpSend'] = async (phone) => {
     const digits = phone.trim().replace(/\D/g, '')
@@ -265,22 +371,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (existing.blocked) return { ok: false, error: 'این حساب مسدود شده است.' }
       setSessionId(existing.id)
       toast(`خوش آمدید، ${existing.name}`)
+      void syncRemoteProfile()
+      void emailApi.welcome().catch(() => undefined)
+      track('login', { method: 'otp' })
       return { ok: true }
     }
     const u: User = {
-      id: data.session?.user.id ?? uid('u'), role: digits === OWNER_PHONE ? 'admin' : 'customer',
+      id: data.session?.user.id ?? uid('u'), role: 'customer',
       name: `کاربر ${digits.slice(-4)}`, email: `${digits}@otp.yehja.ir`, mobile: digits,
-      password: '', wallet: 0, blocked: false, createdAt: Date.now(), addresses: [],
+      wallet: 0, blocked: false, createdAt: Date.now(), addresses: [],
     }
     setState((s) => ({ ...s, users: [...s.users, u] }))
     setSessionId(u.id)
     toast('ورود با موفقیت انجام شد.')
+    void syncRemoteProfile()
+    void emailApi.welcome().catch(() => undefined)
+    track('sign_up', { method: 'otp' })
+    return { ok: true }
+  }
+
+  const loginPassword: AppContextValue['loginPassword'] = async (phone, password) => {
+    const digits = phone.trim().replace(/\D/g, '')
+    if (!/^09\d{9}$/.test(digits)) return { ok: false, error: 'شمارهٔ موبایل معتبر وارد کنید.' }
+    if (password.length < 6) return { ok: false, error: 'رمز عبور حداقل ۶ کاراکتر است.' }
+    const { data, error } = await supabase.auth.signInWithPassword({ phone: '+98' + digits.slice(1), password })
+    if (error) return { ok: false, error: 'شماره یا رمز اشتباه است. اگر هنوز رمزی نساخته‌اید، یک‌بار با کد پیامک وارد شوید و از پروفایل رمز بسازید.' }
+    const authUid = data.session?.user.id ?? ''
+    const existing = state.users.find((u) => u.id === authUid || u.mobile === digits)
+    if (existing) {
+      if (existing.blocked) { await supabase.auth.signOut().catch(() => undefined); return { ok: false, error: 'این حساب مسدود شده است.' } }
+      setSessionId(existing.id)
+      toast(`خوش آمدید، ${existing.name}`)
+    } else {
+      setSessionId(authUid)
+      toast('خوش آمدید!')
+    }
+    void syncRemoteProfile()
+    void emailApi.welcome().catch(() => undefined)
+    track('login', { method: 'password' })
     return { ok: true }
   }
 
   const logout = () => { supabase.auth.signOut().catch(() => undefined); setSessionId(null); toast('از حساب خارج شدید.') }
 
   const addToCart = (productId: string, qty = 1) => {
+    try {
+      const p = state.products.find((x) => x.id === productId)
+      if (p) track('add_to_cart', {
+        currency: 'IRR', value: (p.salePrice ?? p.price) * qty,
+        items: [{ item_id: p.id, item_name: p.title, item_category: p.categorySlug, price: p.salePrice ?? p.price, quantity: qty }],
+      })
+    } catch { /* noop */ }
     setCart((c) => {
       const line = c.find((l) => l.productId === productId)
       if (line) return c.map((l) => (l.productId === productId ? { ...l, qty: Math.min(l.qty + qty, 99) } : l))
@@ -303,6 +444,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const validateCoupon: AppContextValue['validateCoupon'] = (code, subtotal) => {
+    if (!import.meta.env.DEV) return { ok: false, error: 'کدهای تخفیف فعلاً فعال نیستند.', discount: 0 }
     const c = state.coupons.find((x) => x.code.toUpperCase() === code.trim().toUpperCase())
     if (!c) return { ok: false, error: 'کد تخفیف نامعتبر است.', discount: 0 }
     if (!c.active) return { ok: false, error: 'این کد تخفیف غیرفعال شده است.', discount: 0 }
@@ -320,6 +462,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const addressLine = input.addressLine.trim()
     if (addressLine.length < 5) return { ok: false, error: 'نشانی تحویل الزامی است.' }
     if (!input.idempotencyKey.trim()) return { ok: false, error: 'کلید ثبت سفارش یافت نشد؛ صفحه را تازه کنید.' }
+
+    // پیش‌بررسی سریع موجودی برای UX؛ قیمت/موجودی/تخفیف/ارسال قطعیِ سمت سرور است.
+    for (const l of cart) {
+      const p = state.products.find((x) => x.id === l.productId)
+      if (p && p.stock < l.qty) return { ok: false, error: `موجودی «${p.title}» کافی نیست.` }
+    }
 
     // قیمت/موجودی/تخفیف/ارسال فقط در سمت سرور قطعی می‌شود؛ کلاینت فقط انتخاب‌ها را می‌فرستد.
     const res = await placeOrderRemote({
@@ -350,10 +498,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       })
       // cart فقط اگر دقیقاً برابر اقلام سرور باشد پاک می‌شود؛ در غیر این صورت دست‌نخورده می‌ماند
       if (cartMatchesServerItems(cartLines, so.items.map((i) => ({ id: i.id, qty: i.qty })))) setCart([])
-      return { ok: true, order, deduplicated: true }
+      return { ok: true, order, deduplicated: true, welcomeCode: res.welcomeCode ?? null }
     }
 
-    // ---------- مسیر سفارش تازه (بدون تغییر رفتار نسبت به قبل) ----------
+    // ---------- مسیر سفارش تازه ----------
     const createdAt = Date.now()
     const order: Order = {
       id: so.id, code: so.code, userId: u.id,
@@ -383,10 +531,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }, `feat: سفارش ${order.code}`)
     })
     setCart([])
-    return { ok: true, order, deduplicated: false }
+    if (!deduplicated) void emailApi.orderReceived(order.id).catch(() => undefined)
+    try {
+      track('order_placed', {
+        transaction_id: order.code, currency: 'IRR', value: order.total, shipping: order.shippingCost,
+        payment_status: 'pending',
+        items: order.items.map((i) => ({ item_id: i.productId, item_name: i.title, price: i.unitPrice, quantity: i.qty })),
+      })
+    } catch { /* noop */ }
+    return { ok: true, order, deduplicated: false, welcomeCode: res.welcomeCode ?? null }
   }
 
   const walletCharge: AppContextValue['walletCharge'] = (userId, amount, title) => {
+    // تا زمان اتصال درگاه واقعی با تأیید سروری، شارژ کیف پول فقط در حالت توسعهٔ محلی ممکن است
+    if (!import.meta.env.DEV) { toast('شارژ کیف پول پس از اتصال درگاه بانکی فعال می‌شود.', 'warn'); return }
     if (amount <= 0) return
     setState((s) => maybeAutoCommit({
       ...s,
@@ -512,8 +670,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((s) => ({ ...s, reviews: [r, ...s.reviews] }))
   }
 
+  // تیکت پشتیبانی: در تولید از سرور (yehja_tickets با RLS بدون policy عمومی، فقط service_role) می‌آید؛
+  // در توسعهٔ محلی رفتار نمایشی قبلی حفظ می‌شود.
   const createTicket: AppContextValue['createTicket'] = (subject, body) => {
     if (!currentUser) { toast('وارد حساب شوید.', 'warn'); return }
+    if (import.meta.env.PROD) {
+      ticketsApi.create(subject, body)
+        .then((ticket) => {
+          setState((s) => ({ ...s, tickets: [ticket, ...s.tickets] }))
+          toast('تیکت شما ثبت شد؛ به‌زودی پاسخ می‌دهیم.')
+        })
+        .catch((e) => toast((e as Error).message || 'ثبت تیکت با خطا روبه‌رو شد.', 'warn'))
+      return
+    }
     setState((s) => ({
       ...s,
       tickets: [{
@@ -525,6 +694,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const replyTicket: AppContextValue['replyTicket'] = (id, from, body) => {
+    if (import.meta.env.PROD) {
+      if (from !== 'user') { toast('پاسخ کارکنان فقط از «پنل مدیریت» انجام می‌شود.', 'warn'); return }
+      ticketsApi.reply(id, body)
+        .then(() => setState((s) => ({
+          ...s,
+          tickets: s.tickets.map((t) => (t.id === id ? { ...t, status: 'open' as const, replies: [...t.replies, { from: 'user' as const, body, at: Date.now() }] } : t)),
+        })))
+        .catch((e) => toast((e as Error).message || 'ثبت پاسخ با خطا روبه‌رو شد.', 'warn'))
+      return
+    }
     setState((s) => maybeAutoCommit({
       ...s,
       tickets: s.tickets.map((t) => (t.id === id ? { ...t, status: from === 'admin' ? 'answered' : 'open', replies: [...t.replies, { from, body, at: Date.now() }] } : t)),
@@ -532,6 +711,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const closeTicket: AppContextValue['closeTicket'] = (id) => {
+    if (import.meta.env.PROD) {
+      ticketsApi.close(id)
+        .then(() => {
+          setState((s) => ({ ...s, tickets: s.tickets.map((t) => (t.id === id ? { ...t, status: 'closed' as const } : t)) }))
+          toast('تیکت بسته شد.')
+        })
+        .catch((e) => toast((e as Error).message || 'بستن تیکت با خطا روبه‌رو شد.', 'warn'))
+      return
+    }
     setState((s) => ({ ...s, tickets: s.tickets.map((t) => (t.id === id ? { ...t, status: 'closed' as const } : t)) }))
     toast('تیکت بسته شد.')
   }
@@ -553,7 +741,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateProfile: AppContextValue['updateProfile'] = (userId, patch) => {
     setState((s) => ({ ...s, users: s.users.map((u) => (u.id === userId ? { ...u, ...patch } : u)) }))
-    toast('پروفایل ذخیره شد.')
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getSession()
+        if (!data.session) { toast('پروفایل ذخیره شد.'); return }
+        const remote: import('../lib/adminApi').RemoteProfilePatch = {}
+        if (patch.firstName !== undefined) remote.first_name = patch.firstName
+        if (patch.lastName !== undefined) remote.last_name = patch.lastName
+        if (patch.email !== undefined) remote.email = patch.email
+        if (patch.province !== undefined) remote.province = patch.province
+        if (patch.city !== undefined) remote.city = patch.city
+        if (patch.address !== undefined) remote.address = patch.address
+        if (patch.postalCode !== undefined) remote.postal_code = patch.postalCode
+        if (Object.keys(remote).length > 0) {
+          const { profile } = await profileApi.update(remote)
+          setState((s) => ({ ...s, users: s.users.map((u) => (u.id === userId ? { ...u, name: profile.name || u.name } : u)) }))
+          // اگر ایمیل تازه اضافه شد و هنوز خوشامدگویی نرفته، همین‌جا ارسال می‌شود (دیداپ در خود بک‌اند)
+          if (patch.email) void emailApi.welcome().catch(() => undefined)
+        }
+        toast('پروفایل ذخیره شد.')
+      } catch (e) {
+        toast('ذخیره روی سرور انجام نشد: ' + ((e as Error)?.message ?? 'خطای نامشخص') , 'warn')
+      }
+    })()
   }
 
   const commitNow: AppContextValue['commitNow'] = (message) => {
@@ -573,10 +783,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const value: AppContextValue = {
     ...state,
-    cart, currentUser, cartOpen, toasts, isAdmin,
+    cart, currentUser, cartOpen, toasts, isAdmin, catalogState, reloadCatalog,
     openCart: () => setCartOpen(true),
     closeCart: () => setCartOpen(false),
-    toast, login, register, logout, loginOtpSend, loginOtpVerify,
+    toast, logout, loginOtpSend, loginOtpVerify, loginPassword,
     addToCart, removeFromCart, setQty, clearCart, toggleFavorite,
     validateCoupon, completeOrder, walletCharge,
     saveProduct, deleteProduct, updateOrder, refundOrder, saveCoupon, deleteCoupon,
@@ -595,4 +805,3 @@ export function useApp(): AppContextValue {
   return ctx
 }
 
-export { HERO_SLIDES }
