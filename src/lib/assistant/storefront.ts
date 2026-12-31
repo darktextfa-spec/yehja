@@ -92,9 +92,9 @@ export async function storefrontAnswer(
     const d = info?.deliveryEstimateText || '۵ تا ۷ روز کاری'
     const methods = (info?.shippingMethods ?? []).filter((m) => m.isActive !== false)
     const mLines = methods.length
-      ? methods.map((m) => `• ${m.title ?? 'ارسال'}: ${m.estimatedDays ?? d}${m.cost ? ` — ${formatToman(m.cost)}` : ' — رایگان'}`).join('\n')
+      ? methods.map((m) => `• ${m.title ?? 'ارسال'}: ${m.estimatedDays ?? d}${typeof m.cost === 'number' && Number.isFinite(m.cost) && m.cost === 0 ? ' — رایگان' : typeof m.cost === 'number' && Number.isFinite(m.cost) && m.cost > 0 ? ` — ${formatToman(m.cost)}` : ''}`).join('\n')
       : `• ارسال استاندارد فروشگاه — ${d}`
-    const free = info?.freeShippingThreshold ? `ارسال بالای ${formatToman(info.freeShippingThreshold)} رایگان است.` : ''
+    const free = info && typeof info.freeShippingThreshold === 'number' && info.freeShippingThreshold > 0 ? `ارسال بالای ${formatToman(info.freeShippingThreshold)} رایگان است.` : ''
     return { text: `زمان تحویل سفارش‌ها: ${d}\n${mLines}${free ? '\n' + free : ''}`, quick: ['پیگیری سفارش من', 'شرایط مرجوعی'] }
   }
 

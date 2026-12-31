@@ -320,3 +320,54 @@ Deno.test('۱۱) health عمومی بدون JWT همچنان باز است', asy
   assertEquals(r.status, 200)
   assertEquals((r.json as Record<string, unknown>)?.ok, true)
 })
+
+Deno.test('۱۲) RC ماتریس دسترسی: مشتری تلفنی روی اکشن‌های مدیریتی FORBIDDEN_ROLE؛ اکشن‌های محرمانه فقط مالک؛ اکشن ناشناخته ۴۰۴', async () => {
+  resetStub()
+  // مشتری تلفنیِ غیر Staff: همهٔ اکشن‌های مدیریتی ۴۰۳ FORBIDDEN_ROLE (بدون هیچ نوشته/RPC)
+  const mgmt: Array<[string, string, unknown?]> = [
+    ['stats', 'GET'],
+    ['orders', 'GET'],
+    ['products', 'GET'],
+    ['settings_get', 'GET'],
+    ['team_list', 'GET'],
+    ['team_set_role', 'POST', { phone: '09121111111', role: 'admin' }],
+    ['email_broadcast', 'POST', { subject: 's', body: 'b' }],
+    ['coupons_list', 'GET'],
+    ['categories_list', 'GET'],
+    ['audit_logs_list', 'GET'],
+    ['conversion_funnel', 'GET'],
+    ['assistant_plan', 'POST', { message: 'سلام' }],
+    ['tickets_list', 'GET'],
+    ['ticket_admin_reply', 'POST', { id: 't-1', body: 'x' }],
+  ]
+  for (const [action, method, body] of mgmt) {
+    const r = await call(action, { tok: 'tok-p1', method, body })
+    assertEquals(r.status, 403, action + ' باید ۴۰۳ باشد')
+    assertEquals((r.json as Record<string, unknown>)?.code, 'FORBIDDEN_ROLE', action)
+  }
+  // اکشن‌های محرمانه (secrets) فقط مالکِ مجاز: ادمین و مشتری و کاربر ایمیلی همگی ۴۰۳
+  const adminSecret = await call('secrets_update', { tok: 'tok-admin1', method: 'POST', body: { key: 'x', value: 'y' } })
+  assertEquals(adminSecret.status, 403)
+  const adminSecretClear = await call('secrets_clear', { tok: 'tok-admin1', method: 'POST', body: { key: 'x' } })
+  assertEquals(adminSecretClear.status, 403)
+  const custSecret = await call('secrets_update', { tok: 'tok-p1', method: 'POST', body: { key: 'x', value: 'y' } })
+  assertEquals(custSecret.status, 403)
+  assertEquals((custSecret.json as Record<string, unknown>)?.code, 'FORBIDDEN_ROLE')
+  const emailSecret = await call('secrets_clear', { tok: 'tok-email1', method: 'POST', body: { key: 'x' } })
+  assertEquals(emailSecret.status, 403)
+  assertEquals((emailSecret.json as Record<string, unknown>)?.code, 'FORBIDDEN_ROLE')
+  // اکشن ناشناخته با JWT معتبر (مشتری تلفنی و کاربر ایمیلی) → ۴۰۴
+  for (const tok of ['tok-p1', 'tok-email1']) {
+    const r = await call('definitely_not_a_real_action', { tok, method: 'POST', body: {} })
+    assertEquals(r.status, 404, tok)
+    assertEquals((r.json as Record<string, unknown>)?.error, 'unknown action')
+  }
+  // کاربر ایمیلی دوم هم profile_get خالی می‌گیرد (بدون ساخت پروفایل)
+  const pg = await call('profile_get', { tok: 'tok-email2' })
+  assertEquals(pg.status, 200)
+  assertEquals((pg.json as Record<string, unknown>)?.profile, null)
+  assertEquals((pg.json as Record<string, unknown>)?.phoneVerified, false)
+  // هیچ نوشته یا RPCی در کل این ماتریس رخ نداده است
+  assertEquals(stub.writes, [])
+  assertEquals(stub.rpcCalls, [])
+})

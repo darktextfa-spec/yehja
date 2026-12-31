@@ -9,6 +9,7 @@ import ProductArt from '../components/ProductArt'
 import ProductCard from '../components/ProductCard'
 import { cx, formatToman, toFaDigits, shamsi } from '../lib/format'
 import { useStoreInfo } from '../lib/useStoreInfo'
+import { describeDefaultShippingCost, validFreeShippingThreshold } from '../lib/storeInfo'
 import { reviewsPublicApi, reviewSubmitApi, type PublicReview } from '../lib/adminApi'
 import { track, trackBeginCheckout } from '../lib/analytics'
 
@@ -108,16 +109,13 @@ export default function ProductDetail() {
   const unit = product.salePrice ?? product.price
   const discountPct = product.salePrice ? Math.round((1 - product.salePrice / product.price) * 100) : 0
   const isFav = currentUser ? (favorites[currentUser.id] ?? []).includes(product.id) : false
-  const installmentActive = import.meta.env.DEV
-    ? gateways.some((g) => g.active && g.installments)
-    : true
-  const activeInstallmentNames = import.meta.env.DEV
-    ? gateways.filter((g) => g.active && g.installments).map((g) => g.name.split(' (')[0]).join('، ')
-    : 'ترب‌پی، اسنپ‌پی، دیجی‌پی'
+  const activeInstallmentGateways = gateways.filter((g) => g.active && g.installments)
+  const installmentActive = activeInstallmentGateways.length > 0
+  const activeInstallmentNames = activeInstallmentGateways.map((g) => g.name.split(' (')[0]).join('، ')
   const lowStock = product.stock > 0 && product.stock <= 6
   const etaText = storeInfo?.deliveryEstimateText?.trim() || '۵ تا ۷ روز کاری'
-  const shipCost = storeInfo?.defaultShippingCost ?? 0
-  const freeThreshold = storeInfo?.freeShippingThreshold ?? 0
+  const shipDisplay = describeDefaultShippingCost(storeInfo?.defaultShippingCost)
+  const freeThreshold = validFreeShippingThreshold(storeInfo?.freeShippingThreshold)
 
   const share = async () => {
     try { await navigator.clipboard.writeText(window.location.href); setCopied(true); window.setTimeout(() => setCopied(false), 1500) } catch { /* noop */ }
@@ -258,7 +256,7 @@ export default function ProductDetail() {
             <p className="flex items-center gap-1.5 text-[10.5px] font-black text-brand-900"><Truck size={13} /> ارسال و تحویل شفاف</p>
             <ul className="mt-1.5 space-y-1 text-[10.5px] leading-5 text-brand-800/85">
               <li className="flex items-center gap-1.5"><span className="h-1 w-1 rounded-full bg-saffron-600" /> زمان تقریبی تحویل: <b>{etaText}</b></li>
-              <li className="flex items-center gap-1.5"><span className="h-1 w-1 rounded-full bg-saffron-600" /> هزینه ارسال: <b>{shipCost > 0 ? formatToman(shipCost) : 'رایگان'}</b>{freeThreshold > 0 && <span> — برای خرید بالای {formatToman(freeThreshold)} <b>رایگان</b></span>}</li>
+              <li className="flex items-center gap-1.5"><span className="h-1 w-1 rounded-full bg-saffron-600" /> هزینه ارسال: <b>{shipDisplay.kind === 'free' ? 'رایگان' : shipDisplay.kind === 'amount' ? formatToman(shipDisplay.cost) : 'در تسویه‌حساب محاسبه می‌شود'}</b>{freeThreshold !== null && <span> — برای خرید بالای {formatToman(freeThreshold)} <b>رایگان</b></span>}</li>
               <li className="flex items-center gap-1.5"><span className="h-1 w-1 rounded-full bg-saffron-600" /> رهگیری مرسوله از «حساب من ← سفارش‌های من»</li>
             </ul>
           </div>

@@ -235,8 +235,8 @@ export default function Checkout() {
       <div className="mx-auto max-w-md p-16 text-center">
         <ShieldCheck size={44} className="mx-auto text-brand-800/40" />
         <h1 className="mt-3 text-lg font-black text-brand-950">برای ثبت سفارش وارد شوید</h1>
-        <p className="mt-1 text-[11.5px] text-brand-800/65">ورود با شماره موبایل یا ایمیل — کمتر از یک دقیقه طول می‌کشد.</p>
-        <Link to="/login?next=/checkout" className="mt-4 inline-block rounded-2xl bg-brand-900 px-8 py-3 text-sm font-black text-saffron-300 hover:bg-brand-800">ورود / ثبت‌نام ←</Link>
+        <p className="mt-1 text-[11.5px] text-brand-800/65">ورود با شماره موبایل و رمز عبور — کمتر از یک دقیقه طول می‌کشد.</p>
+        <Link to="/login?next=/checkout" className="mt-4 inline-block rounded-2xl bg-brand-900 px-8 py-3 text-sm font-black text-saffron-300 hover:bg-brand-800">ورود ←</Link>
       </div>
     )
   }

@@ -11,7 +11,7 @@ export default function ProductCard({ product, compact = false }: { product: Pro
   const unit = product.salePrice ?? product.price
   const discountPct = product.salePrice ? Math.round((1 - product.salePrice / product.price) * 100) : 0
   const isFav = currentUser ? (favorites[currentUser.id] ?? []).includes(product.id) : false
-  const installmentActive = import.meta.env.DEV ? gateways.some((g) => g.active && g.installments) : true
+  const installmentActive = gateways.some((g) => g.active && g.installments)
   const outOfStock = product.stock === 0
 
   return (

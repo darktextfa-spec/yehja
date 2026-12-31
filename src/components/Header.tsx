@@ -73,9 +73,9 @@ export default function Header() {
               )}
               <Link to={currentUser ? '/account' : '/login'}
                 className="flex h-11 items-center gap-1.5 rounded-2xl border border-brand-900/10 bg-white px-2.5 text-xs font-bold text-brand-950 transition hover:border-saffron-500 sm:px-3"
-                title={currentUser ? 'حساب من' : 'ورود / ثبت‌نام'}>
+                title={currentUser ? 'حساب من' : 'ورود'}>
                 <UserRound size={19} />
-                <span className="hidden max-w-20 truncate sm:inline">{currentUser ? currentUser.name.split(' ')[0] : 'ورود | ثبت‌نام'}</span>
+                <span className="hidden max-w-20 truncate sm:inline">{currentUser ? currentUser.name.split(' ')[0] : 'ورود'}</span>
               </Link>
               {currentUser && (
                 <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); logout() }} title="خروج از حساب" aria-label="خروج از حساب"
@@ -106,7 +106,6 @@ export default function Header() {
               </Link>
             ))}
             <Link to="/shop?onsale=1" className={navCls(location.search.includes('onsale=1')) + ' text-red-700'}>٪ حراج</Link>
-            <Link to="/shop?installment=1" className={navCls(location.search.includes('installment=1')) + ' text-brand-800'}>💳 خرید اقساطی</Link>
             <Link to="/about" className={navCls(location.pathname === '/about')}>درباره ما</Link>
             <Link to="/contact" className="mr-auto hidden items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-bold text-brand-800 hover:bg-brand-100 md:flex"><Package size={13} /> رهگیری سفارش</Link>
           </div>

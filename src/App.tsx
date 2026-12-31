@@ -32,7 +32,7 @@ const ROUTE_META: [RegExp, { title: string; desc?: string; noindex?: boolean }][
   [/^\/contact/, { title: 'تماس و پشتیبانی | یه جا', desc: 'تلفن ۰۹۹۲۴۹۶۵۲۰۵ — شنبه تا پنجشنبه در تایم اداری با شما هستیم. ایمیل support@yehja.ir' }],
   [/^\/terms/, { title: 'قوانین و مقررات | یه جا' }],
   [/^\/checkout/, { title: 'تکمیل خرید | یه جا', noindex: true }],
-  [/^\/login/, { title: 'ورود / ثبت‌نام | یه جا', noindex: true }],
+  [/^\/login/, { title: 'ورود | یه جا', noindex: true }],
   [/^\/account/, { title: 'حساب من | یه جا', noindex: true }],
   [/^\/yehja-/, { title: 'پنل | یه جا', noindex: true }],
   [/.*/, { title: 'صفحه پیدا نشد | یه جا', noindex: true }],

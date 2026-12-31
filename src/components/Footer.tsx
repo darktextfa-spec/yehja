@@ -35,7 +35,7 @@ export default function Footer() {
             { icon: <ShieldCheck size={22} className="text-saffron-400" />, t: 'ضمانت اصالت کالا', s: '۷ روز مهلت تست' },
             { icon: <Truck size={22} className="text-saffron-400" />, t: 'ارسال سراسری', s: '۵ تا ۷ روز کاری به سراسر کشور' },
             { icon: <RotateCcw size={22} className="text-saffron-400" />, t: 'بازگشت وجه', s: 'تا ۷ روز پس از تحویل' },
-            { icon: <Lock size={22} className="text-saffron-400" />, t: 'پرداخت امن', s: 'نقدی هنگام تحویل + اقساطی بدون ضامن' },
+            { icon: <Lock size={22} className="text-saffron-400" />, t: 'پرداخت امن', s: 'نقدی هنگام تحویل' },
           ].map((x, i) => (
             <div key={i} className="flex flex-col items-center gap-1.5">{x.icon}<p className="text-[11px] font-bold text-cream">{x.t}</p><p className="text-[9.5px] text-cream/55">{x.s}</p></div>
           ))}
@@ -69,7 +69,7 @@ export default function Footer() {
           <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-saffron-400">نمادها و مجوزها</p>
           <div className="flex gap-2">
             <EnamadSeal />
-            <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Lock size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">درگاه پرداخت<br />امن بانکی</span></div>
+            <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Lock size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">پرداخت<br />هنگام تحویل</span></div>
             <div className="flex h-20 w-20 flex-col items-center justify-center rounded-2xl border border-saffron-400/40 bg-white/5 text-center"><Truck size={22} className="text-saffron-400" /><span className="mt-1 text-[8px] leading-3 text-cream/80">ارسال<br />سراسری</span></div>
           </div>
           <p className="mt-3 text-[10.5px] leading-5 text-cream/55">{address}</p>

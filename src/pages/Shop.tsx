@@ -25,7 +25,7 @@ const PRICE_RANGES = [
 const PAGE_SIZE = 24
 
 export default function Shop({ categorySlug }: { categorySlug?: string } = {}) {
-  const { products, categories, gateways } = useApp()
+  const { products, categories } = useApp()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const [page, setPage] = useState(1)
@@ -42,12 +42,6 @@ export default function Shop({ categorySlug }: { categorySlug?: string } = {}) {
   const sort = (params.get('sort') ?? 'popular') as (typeof SORTS)[number]['id']
   const price = params.get('price') ?? 'all'
   const onsale = params.get('onsale') === '1'
-  const installment = params.get('installment') === '1'
-
-  // production: کل فروشگاه با اعتبار ترب‌پی/اسنپ‌پی/دیجی‌پی (هماهنگی تلفنی) اقساطی است؛ dev: بر اساس گیت‌وی‌ها
-  const installmentActive = import.meta.env.DEV
-    ? gateways.some((g) => g.active && g.installments)
-    : true
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params)
@@ -64,7 +58,6 @@ export default function Shop({ categorySlug }: { categorySlug?: string } = {}) {
     }
     if (category !== 'all') list = list.filter((p) => p.categorySlug === category)
     if (onsale) list = list.filter((p) => p.salePrice)
-    if (installment) list = list.filter((p) => installmentActive) // همه اقلام فروشگاه با اعتبار اسنپ‌پی/دیجی‌پی/ترب‌پی قابل خریدند
     if (onlyStock) list = list.filter((p) => p.stock > 0)
     if (price === 'lt2') list = list.filter((p) => (p.salePrice ?? p.price) < 2_000_000)
     else if (price === '2to4') list = list.filter((p) => { const v = p.salePrice ?? p.price; return v >= 2_000_000 && v <= 4_000_000 })
@@ -77,7 +70,7 @@ export default function Shop({ categorySlug }: { categorySlug?: string } = {}) {
       default: list.sort((a, b) => b.sales - a.sales)
     }
     return list
-  }, [products, q, category, sort, price, onsale, installment, onlyStock, installmentActive])
+  }, [products, q, category, sort, price, onsale, onlyStock])
 
   useEffect(() => {
     if (q.trim()) track('search', { search_term: q.trim() })
@@ -92,7 +85,6 @@ export default function Shop({ categorySlug }: { categorySlug?: string } = {}) {
     q && { label: `جستجو: ${q}`, clear: () => setParam('q', null) },
     category !== 'all' && { label: categories.find((c) => c.slug === category)?.name ?? category, clear: () => pickCategory(null) },
     onsale && { label: 'فقط حراجی‌ها', clear: () => setParam('onsale', null) },
-    installment && { label: 'قابل خرید اقساطی', clear: () => setParam('installment', null) },
     price !== 'all' && { label: PRICE_RANGES.find((r) => r.id === price)?.label ?? '', clear: () => setParam('price', null) },
   ].filter(Boolean) as { label: string; clear: () => void }[]
 
@@ -139,7 +131,7 @@ export default function Shop({ categorySlug }: { categorySlug?: string } = {}) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-black text-brand-950">{categorySlug && categorySlug !== 'all' ? (categories.find((c) => c.slug === categorySlug)?.name ?? 'دسته‌بندی') : <>فروشگاه <span className="text-saffron-600">یه جا</span></>}</h1>
-          <p className="text-[10.5px] text-brand-800/60">{toFaDigits(filtered.length)} محصول یافت شد{installmentActive && ' · همه‌ی اقلام با اعتبار ترب‌پی/اسنپ‌پی/دیجی‌پی اقساطی قابل خریدند'}</p>
+          <p className="text-[10.5px] text-brand-800/60">{toFaDigits(filtered.length)} محصول یافت شد</p>
         </div>
         <div className="flex items-center gap-2">
           <button onClick={() => setShowFilters(!showFilters)} className="flex h-10 items-center gap-1.5 rounded-2xl border border-brand-900/15 bg-white px-3 text-[11px] font-bold text-brand-900 lg:hidden" aria-expanded={showFilters}><SlidersHorizontal size={15} /> فیلترها</button>
@@ -182,7 +174,7 @@ export default function Shop({ categorySlug }: { categorySlug?: string } = {}) {
           )}
         </div>
       </div>
-      <p className="mt-6 text-center text-[9.5px] text-brand-800/45">همه‌ی قیمت‌ها به تومان است · پرداخت اقساطی با <Link to="/contact" className="underline">دیجی‌پی، اسنپ‌پی و ترب‌پی</Link> (با عقد قرارداد فروشگاهی)</p>
+      <p className="mt-6 text-center text-[9.5px] text-brand-800/45">همه‌ی قیمت‌ها به تومان است · روش پرداخت فعال: نقدی هنگام تحویل</p>
     </div>
   )
 }

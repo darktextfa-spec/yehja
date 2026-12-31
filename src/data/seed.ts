@@ -43,7 +43,7 @@ const BASE_PRODUCTS: Product[] = [
       { key: 'گارانتی', value: '۱۸ ماه گارانتی شرکتی + ۷ روز مهلت تست' },
     ],
     seoTitle: 'خرید ساعت هوشمند نگین X9 پرو | یه جا',
-    seoDesc: 'ساعت هوشمند نگین X9 پرو با نمایشگر AMOLED، مکالمه بلوتوث، باتری ۱۴ روزه و گارانتی ۱۸ ماهه؛ ارسال سریع و پرداخت اقساطی با دیجی‌پی و اسنپ‌پی.',
+    seoDesc: 'ساعت هوشمند نگین X9 پرو با نمایشگر AMOLED، مکالمه بلوتوث، باتری ۱۴ روزه و گارانتی ۱۸ ماهه؛ ارسال سریع به سراسر کشور.',
     createdAt: now - 120 * DAY,
   },
   {
@@ -143,7 +143,7 @@ export const ORDERS: Order[] = DEV_MODE ? [
     id: 'o-1002', code: 'YHJ-259931', userId: 'u-demo',
     items: [{ productId: 'p-backpack', title: 'کوله لپ‌تاپ اروند ۱۷ اینچی ضدآب', qty: 1, unitPrice: 1590000 }],
     subtotal: 1590000, shippingCost: 35000, shippingMethod: 'پست پیشتاز', discount: 159000, total: 1466000,
-    paymentMethod: 'دیجی‌پی (۴ قسطه)', installment: true,
+    paymentMethod: 'پرداخت هنگام تحویل', installment: false,
     addressLine: 'تهران، خیابان ولیعصر، کوچه بهار، پلاک ۱۲، واحد ۳ — سارا محمدی — 09121234567',
     status: 'shipped', trackingCode: '19033441027', note: 'لطفاً قبل از ساعت ۱۰ صبح تحویل داده شود.', createdAt: now - 3 * DAY,
   },
@@ -166,7 +166,7 @@ export const REVIEWS: Review[] = DEV_MODE ? [
 
 export const TXNS: Txn[] = DEV_MODE ? [
   { id: 't-1', orderId: 'o-1001', orderCode: 'YHJ-248173', gateway: 'زرین‌پال', amount: 3890000, refId: 'ZP-88412210', status: 'success', createdAt: now - 21 * DAY },
-  { id: 't-2', orderId: 'o-1002', orderCode: 'YHJ-259931', gateway: 'دیجی‌پی (۴ قسطه)', amount: 1466000, refId: 'DP-55219873', status: 'success', createdAt: now - 3 * DAY },
+  { id: 't-2', orderId: 'o-1002', orderCode: 'YHJ-259931', gateway: 'پرداخت هنگام تحویل', amount: 1466000, refId: 'DP-55219873', status: 'success', createdAt: now - 3 * DAY },
 ] : []
 
 export const TICKETS: Ticket[] = DEV_MODE ? [
