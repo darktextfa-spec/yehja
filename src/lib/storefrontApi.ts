@@ -70,3 +70,25 @@ export async function submitReviewRemote(input: { productId: string; rating: num
   if (!res.ok) return { ok: false, error: res.error }
   return { ok: true }
 }
+
+/* ---------- Phase 2: پرداخت مشتری (فقط درخواست امن؛ وضعیت مالی همیشه سمت سرور) ---------- */
+export interface PublicPaymentProvider {
+  providerId: string
+  titleFa: string
+  kind: string
+  implemented: boolean
+  contractStatus: string
+  customerAvailable: boolean
+}
+
+export async function fetchPaymentProvidersPublic(): Promise<{ ok: true; providers: PublicPaymentProvider[] } | { ok: false; error: string }> {
+  const res = await call<{ ok: boolean; providers: PublicPaymentProvider[] }>('payment_providers_public', undefined, undefined, false)
+  if (!res.ok) return { ok: false, error: res.error }
+  return { ok: true, providers: Array.isArray(res.data.providers) ? res.data.providers : [] }
+}
+
+export async function createPaymentRedirect(input: { providerId: string; orderId: string; idempotencyKey: string }): Promise<{ ok: true; transactionId: string; redirectUrl: string | null } | { ok: false; error: string }> {
+  const res = await call<{ ok: boolean; transactionId: string; redirectUrl: string | null }>('payment_create', undefined, input)
+  if (!res.ok) return { ok: false, error: res.error }
+  return { ok: true, transactionId: res.data.transactionId, redirectUrl: res.data.redirectUrl ?? null }
+}

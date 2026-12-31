@@ -7,6 +7,8 @@ import {
   verificationLabelFa,
   commercialLabelFa,
   servicePrerequisites,
+  paymentCheckoutAvailable,
+  paymentCheckoutPrerequisites,
 } from './.test-dist/serviceStatus.mjs'
 
 const base = { mode: 'sandbox', enabled: false, commercialStatus: 'not_active', verificationStatus: 'unverified' }
@@ -50,4 +52,16 @@ test('پیش‌شرط‌ها دقیقاً همان چهار شرط server-side �
   const ready = servicePrerequisites({ mode: 'live', enabled: true, commercialStatus: 'active', verificationStatus: 'live_verified' })
   assert.deepEqual(ready.map((p) => p.ok), [true, true, true, true])
   assert.deepEqual(ready.map((p) => p.key), ['live_mode', 'enabled', 'commercial_active', 'live_verified'])
+})
+
+test('Phase 2: پرداخت فقط با هر شش پیش‌شرط (قرارداد، کلید، Live، فعال، تجاری، نمایش) در دسترس است', () => {
+  const ready = { mode: 'live', enabled: true, commercialStatus: 'active', verificationStatus: 'unverified', customerVisible: true, contractVerified: true, configured: true }
+  assert.equal(paymentCheckoutAvailable(ready), true) // نخستین تراکنش Live خودش مدرک تأیید عملیاتی است
+  assert.equal(paymentCheckoutAvailable({ ...ready, contractVerified: false }), false)
+  assert.equal(paymentCheckoutAvailable({ ...ready, configured: false }), false)
+  assert.equal(paymentCheckoutAvailable({ ...ready, customerVisible: false }), false)
+  assert.equal(paymentCheckoutAvailable({ ...ready, mode: 'sandbox' }), false)
+  assert.equal(paymentCheckoutAvailable({ ...ready, commercialStatus: 'pending' }), false)
+  const pre = paymentCheckoutPrerequisites(ready)
+  assert.deepEqual(pre.map((p) => p.ok), [true, true, true, true, true, true])
 })

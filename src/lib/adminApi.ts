@@ -462,6 +462,10 @@ export interface ServiceConfigView {
   configData: Record<string, unknown>
   configured: boolean
   secretsPresent: Record<string, boolean>
+  customerVisible: boolean
+  contractStatus: 'verified' | 'blocked' | 'pending'
+  contractVerified: boolean
+  ipWhitelisted: boolean
   customerAvailable: boolean
   implemented: boolean
   updatedBy: string | null
@@ -472,6 +476,7 @@ export interface ServicePatchInput {
   providerId: string
   mode?: ServiceMode
   enabled?: boolean
+  customerVisible?: boolean
   commercialStatus?: ServiceCommercialStatus
   configData?: Record<string, unknown>
 }
@@ -480,5 +485,32 @@ export const servicesApi = {
   patch: (input: ServicePatchInput) => call<{ ok: boolean; service: ServiceConfigView }>('service_patch', undefined, input),
   /** بررسی فقط وضعیت پیکربندی را بازبینی می‌کند؛ موفقیت اتصال ارائه‌دهنده هرگز شبیه‌سازی نمی‌شود. */
   verify: (providerId: string, expectedMode: ServiceMode) => call<{ ok: boolean; verified: boolean; service: ServiceConfigView }>('service_verify', undefined, { providerId, expectedMode }),
+  /** تیکت تست Sandbox (فقط مالک و فقط محیط sandbox؛ هیچ سفارشی ساخته نمی‌شود) */
+  testTicket: (providerId: string) => call<{ ok: boolean; sandbox: boolean; redirectUrl: string; note: string }>('service_test_ticket', undefined, { providerId }),
+}
+
+/* ---------- Phase 2: پرداخت (فقط مالک؛ وضعیت مالی هرگز از مرورگر نمی‌آید) ---------- */
+export interface PaymentTxView {
+  id: string; orderId: string; provider: string; environment: string; status: string
+  amountToman: number; providerAmountRial: number; merchantReference: string
+  providerTransactionId: string | null; providerReference: string | null
+  failureCode: string | null; safeFailureMessage: string | null
+  callbackReceivedAt: string | null; verifiedAt: string | null; settledAt: string | null
+  createdAt: string; updatedAt: string
+}
+export interface PaymentRefundView {
+  id: string; transactionId: string; orderId: string; provider: string; status: string
+  amountToman: number; providerAmountRial: number; refundReference: string
+  providerReference: string | null; safeFailureMessage: string | null
+  createdAt: string; updatedAt: string
+}
+export const paymentsAdminApi = {
+  transactions: () => call<{ ok: boolean; transactions: PaymentTxView[]; refunds: PaymentRefundView[] }>('payment_transactions_list'),
+  reconciliation: () => call<{ ok: boolean; transactions: PaymentTxView[] }>('payment_reconciliation_list'),
+  refundCreate: (transactionId: string, idempotencyKey: string, amountToman?: number) =>
+    call<{ ok: boolean; refund: PaymentRefundView }>('payment_refund_create', undefined, { transactionId, idempotencyKey, ...(amountToman !== undefined ? { amountToman } : {}) }),
+  refundStatus: (refundId: string) => call<{ ok: boolean; refundId: string; status: string }>('payment_refund_status', undefined, { refundId }),
+  cancel: (transactionId: string) => call<{ ok: boolean; transactionId: string; status: string }>('payment_cancel', undefined, { transactionId }),
+  deliver: (transactionId: string) => call<{ ok: boolean; transactionId: string }>('payment_deliver', undefined, { transactionId }),
 }
 

@@ -12,6 +12,15 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 
+// Phase 2 payment provider adapters (provider-specific DTOs/auth live in ./payments/*).
+import { DigiPayAdapter } from './payments/digipay.ts'
+import { SnappPayAdapter } from './payments/snappay.ts'
+import { TorobPayAdapter } from './payments/torobpay.ts'
+import {
+  tomanToRial,
+  type PaymentProvider, type PaymentProviderKey, type ProviderConfig, type ProviderOpResult,
+} from './payments/types.ts'
+
 // ---------- CORS: allow-list صریح و محدود ----------
 // پروداکشن: فقط Originهای رسمی فروشگاه (هویت عمومی دامنه؛ نه Secret).
 // هر Origin دیگر — از جمله لوکال CI/E2E — فقط با تنظیم صریح YEHJA_EXTRA_ALLOWED_ORIGINS
@@ -103,6 +112,14 @@ const SECRET_REGISTRY = [
   { key: 'DIGIPAY_CLIENT_ID', label: 'دیجی‌پی Client ID', category: 'payment', sensitive: true, description: 'درگاه اقساطی دیجی‌پی' },
   { key: 'DIGIPAY_CLIENT_SECRET', label: 'دیجی‌پی Client Secret', category: 'payment', sensitive: true, description: 'درگاه اقساطی دیجی‌پی' },
   { key: 'TOROBPAY_API_KEY', label: 'ترب‌پی API Key', category: 'payment', sensitive: true, description: 'درگاه اقساطی ترب‌پی' },
+  { key: 'DIGIPAY_USERNAME', label: 'دیجی‌پی نام کاربری (OAuth)', category: 'payment', sensitive: true, description: 'نام کاربری سرویس دیجی‌پی برای دریافت توکن' },
+  { key: 'DIGIPAY_PASSWORD', label: 'دیجی‌پی رمز عبور (OAuth)', category: 'payment', sensitive: true, description: 'رمز عبور سرویس دیجی‌پی برای دریافت توکن' },
+  { key: 'SNAPPAY_USERNAME', label: 'اسنپ‌پی نام کاربری (OAuth)', category: 'payment', sensitive: true, description: 'نام کاربری پرتال فنی اسنپ‌پی' },
+  { key: 'SNAPPAY_PASSWORD', label: 'اسنپ‌پی رمز عبور (OAuth)', category: 'payment', sensitive: true, description: 'رمز عبور سرویس اسنپ‌پی برای دریافت توکن' },
+  { key: 'TOROBPAY_CLIENT_ID', label: 'ترب‌پی Client ID', category: 'payment', sensitive: true, description: 'شناسه مشتری CPG ترب‌پی (Basic Auth)' },
+  { key: 'TOROBPAY_CLIENT_SECRET', label: 'ترب‌پی Client Secret', category: 'payment', sensitive: true, description: 'کلید محرمانه مشتری CPG ترب‌پی' },
+  { key: 'TOROBPAY_USERNAME', label: 'ترب‌پی نام کاربری (OAuth)', category: 'payment', sensitive: true, description: 'نام کاربری سرویس ترب‌پی برای دریافت توکن' },
+  { key: 'TOROBPAY_PASSWORD', label: 'ترب‌پی رمز عبور (OAuth)', category: 'payment', sensitive: true, description: 'رمز عبور سرویس ترب‌پی برای دریافت توکن' },
   { key: 'CHABOKAN_AI_API_KEY', label: 'کلید هوش مصنوعی چابکان', category: 'ai', sensitive: true, description: 'API سازگار با OpenAI؛ کلید با sk-chbk- شروع می‌شود' },
   { key: 'CHABOKAN_AI_BASE_URL', label: 'آدرس پایهٔ هوش مصنوعی چابکان', category: 'ai', sensitive: false, description: 'پیش‌فرض https://ai.chabokan.net/v1' },
   { key: 'CHABOKAN_AI_MODEL', label: 'مدل هوش مصنوعی چابکان', category: 'ai', sensitive: false, description: 'مثلاً z-ai/glm-flash-latest یا openai/gpt-4o-mini' },
@@ -489,9 +506,9 @@ type ServiceProviderDef = {
 const SERVICE_PROVIDERS: ServiceProviderDef[] = [
   { providerId: 'zibal', kind: 'online_payment', titleFa: 'زیبال', secretKeys: ['ZIBAL_MERCHANT', 'ZIBAL_CALLBACK_URL'], requiredSecretKeys: ['ZIBAL_MERCHANT'], configFields: ['endpoint'] },
   { providerId: 'zarinpal', kind: 'online_payment', titleFa: 'زرین‌پال', secretKeys: ['ZARINPAL_MERCHANT_ID'], configFields: ['endpoint'] },
-  { providerId: 'snappay', kind: 'installment', titleFa: 'اسنپ‌پی', secretKeys: ['SNAPPAY_CLIENT_ID', 'SNAPPAY_CLIENT_SECRET'], configFields: ['endpoint'] },
-  { providerId: 'digipay', kind: 'installment', titleFa: 'دیجی‌پی', secretKeys: ['DIGIPAY_CLIENT_ID', 'DIGIPAY_CLIENT_SECRET'], configFields: ['endpoint'] },
-  { providerId: 'torobpay', kind: 'installment', titleFa: 'ترب‌پی', secretKeys: ['TOROBPAY_API_KEY'], configFields: ['endpoint'] },
+  { providerId: 'snappay', kind: 'installment', titleFa: 'اسنپ‌پی', secretKeys: ['SNAPPAY_CLIENT_ID', 'SNAPPAY_CLIENT_SECRET', 'SNAPPAY_USERNAME', 'SNAPPAY_PASSWORD'], configFields: ['endpoint', 'callbackUrl', 'storefrontUrl', 'contractConfirmed', 'ipWhitelisted'] },
+  { providerId: 'digipay', kind: 'installment', titleFa: 'دیجی‌پی', secretKeys: ['DIGIPAY_CLIENT_ID', 'DIGIPAY_CLIENT_SECRET', 'DIGIPAY_USERNAME', 'DIGIPAY_PASSWORD'], configFields: ['endpoint', 'callbackUrl', 'storefrontUrl'] },
+  { providerId: 'torobpay', kind: 'installment', titleFa: 'ترب‌پی', secretKeys: ['TOROBPAY_CLIENT_ID', 'TOROBPAY_CLIENT_SECRET', 'TOROBPAY_USERNAME', 'TOROBPAY_PASSWORD'], requiredSecretKeys: ['TOROBPAY_CLIENT_ID', 'TOROBPAY_CLIENT_SECRET', 'TOROBPAY_USERNAME', 'TOROBPAY_PASSWORD'], configFields: ['endpoint', 'callbackUrl', 'storefrontUrl', 'contractConfirmed', 'ipWhitelisted'] },
   { providerId: 'wallet', kind: 'wallet', titleFa: 'کیف پول', secretKeys: [], configFields: ['maxChargeToman'] },
   { providerId: 'phone_sms', kind: 'phone_sms', titleFa: 'پیامک و ورود با کد یک‌بارمصرف (کاوه‌نگار)', secretKeys: ['KAVENEGAR_API_KEY', 'KAVENEGAR_TEMPLATE'], configFields: ['template', 'otpExpirySeconds', 'otpLength', 'maxPerWindow'] },
   { providerId: 'email', kind: 'email', titleFa: 'ایمیل (Resend)', secretKeys: ['RESEND_API_KEY', 'RESEND_FROM'], requiredSecretKeys: ['RESEND_API_KEY'], configFields: ['fromName', 'welcomeEnabled', 'orderEnabled'] },
@@ -514,6 +531,10 @@ type ServiceConfigRow = {
   last_verification_result: string | null
   last_error_summary: string | null
   config_data: Record<string, unknown>
+  customer_visible?: boolean
+  contract_status?: string
+  contract_confirmed_at?: string | null
+  ip_whitelisted?: boolean
   updated_by: string | null
   created_at: string
   updated_at: string
@@ -523,7 +544,8 @@ const defaultServiceRow = (def: ServiceProviderDef): ServiceConfigRow => ({
   provider_id: def.providerId, kind: def.kind, mode: 'sandbox', enabled: false,
   commercial_status: 'not_active', verification_status: 'unverified', verification_mode: null,
   last_verified_at: null, last_verification_result: null, last_error_summary: null,
-  config_data: {}, updated_by: null, created_at: '', updated_at: '',
+  config_data: {}, customer_visible: false, contract_status: 'pending', contract_confirmed_at: null, ip_whitelisted: false,
+  updated_by: null, created_at: '', updated_at: '',
 })
 
 async function serviceSecretPresence(keys: string[]): Promise<Record<string, boolean>> {
@@ -551,15 +573,47 @@ function cleanServiceConfigData(def: ServiceProviderDef, raw: unknown): Record<s
   return out
 }
 
-function serviceCustomerAvailable(row: ServiceConfigRow): boolean {
+// Official-contract status from code: DigiPay is implemented against the public
+// official UPG documentation; SnappPay/TorobPay stay BLOCKED_PENDING_OFFICIAL_SPEC
+// until the owner confirms the official contract (config_data.contractConfirmed).
+const PAYMENT_CONTRACT_BASE: Record<string, 'verified' | 'blocked'> = {
+  digipay: 'verified', snappay: 'blocked', torobpay: 'blocked',
+}
+function effectiveContractStatus(row: ServiceConfigRow, def: ServiceProviderDef): 'verified' | 'blocked' | 'pending' {
+  if (PAYMENT_CONTRACT_BASE[def.providerId] === 'verified') return 'verified'
+  if (row.config_data?.contractConfirmed === true) return 'verified'
+  if (row.contract_status === 'verified') return 'verified'
+  if (row.contract_status === 'blocked') return 'blocked'
+  return PAYMENT_CONTRACT_BASE[def.providerId] === 'blocked' ? 'blocked' : 'pending'
+}
+
+function serviceCustomerAvailable(row: ServiceConfigRow, contractVerified = false): boolean {
   return row.enabled === true
     && row.mode === 'live'
     && row.commercial_status === 'active'
+    && row.customer_visible === true
+    && contractVerified
     && row.verification_status === 'live_verified'
+}
+
+// Payment checkout availability: a first live transaction is itself the operational
+// evidence, so live_verified is a displayed trust status, not a precondition.
+// All other gates (contract, credentials, enabled, customer visibility, commercial
+// activation, live mode) remain hard requirements.
+function paymentCheckoutAvailable(row: ServiceConfigRow, contractVerified: boolean, configured: boolean): boolean {
+  return row.enabled === true
+    && row.mode === 'live'
+    && row.commercial_status === 'active'
+    && row.customer_visible === true
+    && contractVerified
+    && configured
 }
 
 async function buildServiceView(row: ServiceConfigRow, def: ServiceProviderDef) {
   const presence = await serviceSecretPresence(def.secretKeys)
+  const configured = serviceConfigured(def, presence)
+  const contractStatus = effectiveContractStatus(row, def)
+  const isPaymentProvider = def.providerId === 'digipay' || def.providerId === 'snappay' || def.providerId === 'torobpay'
   return {
     providerId: row.provider_id,
     kind: def.kind,
@@ -573,9 +627,15 @@ async function buildServiceView(row: ServiceConfigRow, def: ServiceProviderDef) 
     lastVerificationResult: row.last_verification_result,
     lastErrorSummary: row.last_error_summary,
     configData: row.config_data ?? {},
-    configured: serviceConfigured(def, presence),
+    configured,
     secretsPresent: presence,
-    customerAvailable: serviceCustomerAvailable(row),
+    customerVisible: row.customer_visible === true,
+    contractStatus,
+    contractVerified: contractStatus === 'verified',
+    ipWhitelisted: row.ip_whitelisted === true || row.config_data?.ipWhitelisted === true,
+    customerAvailable: isPaymentProvider
+      ? paymentCheckoutAvailable(row, contractStatus === 'verified', configured)
+      : serviceCustomerAvailable(row, contractStatus === 'verified' || !(def.providerId in PAYMENT_CONTRACT_BASE)),
     implemented: true,
     updatedBy: row.updated_by,
     updatedAt: row.updated_at,
@@ -597,6 +657,284 @@ async function upsertServiceConfig(row: Record<string, unknown>): Promise<Respon
     headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
   })
 }
+
+// ---------- Phase 2: payment orchestration (DigiPay / SnappPay / TorobPay) ----------
+// Money rule: orders.total_amount is Toman (IRT, integer, authoritative). Provider
+// amounts are Rial (IRR) = Toman x 10 exactly, stored side by side. A browser
+// redirect/callback is never proof of payment: only a successful server-to-server
+// verify (and settle where the provider requires it) finalizes an order, exactly
+// once, through yehja_payment_finalize_order.
+const PAYMENT_ADAPTERS: Record<string, PaymentProvider> = {
+  digipay: new DigiPayAdapter(),
+  snappay: new SnappPayAdapter(),
+  torobpay: new TorobPayAdapter(),
+}
+const PAYMENT_PROVIDER_KEYS = ['digipay', 'snappay', 'torobpay']
+
+type PaymentTxRow = {
+  id: string; order_id: string; user_id: string; provider_key: string; environment: string
+  status: string; amount: number; currency: string; provider_amount: number; provider_currency: string
+  merchant_reference: string; idempotency_key: string; provider_transaction_id: string | null
+  provider_payment_token: string | null; provider_reference: string | null; redirect_url: string | null
+  purchase_type: string | null; callback_received_at: string | null; verified_at: string | null
+  settled_at: string | null; failure_code: string | null; safe_failure_message: string | null
+  created_at: string; updated_at: string
+}
+type PaymentRefundRow = {
+  id: string; transaction_id: string; order_id: string; provider_key: string; refund_reference: string
+  idempotency_key: string; amount: number; provider_amount: number; status: string
+  provider_reference: string | null; safe_failure_message: string | null; created_at: string; updated_at: string
+}
+
+function safeStorefrontUrl(v: unknown): string {
+  const str = typeof v === 'string' ? v.trim().replace(/\/+$/, '') : ''
+  return /^https:\/\/[a-z0-9.-]+$/i.test(str) ? str : 'https://yehja.ir'
+}
+
+async function loadProviderConfig(providerKey: string): Promise<{ def: ServiceProviderDef; row: ServiceConfigRow; cfg: ProviderConfig; contractVerified: boolean; configured: boolean } | null> {
+  const def = SERVICE_PROVIDER_MAP.get(providerKey)
+  if (!def || !(providerKey in PAYMENT_ADAPTERS)) return null
+  const rows = await loadServiceRows()
+  const row = rows.find((r) => r.provider_id === providerKey) ?? defaultServiceRow(def)
+  const credentials: Record<string, string> = {}
+  await Promise.all(def.secretKeys.map(async (k) => { credentials[k] = await getSecret(k) }))
+  const presence: Record<string, boolean> = {}
+  for (const [k, v] of Object.entries(credentials)) presence[k] = !!v
+  const cd = row.config_data ?? {}
+  const cfg: ProviderConfig = {
+    providerKey: providerKey as PaymentProviderKey,
+    environment: row.mode === 'live' ? 'live' : 'sandbox',
+    baseUrl: typeof cd.endpoint === 'string' ? cd.endpoint : '',
+    callbackUrl: typeof cd.callbackUrl === 'string' ? cd.callbackUrl : '',
+    storefrontUrl: safeStorefrontUrl(cd.storefrontUrl),
+    contractConfirmedByOwner: cd.contractConfirmed === true,
+    ipWhitelistedByOwner: cd.ipWhitelisted === true || row.ip_whitelisted === true,
+    credentials,
+  }
+  return { def, row, cfg, contractVerified: effectiveContractStatus(row, def) === 'verified', configured: serviceConfigured(def, presence) }
+}
+
+function buildCallbackUrl(cfg: ProviderConfig, providerKey: string, merchantReference: string): string {
+  const base = cfg.callbackUrl.replace(/\/+$/, '')
+  const sep = base.includes('?') ? '&' : '?'
+  return providerKey === 'digipay'
+    ? `${base}${sep}provider=digipay`
+    : `${base}${sep}provider=${providerKey}&merchantReference=${encodeURIComponent(merchantReference)}`
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function recordPaymentEvent(txId: string, providerKey: string, eventType: string, safeFields: Record<string, unknown>): Promise<{ duplicate: boolean; hash: string }> {
+  const hash = await sha256Hex(JSON.stringify(safeFields))
+  const row = {
+    id: 'evt-' + crypto.randomUUID().slice(0, 12),
+    transaction_id: txId, provider_key: providerKey, event_type: eventType,
+    event_reference: typeof safeFields.providerTransactionId === 'string' ? safeFields.providerTransactionId : null,
+    payload_hash: hash, safe_payload_metadata: safeFields, processing_status: 'received',
+    received_at: new Date().toISOString(),
+  }
+  const res = await rest('yehja_payment_events', { method: 'POST', body: JSON.stringify(row), headers: { Prefer: 'return=minimal' } })
+  if (!res.ok && res.status === 409) return { duplicate: true, hash }
+  if (!res.ok) console.error('payment event insert failed', txId, res.status)
+  return { duplicate: false, hash }
+}
+
+async function patchPaymentEvent(txId: string, eventType: string, hash: string, processingStatus: string) {
+  await rest(`yehja_payment_events?transaction_id=eq.${encodeURIComponent(txId)}&event_type=eq.${encodeURIComponent(eventType)}&payload_hash=eq.${encodeURIComponent(hash)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ processing_status: processingStatus, processed_at: new Date().toISOString() }),
+    headers: { Prefer: 'return=minimal' },
+  }).catch(() => null)
+}
+
+async function rpcPaymentSetStatus(txId: string, expected: string[], next: string, failureCode: string | null, safeMsg: string | null): Promise<{ ok: boolean; unexpected?: boolean }> {
+  const res = await rest('rpc/yehja_payment_set_status', {
+    method: 'POST',
+    body: JSON.stringify({ p_transaction_id: txId, p_expected_statuses: expected, p_new_status: next, p_failure_code: failureCode, p_safe_message: safeMsg }),
+  })
+  if (res.ok) return { ok: true }
+  const text = await res.text().catch(() => '')
+  let code = ''
+  try { code = String((JSON.parse(text) as Record<string, unknown>)?.code ?? '') } catch { /* keep '' */ }
+  return { ok: false, unexpected: code === 'P0032' }
+}
+
+async function rpcFinalizeOrder(orderId: string, providerKey: string, txId: string, providerRef: string | null): Promise<{ ok: boolean; already: boolean }> {
+  const res = await rest('rpc/yehja_payment_finalize_order', {
+    method: 'POST',
+    body: JSON.stringify({ p_order_id: orderId, p_provider_key: providerKey, p_transaction_id: txId, p_provider_ref: providerRef }),
+  })
+  if (!res.ok) { await res.text().catch(() => ''); return { ok: false, already: false } }
+  const parsed = await res.json().catch(() => ({} as Record<string, unknown>))
+  return { ok: true, already: parsed?.already === true }
+}
+
+async function getPaymentTxByMerchantReference(providerKey: string, merchantReference: string): Promise<PaymentTxRow | null> {
+  const res = await rest(`yehja_payment_transactions?select=*&provider_key=eq.${encodeURIComponent(providerKey)}&merchant_reference=eq.${encodeURIComponent(merchantReference)}&limit=1`).catch(() => null)
+  if (!res?.ok) return null
+  const rows = (await res.json().catch(() => [])) as PaymentTxRow[]
+  return Array.isArray(rows) && rows[0] ? rows[0] : null
+}
+
+async function getPaymentTxById(id: string): Promise<PaymentTxRow | null> {
+  const res = await rest(`yehja_payment_transactions?select=*&id=eq.${encodeURIComponent(id)}&limit=1`).catch(() => null)
+  if (!res?.ok) return null
+  const rows = (await res.json().catch(() => [])) as PaymentTxRow[]
+  return Array.isArray(rows) && rows[0] ? rows[0] : null
+}
+
+function txSafeView(tx: PaymentTxRow) {
+  return {
+    id: tx.id, orderId: tx.order_id, provider: tx.provider_key, environment: tx.environment,
+    status: tx.status, amountToman: Number(tx.amount), providerAmountRial: Number(tx.provider_amount),
+    merchantReference: tx.merchant_reference, providerTransactionId: tx.provider_transaction_id,
+    providerReference: tx.provider_reference, failureCode: tx.failure_code,
+    safeFailureMessage: tx.safe_failure_message, callbackReceivedAt: tx.callback_received_at,
+    verifiedAt: tx.verified_at, settledAt: tx.settled_at, createdAt: tx.created_at, updatedAt: tx.updated_at,
+  }
+}
+
+function refundSafeView(rf: PaymentRefundRow) {
+  return {
+    id: rf.id, transactionId: rf.transaction_id, orderId: rf.order_id, provider: rf.provider_key,
+    status: rf.status, amountToman: Number(rf.amount), providerAmountRial: Number(rf.provider_amount),
+    refundReference: rf.refund_reference, providerReference: rf.provider_reference,
+    safeFailureMessage: rf.safe_failure_message, createdAt: rf.created_at, updatedAt: rf.updated_at,
+  }
+}
+
+const ACTIVE_TX_STATUSES = ['created', 'eligibility_pending', 'eligibility_approved', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'settlement_pending', 'refund_pending']
+
+// Public provider callback (browser redirect from the provider). The callback
+// itself is only a hint: payment is finalized exclusively after a successful
+// server-to-server verify (and settle where required), exactly once.
+async function handlePaymentCallback(req: Request): Promise<Response> {
+  const url = new URL(req.url)
+  const params = new URLSearchParams(url.search)
+  if (req.method === 'POST') {
+    const ct = req.headers.get('content-type') ?? ''
+    const text = await req.text().catch(() => '')
+    if (text) {
+      if (ct.includes('application/json')) {
+        try {
+          const j = JSON.parse(text) as Record<string, unknown>
+          if (j && typeof j === 'object') for (const [k, v] of Object.entries(j)) if (v !== undefined && v !== null) params.set(k, String(v))
+        } catch { /* fall through to form parsing */ }
+      }
+      if (!ct.includes('application/json')) {
+        try { new URLSearchParams(text).forEach((v, k) => params.set(k, v)) } catch { /* ignore */ }
+      }
+    }
+  }
+  let providerKey = params.get('provider') ?? ''
+  if (!providerKey && params.get('trackingCode')) providerKey = 'digipay'
+  const loaded = providerKey ? await loadProviderConfig(providerKey).catch(() => null) : null
+  const storefront = loaded?.cfg.storefrontUrl ?? 'https://yehja.ir'
+  const redirect = (result: string) => Response.redirect(`${storefront}/checkout/payment-result?provider=${encodeURIComponent(providerKey)}&result=${result}`, 302)
+  if (!loaded) return redirect('failed')
+  const adapter = PAYMENT_ADAPTERS[providerKey]
+  const parsed = adapter.parseCallback(params)
+  const tx = parsed.merchantReference ? await getPaymentTxByMerchantReference(providerKey, parsed.merchantReference) : null
+  if (!tx) return redirect('failed')
+  const ev = await recordPaymentEvent(tx.id, providerKey, 'callback', parsed.safeFields)
+  if (ev.duplicate) {
+    return redirect(tx.status === 'settled' || tx.status === 'verified' ? 'success' : tx.status === 'failed' || tx.status === 'cancelled' ? 'failed' : 'pending')
+  }
+  const done = (processing: string) => patchPaymentEvent(tx.id, 'callback', ev.hash, processing)
+  // Callback amount (when the provider sends one) must match the stored amount exactly.
+  if (parsed.callbackAmountRial !== null && parsed.callbackAmountRial !== Number(tx.provider_amount)) {
+    await rpcPaymentSetStatus(tx.id, ACTIVE_TX_STATUSES, 'reconciliation_required', 'CALLBACK_AMOUNT_MISMATCH', 'مبلغ callback با مبلغ ثبت‌شده مطابقت ندارد.')
+    await done('failed')
+    await audit(null, 'payment_callback_amount_mismatch', tx.id, { provider: providerKey })
+    return redirect('failed')
+  }
+  if (parsed.outcome === 'failure_hint') {
+    await rpcPaymentSetStatus(tx.id, ACTIVE_TX_STATUSES, 'failed', 'PROVIDER_FAILURE', 'پرداخت توسط ارائه‌دهنده ناموفق اعلام شد.')
+    await done('processed')
+    return redirect('failed')
+  }
+  if (parsed.outcome === 'cancel_hint') {
+    await rpcPaymentSetStatus(tx.id, ACTIVE_TX_STATUSES, 'cancelled', 'CUSTOMER_CANCELLED', 'مشتری از پرداخت منصرف شد.')
+    await done('processed')
+    return redirect('failed')
+  }
+  if (parsed.outcome !== 'success_hint') {
+    await done('failed')
+    return redirect('pending')
+  }
+  const nowIso = new Date().toISOString()
+  const mergedTx: PaymentTxRow = {
+    ...tx,
+    purchase_type: parsed.purchaseType ?? tx.purchase_type,
+    provider_transaction_id: parsed.providerTransactionId ?? tx.provider_transaction_id,
+  }
+  await rest(`yehja_payment_transactions?id=eq.${encodeURIComponent(tx.id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      callback_received_at: nowIso,
+      purchase_type: mergedTx.purchase_type,
+      provider_transaction_id: mergedTx.provider_transaction_id,
+      updated_at: nowIso,
+    }),
+    headers: { Prefer: 'return=minimal' },
+  }).catch(() => null)
+  const toCallback = await rpcPaymentSetStatus(tx.id, ['created', 'eligibility_approved', 'payment_requested', 'redirect_pending'], 'callback_received', null, null)
+  if (!toCallback.ok) {
+    return redirect(tx.status === 'verified' || tx.status === 'settled' ? 'success' : tx.status === 'failed' || tx.status === 'cancelled' ? 'failed' : 'pending')
+  }
+  await rpcPaymentSetStatus(tx.id, ['callback_received'], 'verification_pending', null, null)
+  const caps = adapter.getCapabilities()
+  const verifyRes = await adapter.verifyPayment(loaded.cfg, {
+    merchantReference: tx.merchant_reference,
+    providerTransactionId: mergedTx.provider_transaction_id,
+    providerPaymentToken: tx.provider_payment_token,
+    purchaseType: mergedTx.purchase_type,
+    expectedAmountRial: Number(tx.provider_amount),
+  })
+  if (!verifyRes.ok) {
+    if (verifyRes.uncertain) {
+      await rpcPaymentSetStatus(tx.id, ['verification_pending'], 'reconciliation_required', verifyRes.code, verifyRes.message.slice(0, 300))
+    } else {
+      await rpcPaymentSetStatus(tx.id, ['verification_pending'], 'failed', verifyRes.code, verifyRes.message.slice(0, 300))
+    }
+    await done('processed')
+    return redirect(verifyRes.uncertain ? 'pending' : 'failed')
+  }
+  await rest(`yehja_payment_transactions?id=eq.${encodeURIComponent(tx.id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      provider_transaction_id: verifyRes.data.providerTransactionId,
+      provider_reference: verifyRes.data.providerReference,
+      updated_at: new Date().toISOString(),
+    }),
+    headers: { Prefer: 'return=minimal' },
+  }).catch(() => null)
+  const toVerified = await rpcPaymentSetStatus(tx.id, ['verification_pending'], 'verified', null, null)
+  if (!toVerified.ok) { await done('failed'); return redirect('pending') }
+  if (caps.settleRequired) {
+    await rpcPaymentSetStatus(tx.id, ['verified'], 'settlement_pending', null, null)
+    const settleRes = await adapter.settlePayment(loaded.cfg, { providerPaymentToken: tx.provider_payment_token, merchantReference: tx.merchant_reference })
+    if (!settleRes.ok) {
+      await rpcPaymentSetStatus(tx.id, ['settlement_pending'], 'reconciliation_required', settleRes.code, settleRes.message.slice(0, 300))
+      await done('processed')
+      return redirect('pending')
+    }
+  }
+  const fin = await rpcFinalizeOrder(tx.order_id, providerKey, tx.id, verifyRes.data.providerReference ?? verifyRes.data.providerTransactionId)
+  if (!fin.ok) {
+    await rpcPaymentSetStatus(tx.id, caps.settleRequired ? ['settlement_pending', 'verified'] : ['verified'], 'reconciliation_required', 'ORDER_FINALIZE_FAILED', 'نهایی‌سازی سفارش پس از تأیید پرداخت ناموفق بود.')
+    await done('failed')
+    return redirect('pending')
+  }
+  if (caps.settleRequired) await rpcPaymentSetStatus(tx.id, ['settlement_pending'], 'settled', null, null)
+  await done('processed')
+  await audit(null, 'payment_finalized', tx.id, { provider: providerKey, orderId: tx.order_id, alreadyFinalized: fin.already })
+  return redirect('success')
+}
+
 
 // ---------- Resend transactional email (owner-only actions + order status hooks) ----------
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
@@ -1269,6 +1607,28 @@ const handler = async (req: Request): Promise<Response> => {
     return json({ ok: true, ...result })
   }
 
+  // پرداخت: فهرست عمومی ارائه‌دهندگان برای تسویه (فقط وضعیت‌های امن؛ بدون هیچ secret)
+  if (action === 'payment_providers_public' && req.method === 'GET') {
+    const providers = []
+    for (const def of SERVICE_PROVIDERS.filter((d) => d.kind === 'online_payment' || d.kind === 'installment')) {
+      const loaded = PAYMENT_PROVIDER_KEYS.includes(def.providerId) ? await loadProviderConfig(def.providerId).catch(() => null) : null
+      if (!loaded) {
+        providers.push({ providerId: def.providerId, titleFa: def.titleFa, kind: def.kind, implemented: false, contractStatus: 'blocked', customerAvailable: false })
+        continue
+      }
+      const view = await buildServiceView(loaded.row, def)
+      providers.push({
+        providerId: def.providerId, titleFa: def.titleFa, kind: def.kind,
+        implemented: true, contractStatus: view.contractStatus, customerAvailable: view.customerAvailable,
+      })
+    }
+    return json({ ok: true, providers })
+  }
+  // پرداخت: callback عمومی ارائه‌دهنده (فقط hint مرورگری؛ نهایی‌سازی فقط با Verify سروربه‌سرور)
+  if (action === 'payment_callback' && (req.method === 'GET' || req.method === 'POST')) {
+    return handlePaymentCallback(req)
+  }
+
   let authRes: { error?: Response; user?: { id: string }; phone?: string | null; profile?: Record<string, unknown> | null; token?: string; ownerPhoneOk?: boolean }
   try {
     authRes = await authenticate(req, cors)
@@ -1298,6 +1658,7 @@ const handler = async (req: Request): Promise<Response> => {
     'team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password', 'team_update_permissions',
     'secrets_list', 'secrets_update', 'secrets_clear',
     'services_list', 'service_patch', 'service_verify',
+    'payment_transactions_list', 'payment_reconciliation_list', 'payment_refund_create', 'payment_refund_status', 'payment_cancel', 'payment_deliver', 'service_test_ticket',
     'conversion_funnel', 'tickets_list', 'ticket_admin_reply', 'ticket_admin_close', 'assistant_plan',
   ])
   // G18: همهٔ اکشن‌هایی که به هویت تلفنی یا پروفایل خودش (ساخته‌شده با phone) وابسته‌اند؛ برای کاربر ایمیلی fail-closed.
@@ -1308,7 +1669,7 @@ const handler = async (req: Request): Promise<Response> => {
     'ticket_create', 'tickets_my', 'ticket_reply', 'ticket_close',
     'cart_sync', 'cart_clear', 'cart_my',
     'profile_update', 'profile_sync_phone',
-    'my_orders', 'place_order', 'coupon_check',
+    'my_orders', 'place_order', 'coupon_check', 'payment_create', 'payment_status_my',
   ])
   if (PHONE_REQUIRED_ACTIONS.has(action) && (!phoneVerified || !profile)) return phoneRequired()
   // G18: کاربر احرازشدهٔ بدون پروفایل (ایمیلیِ بدون self-service) — سطح دسترسی او همین‌جا تمام می‌شود:
@@ -2760,6 +3121,8 @@ const handler = async (req: Request): Promise<Response> => {
       if (enabledIn !== undefined && typeof enabledIn !== 'boolean') return json({ error: 'invalid enabled' }, 400)
       const commercialIn = cleanStr(body?.commercialStatus, 30)
       if (commercialIn !== undefined && commercialIn !== '' && !SERVICE_COMMERCIAL_VALUES.has(commercialIn)) return json({ error: 'invalid commercialStatus' }, 400)
+      const customerVisibleIn = body?.customerVisible
+      if (customerVisibleIn !== undefined && typeof customerVisibleIn !== 'boolean') return json({ error: 'invalid customerVisible' }, 400)
       const rows = await loadServiceRows()
       const row = rows.find((r) => r.provider_id === providerId) ?? defaultServiceRow(def)
       const nextMode = modeIn ? modeIn : row.mode
@@ -2790,12 +3153,21 @@ const handler = async (req: Request): Promise<Response> => {
         if (wasFailed) lastErrorSummary = null // بازیابی از failed؛ خطای mode_changed در همان درخواست حفظ می‌شود
       }
       if (verificationStatus === 'config_checked' && (!nextEnabled || !configuredNow)) verificationStatus = 'unverified'
+      const nextCustomerVisible = typeof customerVisibleIn === 'boolean' ? customerVisibleIn : row.customer_visible === true
+      const cleanedConfig = body?.configData !== undefined ? cleanServiceConfigData(def, body.configData) : null
+      const contractConfirmedIn = cleanedConfig && typeof cleanedConfig.contractConfirmed === 'boolean' ? cleanedConfig.contractConfirmed : null
+      const baseContract = PAYMENT_CONTRACT_BASE[providerId]
+      const nextContractStatus = baseContract === 'verified' ? 'verified' : (contractConfirmedIn === true ? 'verified' : (contractConfirmedIn === false ? 'blocked' : (row.contract_status ?? 'pending')))
+      const nextContractConfirmedAt = contractConfirmedIn === true ? new Date().toISOString() : (contractConfirmedIn === false ? null : (row.contract_confirmed_at ?? null))
+      const nextIpWhitelisted = cleanedConfig && typeof cleanedConfig.ipWhitelisted === 'boolean' ? cleanedConfig.ipWhitelisted : row.ip_whitelisted === true
       const next: Record<string, unknown> = {
         provider_id: providerId, kind: def.kind, mode: nextMode, enabled: nextEnabled,
+        customer_visible: nextCustomerVisible, contract_status: nextContractStatus,
+        contract_confirmed_at: nextContractConfirmedAt, ip_whitelisted: nextIpWhitelisted,
         commercial_status: nextCommercial, verification_status: verificationStatus,
         verification_mode: verificationMode, last_verified_at: lastVerifiedAt,
         last_verification_result: lastVerificationResult, last_error_summary: lastErrorSummary,
-        config_data: body?.configData !== undefined ? cleanServiceConfigData(def, body.configData) : (row.config_data ?? {}),
+        config_data: cleanedConfig ?? (row.config_data ?? {}),
         updated_by: String(profile?.name ?? profile?.first_name ?? user.id).slice(0, 120),
         updated_at: new Date().toISOString(),
       }
@@ -2818,6 +3190,30 @@ const handler = async (req: Request): Promise<Response> => {
       const existing = rows.find((r) => r.provider_id === providerId)
       if (!existing) return json({ error: 'service not configured yet' }, 409)
       if (existing.mode !== expectedMode) return json({ error: 'mode mismatch: sandbox verification cannot verify live (or vice versa)', code: 'MODE_MISMATCH' }, 409)
+      // Operational verification can only be promoted by real settled/verified
+      // payment evidence in the same environment — never by configuration alone.
+      const evidenceRes = await rest('yehja_payment_transactions?select=id&provider_key=eq.' + encodeURIComponent(providerId) + '&environment=eq.' + encodeURIComponent(expectedMode) + '&status=in.(verified,settled)&verified_at=not.is.null&limit=1').catch(() => null)
+      if (evidenceRes?.ok) {
+        const evidence = (await evidenceRes.json().catch(() => [])) as unknown[]
+        if (Array.isArray(evidence) && evidence.length > 0) {
+          const nowIso = new Date().toISOString()
+          const res = await upsertServiceConfig({
+            provider_id: providerId, kind: def.kind, mode: existing.mode, enabled: existing.enabled,
+            commercial_status: existing.commercial_status, customer_visible: existing.customer_visible === true,
+            contract_status: existing.contract_status ?? 'pending', contract_confirmed_at: existing.contract_confirmed_at ?? null,
+            ip_whitelisted: existing.ip_whitelisted === true,
+            verification_status: expectedMode === 'live' ? 'live_verified' : 'sandbox_verified', verification_mode: expectedMode,
+            last_verified_at: nowIso, last_verification_result: 'operationally_verified_by_transaction', last_error_summary: null,
+            config_data: existing.config_data ?? {}, updated_by: String(profile?.name ?? profile?.first_name ?? user.id).slice(0, 120),
+            updated_at: nowIso,
+          })
+          if (!res.ok) return json({ error: 'service config write failed' }, 502)
+          await audit(profile, 'service_verify', providerId, { expectedMode, verificationStatus: expectedMode === 'live' ? 'live_verified' : 'sandbox_verified', evidence: 'settled_transaction' })
+          const savedRows = (await res.json().catch(() => [])) as ServiceConfigRow[]
+          const saved = savedRows[0]?.provider_id === providerId ? savedRows[0] : ({ ...existing, verification_status: expectedMode === 'live' ? 'live_verified' : 'sandbox_verified', verification_mode: expectedMode, last_verified_at: nowIso, last_verification_result: 'operationally_verified_by_transaction', last_error_summary: null, updated_at: nowIso } as ServiceConfigRow)
+          return json({ ok: true, verified: true, service: await buildServiceView(saved, def) })
+        }
+      }
       const presence = await serviceSecretPresence(def.secretKeys)
       const configured = serviceConfigured(def, presence)
       // Phase 1 honesty rule: no provider adapter exists yet, so this never performs a
@@ -2839,6 +3235,314 @@ const handler = async (req: Request): Promise<Response> => {
       const savedRows = (await res.json().catch(() => [])) as ServiceConfigRow[]
       const saved = savedRows[0]?.provider_id === providerId ? savedRows[0] : ({ ...existing, ...result, last_verified_at: nowIso } as ServiceConfigRow)
       return json({ ok: true, verified: false, service: await buildServiceView(saved, def) })
+    }
+
+    // ---------------- Phase 2: payment actions (customer + owner) ----------------
+    const PAYMENT_IDEM_RE = /^[A-Za-z0-9][A-Za-z0-9_:.-]{7,79}$/
+    if (action === 'payment_create' && req.method === 'POST') {
+      if (blocked) return json({ error: 'blocked', code: 'FORBIDDEN' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const providerKey = cleanStr(body?.providerId, 40) ?? ''
+      if (!PAYMENT_PROVIDER_KEYS.includes(providerKey)) return json({ error: 'ارائه‌دهنده نامعتبر است.', code: 'INVALID_PROVIDER' }, 400)
+      const adapter = PAYMENT_ADAPTERS[providerKey]
+      const idem = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
+      if (!PAYMENT_IDEM_RE.test(idem)) return json({ error: 'کلید idempotency پرداخت نامعتبر است.', code: 'INVALID_IDEMPOTENCY_KEY' }, 400)
+      const orderId = cleanStr(body?.orderId, 120) ?? ''
+      if (!orderId) return json({ error: 'شناسه سفارش الزامی است.', code: 'INVALID_ORDER_REQUEST' }, 400)
+      const loaded = await loadProviderConfig(providerKey)
+      if (!loaded) return json({ error: 'ارائه‌دهنده یافت نشد.', code: 'INVALID_PROVIDER' }, 400)
+      const { row, cfg } = loaded
+      // Hard gates before any provider call. Amounts/references always come from the
+      // stored order row below — never from the client.
+      if (row.enabled !== true) return json({ error: 'این درگاه پرداخت فعلاً فعال نیست.', code: 'PROVIDER_DISABLED' }, 409)
+      if (!loaded.contractVerified) return json({ error: 'قرارداد رسمی API این ارائه‌دهنده هنوز تأیید نشده است.', code: 'CONTRACT_NOT_VERIFIED' }, 409)
+      if (!loaded.configured) return json({ error: 'پیکربندی این درگاه کامل نیست.', code: 'PROVIDER_NOT_CONFIGURED' }, 409)
+      if (!cfg.callbackUrl) return json({ error: 'آدرس بازگشت درگاه در پنل مالک ثبت نشده است.', code: 'CALLBACK_NOT_CONFIGURED' }, 409)
+      if (row.mode !== 'live') return json({ error: 'محیط این درگاه Live نیست؛ پرداخت مشتری فقط در محیط واقعی ممکن است.', code: 'ENVIRONMENT_NOT_LIVE' }, 409)
+      if (row.commercial_status !== 'active') return json({ error: 'این پرداخت پس از تکمیل قرارداد و تنظیمات ارائه‌دهنده فعال می‌شود.', code: 'COMMERCIAL_NOT_ACTIVE' }, 409)
+      if (row.customer_visible !== true) return json({ error: 'این روش پرداخت در تسویه نمایش داده نمی‌شود.', code: 'NOT_CUSTOMER_VISIBLE' }, 409)
+      const orderRes = await rest(`yehja_orders?select=id,order_number,total_amount,status,payment_status,data&user_id=eq.${encodeURIComponent(String(profile.id))}&id=eq.${encodeURIComponent(orderId)}&limit=1`)
+      const orderRows = orderRes.ok ? (await orderRes.json().catch(() => [])) as Array<Record<string, unknown>> : []
+      const orderRow = orderRows[0]
+      if (!orderRow) return json({ error: 'سفارش یافت نشد.', code: 'ORDER_NOT_FOUND' }, 404)
+      if (String(orderRow.payment_status ?? '') === 'paid') return json({ error: 'این سفارش قبلاً پرداخت شده است.', code: 'ALREADY_PAID' }, 409)
+      const placed = placedOrderFromRow(orderRow as { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown })
+      if (!placed) return json({ error: 'دادهٔ سفارش قابل خواندن نیست؛ پرداخت ساخته نشد.', code: 'ORDER_UNREADABLE' }, 500)
+      const amountRial = tomanToRial(placed.total)
+      if (amountRial === null || amountRial <= 0) return json({ error: 'مبلغ سفارش معتبر نیست.', code: 'INVALID_AMOUNT' }, 409)
+      // Idempotency / duplicate prevention: same key returns the same transaction;
+      // an active transaction for this order+provider is reused, never duplicated.
+      const byIdemRes = await rest(`yehja_payment_transactions?select=*&idempotency_key=eq.${encodeURIComponent(idem)}&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`).catch(() => null)
+      if (byIdemRes?.ok) {
+        const byIdem = (await byIdemRes.json().catch(() => [])) as PaymentTxRow[]
+        if (Array.isArray(byIdem) && byIdem[0]) {
+          const tx = byIdem[0]
+          return json({ ok: true, deduplicated: true, transactionId: tx.id, redirectUrl: tx.redirect_url, status: tx.status, provider: providerKey })
+        }
+      }
+      const activeRes = await rest(`yehja_payment_transactions?select=*&order_id=eq.${encodeURIComponent(orderId)}&provider_key=eq.${encodeURIComponent(providerKey)}&status=in.(${ACTIVE_TX_STATUSES.join(',')})&order=created_at.desc&limit=1`).catch(() => null)
+      if (activeRes?.ok) {
+        const actives = (await activeRes.json().catch(() => [])) as PaymentTxRow[]
+        if (Array.isArray(actives) && actives[0]) {
+          const tx = actives[0]
+          return json({ ok: true, deduplicated: true, transactionId: tx.id, redirectUrl: tx.redirect_url, status: tx.status, provider: providerKey })
+        }
+      }
+      const caps = adapter.getCapabilities()
+      if (caps.eligibility) {
+        const el = await adapter.checkEligibility(cfg, amountRial)
+        if (!el.ok) return json({ error: el.message, code: el.code }, el.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
+        if (!el.data.eligible) return json({ error: 'مبلغ این سفارش برای پرداخت اقساطی این ارائه‌دهنده واجد شرایط نیست.', code: 'NOT_ELIGIBLE' }, 409)
+      }
+      const countRes = await rest(`yehja_payment_transactions?select=id&order_id=eq.${encodeURIComponent(orderId)}&provider_key=eq.${encodeURIComponent(providerKey)}&limit=20`).catch(() => null)
+      const priorCount = countRes?.ok ? ((await countRes.json().catch(() => [])) as unknown[]).length : 0
+      const merchantReference = (`yh-${placed.code}` + (priorCount > 0 ? `-${priorCount + 1}` : '')).slice(0, 90)
+      const txId = 'pay-' + crypto.randomUUID().replace(/-/g, '').slice(0, 20)
+      const insRes = await rest('yehja_payment_transactions', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: txId, order_id: orderId, user_id: String(profile.id), provider_key: providerKey,
+          environment: row.mode, status: 'created', amount: placed.total, currency: 'IRT',
+          provider_amount: amountRial, provider_currency: 'IRR', merchant_reference: merchantReference,
+          idempotency_key: idem,
+        }),
+        headers: { Prefer: 'return=representation' },
+      })
+      if (!insRes.ok) {
+        const again = await rest(`yehja_payment_transactions?select=*&idempotency_key=eq.${encodeURIComponent(idem)}&limit=1`).catch(() => null)
+        if (again?.ok) {
+          const rows2 = (await again.json().catch(() => [])) as PaymentTxRow[]
+          if (rows2[0]) return json({ ok: true, deduplicated: true, transactionId: rows2[0].id, redirectUrl: rows2[0].redirect_url, status: rows2[0].status, provider: providerKey })
+        }
+        return json({ error: 'ساخت تراکنش پرداخت ناموفق بود.', code: 'TX_CREATE_FAILED' }, 502)
+      }
+      if (caps.eligibility) {
+        await rpcPaymentSetStatus(txId, ['created'], 'eligibility_pending', null, null)
+        await rpcPaymentSetStatus(txId, ['eligibility_pending'], 'eligibility_approved', null, null)
+      }
+      const toRequested = await rpcPaymentSetStatus(txId, caps.eligibility ? ['eligibility_approved'] : ['created'], 'payment_requested', null, null)
+      if (!toRequested.ok) return json({ error: 'وضعیت تراکنش پرداخت قابل به‌روزرسانی نیست.', code: 'TX_STATE_FAILED' }, 500)
+      const createRes = await adapter.createPayment(cfg, {
+        amountToman: placed.total,
+        merchantReference,
+        cellNumberFa: phone ?? '',
+        callbackUrl: buildCallbackUrl(cfg, providerKey, merchantReference),
+        customerName: String(profile.name ?? profile.first_name ?? '').slice(0, 120),
+        discountToman: placed.discount,
+        items: placed.items.map((it) => ({ code: it.id, title: it.title, qty: it.qty, unitPriceToman: it.unitPrice })),
+        address: placed.addressLine,
+      })
+      if (!createRes.ok) {
+        if (createRes.uncertain) {
+          await rpcPaymentSetStatus(txId, ['payment_requested'], 'reconciliation_required', 'PAYMENT_CREATE_UNCERTAIN', 'نتیجهٔ ساخت پرداخت نزد ارائه‌دهنده نامشخص است؛ پرداخت تکراری ساخته نشد.')
+          return json({ error: 'نتیجهٔ ساخت پرداخت نامشخص است؛ سفارش پرداخت‌شده تلقی نمی‌شود و نیازمند بررسی است.', code: 'PAYMENT_CREATE_UNCERTAIN', transactionId: txId }, 502)
+        }
+        await rpcPaymentSetStatus(txId, ['payment_requested'], 'failed', createRes.code, createRes.message.slice(0, 300))
+        return json({ error: createRes.message, code: createRes.code, transactionId: txId }, createRes.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
+      }
+      await rest(`yehja_payment_transactions?id=eq.${encodeURIComponent(txId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          provider_payment_token: createRes.data.providerPaymentToken,
+          provider_transaction_id: createRes.data.providerTransactionId,
+          redirect_url: createRes.data.redirectUrl,
+          updated_at: new Date().toISOString(),
+        }),
+        headers: { Prefer: 'return=minimal' },
+      })
+      await rpcPaymentSetStatus(txId, ['payment_requested'], 'redirect_pending', null, null)
+      await audit(profile, 'payment_created', txId, { provider: providerKey, orderId, amountToman: placed.total })
+      return json({ ok: true, transactionId: txId, redirectUrl: createRes.data.redirectUrl, provider: providerKey })
+    }
+    if (action === 'payment_status_my' && req.method === 'GET') {
+      const txId = cleanStr(url.searchParams.get('transactionId'), 120) ?? ''
+      if (!txId) return json({ error: 'شناسه تراکنش الزامی است.', code: 'INVALID_REQUEST' }, 400)
+      const res = await rest(`yehja_payment_transactions?select=*&id=eq.${encodeURIComponent(txId)}&user_id=eq.${encodeURIComponent(String(profile.id))}&limit=1`)
+      const rows = res.ok ? (await res.json().catch(() => [])) as PaymentTxRow[] : []
+      if (!rows[0]) return json({ error: 'تراکنش یافت نشد.', code: 'TX_NOT_FOUND' }, 404)
+      return json({ ok: true, transaction: txSafeView(rows[0]) })
+    }
+    if (action === 'payment_transactions_list' && req.method === 'GET') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const providerIn = cleanStr(url.searchParams.get('provider'), 40) ?? ''
+      const statusIn = cleanStr(url.searchParams.get('status'), 40) ?? ''
+      let path = 'yehja_payment_transactions?select=*&order=created_at.desc&limit=50'
+      if (PAYMENT_PROVIDER_KEYS.includes(providerIn)) path += '&provider_key=eq.' + encodeURIComponent(providerIn)
+      if (/^[a-z_]+$/.test(statusIn)) path += '&status=eq.' + encodeURIComponent(statusIn)
+      const res = await rest(path)
+      const rows = res.ok ? (await res.json().catch(() => [])) as PaymentTxRow[] : []
+      const refundsRes = await rest('yehja_payment_refunds?select=*&order=created_at.desc&limit=20').catch(() => null)
+      const refundRows = refundsRes?.ok ? (await refundsRes.json().catch(() => [])) as PaymentRefundRow[] : []
+      return json({ ok: true, transactions: (Array.isArray(rows) ? rows : []).map(txSafeView), refunds: (Array.isArray(refundRows) ? refundRows : []).map(refundSafeView) })
+    }
+    if (action === 'payment_reconciliation_list' && req.method === 'GET') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const res = await rest('yehja_payment_transactions?select=*&status=eq.reconciliation_required&order=created_at.desc&limit=50')
+      const rows = res.ok ? (await res.json().catch(() => [])) as PaymentTxRow[] : []
+      return json({ ok: true, transactions: (Array.isArray(rows) ? rows : []).map(txSafeView) })
+    }
+    if (action === 'payment_refund_create' && req.method === 'POST') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const txId = cleanStr(body?.transactionId, 120) ?? ''
+      const idem = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
+      if (!txId || !PAYMENT_IDEM_RE.test(idem)) return json({ error: 'شناسه تراکنش یا کلید idempotency نامعتبر است.', code: 'INVALID_REQUEST' }, 400)
+      const tx = await getPaymentTxById(txId)
+      if (!tx) return json({ error: 'تراکنش یافت نشد.', code: 'TX_NOT_FOUND' }, 404)
+      // Idempotency first: a retry with the same key returns the original refund
+      // even though the transaction has since moved to refund_pending.
+      const byIdemRes = await rest(`yehja_payment_refunds?select=*&idempotency_key=eq.${encodeURIComponent(idem)}&limit=1`).catch(() => null)
+      if (byIdemRes?.ok) {
+        const rows = (await byIdemRes.json().catch(() => [])) as PaymentRefundRow[]
+        if (rows[0]) return json({ ok: true, deduplicated: true, refund: refundSafeView(rows[0]) })
+      }
+      if (!['verified', 'settled', 'partially_refunded'].includes(tx.status)) return json({ error: 'این تراکنش قابل عودت نیست (پرداخت نهایی نشده است).', code: 'TX_NOT_REFUNDABLE' }, 409)
+      const providerKey = tx.provider_key
+      const loaded = await loadProviderConfig(providerKey)
+      if (!loaded) return json({ error: 'ارائه‌دهنده یافت نشد.', code: 'INVALID_PROVIDER' }, 400)
+      const adapter = PAYMENT_ADAPTERS[providerKey]
+      const caps = adapter.getCapabilities()
+      const refundsRes = await rest(`yehja_payment_refunds?select=provider_amount,status&transaction_id=eq.${encodeURIComponent(txId)}&limit=50`).catch(() => null)
+      const priorRefunds = refundsRes?.ok ? (await refundsRes.json().catch(() => [])) as Array<{ provider_amount: number; status: string }> : []
+      const usedRial = (Array.isArray(priorRefunds) ? priorRefunds : []).filter((r) => ['pending', 'processing', 'succeeded'].includes(r.status)).reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
+      const remainingRial = Number(tx.provider_amount) - usedRial
+      const amountTomanIn = body?.amountToman
+      const amountToman = amountTomanIn === undefined ? Math.floor(remainingRial / 10) : (typeof amountTomanIn === 'number' ? amountTomanIn : NaN)
+      const amountRial = tomanToRial(amountToman)
+      if (amountRial === null || amountRial <= 0) return json({ error: 'مبلغ عودت نامعتبر است.', code: 'INVALID_AMOUNT' }, 400)
+      if (amountRial > remainingRial) return json({ error: 'مبلغ عودت از مانده قابل‌عودت بیشتر است.', code: 'REFUND_EXCEEDS_BALANCE' }, 409)
+      if (!caps.partialRefund && amountRial !== Number(tx.provider_amount)) {
+        return json({ error: 'عودت جزئی برای این ارائه‌دهنده پشتیبانی نمی‌شود؛ فقط عودت کامل ممکن است.', code: 'PARTIAL_REFUND_UNSUPPORTED' }, 409)
+      }
+      const refundId = 'ref-' + crypto.randomUUID().replace(/-/g, '').slice(0, 20)
+      const refundReference = (`${tx.merchant_reference}-rf${(Array.isArray(priorRefunds) ? priorRefunds.length : 0) + 1}`).slice(0, 90)
+      const insRes = await rest('yehja_payment_refunds', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: refundId, transaction_id: txId, order_id: tx.order_id, provider_key: providerKey,
+          refund_reference: refundReference, idempotency_key: idem, amount: amountToman, currency: 'IRT',
+          provider_amount: amountRial, provider_currency: 'IRR', status: 'pending',
+        }),
+        headers: { Prefer: 'return=representation' },
+      })
+      if (!insRes.ok) return json({ error: 'ثبت درخواست عودت ناموفق بود.', code: 'REFUND_CREATE_FAILED' }, 502)
+      const refundRes = await adapter.refundPayment(loaded.cfg, {
+        refundReference, amountRial, fullAmountRial: Number(tx.provider_amount),
+        merchantReference: tx.merchant_reference, providerTransactionId: tx.provider_transaction_id,
+        providerPaymentToken: tx.provider_payment_token, purchaseType: tx.purchase_type,
+      })
+      if (!refundRes.ok) {
+        if (refundRes.uncertain) {
+          await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'reconciliation_required', safe_failure_message: refundRes.message.slice(0, 300), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+          return json({ error: 'نتیجهٔ ثبت عودت نزد ارائه‌دهنده نامشخص است؛ درخواست جدید نسازید و از بخش تطبیق پیگیری کنید.', code: refundRes.code, refundId }, 502)
+        }
+        await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'failed', safe_failure_message: refundRes.message.slice(0, 300), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+        return json({ error: refundRes.message, code: refundRes.code, refundId }, refundRes.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
+      }
+      await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'processing', provider_reference: refundRes.data.providerReference, updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+      await rpcPaymentSetStatus(txId, ['verified', 'settled', 'partially_refunded'], 'refund_pending', null, null)
+      await audit(profile, 'payment_refund_created', refundId, { transactionId: txId, provider: providerKey, amountToman })
+      const savedRes = await rest(`yehja_payment_refunds?select=*&id=eq.${encodeURIComponent(refundId)}&limit=1`).catch(() => null)
+      const saved = savedRes?.ok ? ((await savedRes.json().catch(() => [])) as PaymentRefundRow[])[0] : null
+      return json({ ok: true, refund: saved ? refundSafeView(saved) : { id: refundId, status: 'processing' } })
+    }
+    if (action === 'payment_refund_status' && req.method === 'POST') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const refundId = cleanStr(body?.refundId, 120) ?? ''
+      if (!refundId) return json({ error: 'شناسه عودت الزامی است.', code: 'INVALID_REQUEST' }, 400)
+      const rfRes = await rest(`yehja_payment_refunds?select=*&id=eq.${encodeURIComponent(refundId)}&limit=1`)
+      const rfRows = rfRes.ok ? (await rfRes.json().catch(() => [])) as PaymentRefundRow[] : []
+      const refund = rfRows[0]
+      if (!refund) return json({ error: 'عودت یافت نشد.', code: 'REFUND_NOT_FOUND' }, 404)
+      const tx = await getPaymentTxById(refund.transaction_id)
+      if (!tx) return json({ error: 'تراکنش یافت نشد.', code: 'TX_NOT_FOUND' }, 404)
+      const loaded = await loadProviderConfig(refund.provider_key)
+      if (!loaded) return json({ error: 'ارائه‌دهنده یافت نشد.', code: 'INVALID_PROVIDER' }, 400)
+      const st = await PAYMENT_ADAPTERS[refund.provider_key].getRefundStatus(loaded.cfg, {
+        refundReference: refund.refund_reference, purchaseType: tx.purchase_type, providerPaymentToken: tx.provider_payment_token,
+      })
+      if (!st.ok) return json({ error: st.message, code: st.code }, st.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
+      const nextStatus = st.data.status === 'succeeded' ? 'succeeded' : st.data.status === 'failed' ? 'failed' : 'processing'
+      await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: nextStatus, provider_reference: st.data.providerReference ?? refund.provider_reference, updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+      if (nextStatus === 'succeeded') {
+        const allRes = await rest(`yehja_payment_refunds?select=provider_amount,status&transaction_id=eq.${encodeURIComponent(tx.id)}&limit=50`).catch(() => null)
+        const all = allRes?.ok ? (await allRes.json().catch(() => [])) as Array<{ provider_amount: number; status: string }> : []
+        const succeededRial = (Array.isArray(all) ? all : []).filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
+        const txNext = succeededRial >= Number(tx.provider_amount) ? 'refunded' : 'partially_refunded'
+        await rpcPaymentSetStatus(tx.id, ['verified', 'settled', 'refund_pending', 'partially_refunded'], txNext, null, null)
+      }
+      await audit(profile, 'payment_refund_status', refundId, { status: nextStatus })
+      return json({ ok: true, refundId, status: nextStatus })
+    }
+    if (action === 'payment_cancel' && req.method === 'POST') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const txId = cleanStr(body?.transactionId, 120) ?? ''
+      const tx = txId ? await getPaymentTxById(txId) : null
+      if (!tx) return json({ error: 'تراکنش یافت نشد.', code: 'TX_NOT_FOUND' }, 404)
+      const loaded = await loadProviderConfig(tx.provider_key)
+      if (!loaded) return json({ error: 'ارائه‌دهنده یافت نشد.', code: 'INVALID_PROVIDER' }, 400)
+      const adapter = PAYMENT_ADAPTERS[tx.provider_key]
+      const useRevert = tx.status === 'verified' && typeof adapter.revertPayment === 'function'
+      const res = useRevert && adapter.revertPayment
+        ? await adapter.revertPayment(loaded.cfg, { providerPaymentToken: tx.provider_payment_token, merchantReference: tx.merchant_reference })
+        : await adapter.cancelPayment(loaded.cfg, { providerPaymentToken: tx.provider_payment_token, merchantReference: tx.merchant_reference })
+      if (!res.ok) return json({ error: res.message, code: res.code }, res.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' || res.code === 'UNSUPPORTED' ? 409 : 502)
+      await rpcPaymentSetStatus(txId, ['created', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'verified'], 'cancelled', 'OWNER_CANCELLED', 'تراکنش توسط مالک لغو شد.')
+      await audit(profile, 'payment_cancelled', txId, { provider: tx.provider_key, via: useRevert ? 'revert' : 'cancel' })
+      return json({ ok: true, transactionId: txId, status: 'cancelled' })
+    }
+    if (action === 'payment_deliver' && req.method === 'POST') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const txId = cleanStr(body?.transactionId, 120) ?? ''
+      const tx = txId ? await getPaymentTxById(txId) : null
+      if (!tx) return json({ error: 'تراکنش یافت نشد.', code: 'TX_NOT_FOUND' }, 404)
+      if (tx.status !== 'verified' && tx.status !== 'settled') return json({ error: 'این تراکنش هنوز پرداخت نهایی نشده است.', code: 'TX_NOT_VERIFIED' }, 409)
+      const loaded = await loadProviderConfig(tx.provider_key)
+      const adapter: PaymentProvider | undefined = loaded ? PAYMENT_ADAPTERS[tx.provider_key] : undefined
+      if (!loaded || !adapter || typeof adapter.deliverPayment !== 'function') {
+        return json({ error: 'ثبت تحویل برای این ارائه‌دهنده پشتیبانی نمی‌شود.', code: 'UNSUPPORTED' }, 409)
+      }
+      const orderRes = await rest(`yehja_orders?select=id,order_number,total_amount,status,payment_status,data&id=eq.${encodeURIComponent(tx.order_id)}&limit=1`).catch(() => null)
+      const orderRows = orderRes?.ok ? (await orderRes.json().catch(() => [])) as Array<Record<string, unknown>> : []
+      const placed = orderRows[0] ? placedOrderFromRow(orderRows[0] as { id: string; order_number?: string | null; total_amount?: number | null; status?: string | null; payment_status?: string | null; created_at?: string | null; data?: unknown }) : null
+      if (!placed || !tx.provider_transaction_id) return json({ error: 'دادهٔ لازم برای ثبت تحویل موجود نیست.', code: 'DELIVERY_DATA_MISSING' }, 409)
+      const res = await adapter.deliverPayment(loaded.cfg, {
+        providerTransactionId: tx.provider_transaction_id,
+        purchaseType: tx.purchase_type,
+        invoiceNumber: placed.code,
+        products: placed.items.map((it) => it.title),
+        deliveryDateMs: Date.now(),
+      })
+      if (!res.ok) return json({ error: res.message, code: res.code }, res.uncertain ? 502 : 409)
+      await recordPaymentEvent(tx.id, tx.provider_key, 'delivery', { invoiceNumber: placed.code, itemCount: placed.items.length })
+      await audit(profile, 'payment_delivered', txId, { provider: tx.provider_key })
+      return json({ ok: true, transactionId: txId })
+    }
+    if (action === 'service_test_ticket' && req.method === 'POST') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const providerKey = cleanStr(body?.providerId, 40) ?? ''
+      if (!PAYMENT_PROVIDER_KEYS.includes(providerKey)) return json({ error: 'ارائه‌دهنده نامعتبر است.', code: 'INVALID_PROVIDER' }, 400)
+      const loaded = await loadProviderConfig(providerKey)
+      if (!loaded) return json({ error: 'ارائه‌دهنده یافت نشد.', code: 'INVALID_PROVIDER' }, 400)
+      if (loaded.row.mode !== 'sandbox') return json({ error: 'تیکت تست فقط در محیط Sandbox ساخته می‌شود.', code: 'ENVIRONMENT_NOT_SANDBOX' }, 409)
+      if (!loaded.contractVerified) return json({ error: 'قرارداد رسمی API این ارائه‌دهنده هنوز تأیید نشده است؛ تستی ساخته نمی‌شود.', code: 'CONTRACT_NOT_VERIFIED' }, 409)
+      if (!loaded.configured) return json({ error: 'پیکربندی این درگاه کامل نیست.', code: 'PROVIDER_NOT_CONFIGURED' }, 409)
+      if (!loaded.cfg.callbackUrl) return json({ error: 'آدرس بازگشت درگاه ثبت نشده است.', code: 'CALLBACK_NOT_CONFIGURED' }, 409)
+      const merchantReference = ('yh-test-' + Date.now().toString(36)).slice(0, 90)
+      const res = await PAYMENT_ADAPTERS[providerKey].createPayment(loaded.cfg, {
+        amountToman: 1000,
+        merchantReference,
+        cellNumberFa: phone ?? '',
+        callbackUrl: buildCallbackUrl(loaded.cfg, providerKey, merchantReference),
+        customerName: String(profile.name ?? profile.first_name ?? '').slice(0, 120),
+      })
+      if (!res.ok) return json({ error: res.message, code: res.code }, res.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
+      await audit(profile, 'service_test_ticket', providerKey, { sandbox: true })
+      return json({ ok: true, sandbox: true, redirectUrl: res.data.redirectUrl, note: 'تیکت تست Sandbox ساخته شد؛ هیچ سفارشی ثبت نشده و مبلغی کسر نمی‌شود مگر اینکه در صفحهٔ ارائه‌دهنده پرداخت انجام شود.' })
     }
 
     // ---------------- owner only: قیف خرید و نرخ تبدیل (۳۰/۷ روز اخیر) ----------------

@@ -13,7 +13,7 @@ import {
   finishOrderAttemptAmbiguous, finishOrderAttemptDefinitiveFailure, restoreOrderAttempt,
   type OrderKeyInfo,
 } from '../lib/idempotency'
-import { couponCheckRemote } from '../lib/storefrontApi'
+import { couponCheckRemote, fetchPaymentProvidersPublic, createPaymentRedirect, type PublicPaymentProvider } from '../lib/storefrontApi'
 import { useStoreInfo } from '../lib/useStoreInfo'
 import { ADMIN_API_URL } from '../lib/env'
 import { computeShipping, findShippingMethod, getStoreInfo, parseShippingMethod, type StoreInfo, type ShippingMethodInfo } from '../lib/storeInfo'
@@ -25,8 +25,15 @@ import type { Address } from '../types'
 export default function Checkout() {
   const {
     currentUser, cart, products, completeOrder, saveAddresses,
-    gateways, toast,
+    toast,
   } = useApp()
+  const [payProvider, setPayProvider] = useState<string>('cod')
+  const [publicProviders, setPublicProviders] = useState<PublicPaymentProvider[] | null>(null)
+  useEffect(() => {
+    let alive = true
+    void fetchPaymentProvidersPublic().then((r) => { if (alive && r.ok) setPublicProviders(r.providers) })
+    return () => { alive = false }
+  }, [])
   const navigate = useNavigate()
 
   const [selectedAddressId, setSelectedAddressId] = useState<string>('')
@@ -365,8 +372,22 @@ export default function Checkout() {
         if (fin.info) setKeyInfo(fin.info)
         if (cls.deduplicated) {
           toast(`این سفارش پیش‌تر ثبت شده بود (کد ${res.order.code})؛ سفارش تکراری ثبت نشد.`)
-        } else {
+        } else if (payProvider === 'cod') {
           toast(`سفارش ${res.order.code} ثبت شد؛ مبلغ نهایی ${formatToman(res.order.total)} — پرداخت درب محل هنگام تحویل.`)
+        }
+        if (payProvider !== 'cod') {
+          // سفارش قطعی ثبت شده؛ حالا پرداخت امن سروربه‌سرور ساخته و مشتری به درگاه هدایت می‌شود.
+          // شکست این مرحله سفارش را پرداخت‌شده نمی‌کند؛ سفارش unpaid می‌ماند و قابل پیگیری است.
+          try {
+            const pay = await createPaymentRedirect({ providerId: payProvider, orderId: res.order.id, idempotencyKey: 'pay-' + crypto.randomUUID() })
+            if (pay.ok && pay.redirectUrl) {
+              window.location.assign(pay.redirectUrl)
+              return
+            }
+            toast(pay.ok ? 'سفارش ثبت شد اما لینک پرداخت دریافت نشد؛ از بخش سفارش‌های حساب پیگیری کنید.' : pay.error, 'warn')
+          } catch {
+            toast('سفارش ثبت شد اما اتصال به درگاه ناموفق بود؛ سفارش پرداخت‌نشده باقی ماند.', 'warn')
+          }
         }
         navigate('/account?tab=orders')
         return
@@ -531,7 +552,7 @@ export default function Checkout() {
             <div className="mt-2 space-y-2">
               {/* تنها روش پرداختِ فعال: درب محل. پرداخت آنلاین و کیف پول تا اتصال و راست‌آزمایی واقعیِ درگاه غیرفعال‌اند. */}
               <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-saffron-500 bg-saffron-400/10 p-3 ring-2 ring-saffron-400/40 transition">
-                <input type="radio" name="pay" className="accent-emerald-700" checked readOnly />
+                <input type="radio" name="pay" className="accent-emerald-700" checked={payProvider === 'cod'} onChange={() => setPayProvider('cod')} />
                 <Banknote size={22} className="text-brand-800" />
                 <span className="flex-1">
                   <span className="block text-[11.5px] font-black text-brand-950">پرداخت درب محل (نقدی هنگام تحویل)</span>
@@ -546,16 +567,40 @@ export default function Checkout() {
                   <span className="text-[9.5px] text-brand-800/60">راست‌آزمایی پرداخت کیف پول هنوز سمت سرور پیاده نشده است.</span>
                 </span>
               </label>
-              {gateways.map((g) => (
-                <label key={g.id} className="flex cursor-not-allowed items-center gap-3 rounded-2xl border border-brand-900/12 p-3 opacity-60" aria-disabled="true">
-                  <input type="radio" name="pay" className="accent-emerald-700" checked={false} disabled />
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-900 text-[15px]">{g.kind === 'zarinpal' ? '🟡' : g.kind === 'digipay' ? '🔴' : g.kind === 'snappay' ? '🟣' : g.kind === 'torobpay' ? '🔵' : '🧪'}</span>
-                  <span className="flex-1">
-                    <span className="block text-[11.5px] font-black text-brand-950">{g.name} <span className="mr-1 rounded-full bg-brand-100 px-2 py-0.5 text-[8.5px] font-black text-brand-800">فعلاً در دسترس نیست</span></span>
-                    <span className="text-[9px] text-brand-800/55">پرداخت آنلاین تا راه‌اندازی و راست‌آزماییِ واقعیِ درگاه غیرفعال است.</span>
-                  </span>
-                </label>
-              ))}
+              {(publicProviders ?? [
+                { providerId: 'digipay', titleFa: 'دیجی‌پی', kind: 'installment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+                { providerId: 'snappay', titleFa: 'اسنپ‌پی', kind: 'installment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+                { providerId: 'torobpay', titleFa: 'ترب‌پی', kind: 'installment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+                { providerId: 'zibal', titleFa: 'زیبال', kind: 'online_payment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+                { providerId: 'zarinpal', titleFa: 'زرین‌پال', kind: 'online_payment', implemented: false, contractStatus: 'blocked', customerAvailable: false },
+              ]).map((g) => {
+                const emoji = g.providerId === 'digipay' ? '🔴' : g.providerId === 'snappay' ? '🟣' : g.providerId === 'torobpay' ? '🔵' : g.providerId === 'zarinpal' ? '🟡' : '🟢'
+                const condCopy = g.kind === 'installment' && g.providerId !== 'digipay'
+                  ? 'فعال‌سازی خرید اقساطی پس از تکمیل قرارداد و تنظیمات ارائه‌دهنده.'
+                  : 'اتصال درگاه پرداخت پس از تکمیل تنظیمات فعال می‌شود.'
+                if (g.customerAvailable) {
+                  return (
+                    <label key={g.providerId} className={payProvider === g.providerId ? 'flex cursor-pointer items-center gap-3 rounded-2xl border border-saffron-500 bg-saffron-400/10 p-3 ring-2 ring-saffron-400/40 transition' : 'flex cursor-pointer items-center gap-3 rounded-2xl border border-brand-900/12 bg-white p-3 transition hover:border-saffron-500/60'}>
+                      <input type="radio" name="pay" className="accent-emerald-700" checked={payProvider === g.providerId} onChange={() => setPayProvider(g.providerId)} />
+                      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-900 text-[15px]">{emoji}</span>
+                      <span className="flex-1">
+                        <span className="block text-[11.5px] font-black text-brand-950">{g.titleFa}</span>
+                        <span className="text-[9.5px] text-brand-800/60">پرداخت امن از طریق درگاه {g.titleFa}؛ نتیجه پس از بازگشت از درگاه و تأیید سرور ثبت می‌شود.</span>
+                      </span>
+                    </label>
+                  )
+                }
+                return (
+                  <label key={g.providerId} className="flex cursor-not-allowed items-center gap-3 rounded-2xl border border-brand-900/12 p-3 opacity-60" aria-disabled="true">
+                    <input type="radio" name="pay" className="accent-emerald-700" checked={false} disabled />
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-900 text-[15px]">{emoji}</span>
+                    <span className="flex-1">
+                      <span className="block text-[11.5px] font-black text-brand-950">{g.titleFa} <span className="mr-1 rounded-full bg-brand-100 px-2 py-0.5 text-[8.5px] font-black text-brand-800">فعلاً در دسترس نیست</span></span>
+                      <span className="text-[9px] text-brand-800/55">{condCopy}</span>
+                    </span>
+                  </label>
+                )
+              })}
             </div>
             <textarea value={note} onChange={(e) => setNote(e.target.value)} disabled={awaitingAttempt} rows={2} placeholder="یادداشت برای فروشگاه (اختیاری) — مثلاً ساعت تحویل…"
               className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-3 text-[11px] leading-6 outline-none focus:border-saffron-500 disabled:opacity-50" />

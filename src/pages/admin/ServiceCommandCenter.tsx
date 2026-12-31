@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, X, RefreshCw, ShieldAlert, KeyRound, ScrollText, FlaskConical, Save, Loader2 } from 'lucide-react'
+import { Check, X, RefreshCw, ShieldAlert, KeyRound, ScrollText, FlaskConical, Save, Loader2, CreditCard, AlertTriangle, RotateCcw, Ban, Truck } from 'lucide-react'
 import {
-  servicesApi,
+  servicesApi, paymentsAdminApi,
   type ServiceConfigView, type ServiceMode, type ServiceCommercialStatus,
+  type PaymentTxView, type PaymentRefundView,
 } from '../../lib/adminApi'
 import { useApp } from '../../store/AppContext'
 import { cx, shamsiTime } from '../../lib/format'
-import { verificationLabelFa, commercialLabelFa, servicePrerequisites } from '../../lib/serviceStatus'
+import { verificationLabelFa, commercialLabelFa, servicePrerequisites, paymentCheckoutPrerequisites } from '../../lib/serviceStatus'
 
 const fieldCls = 'h-10 w-full rounded-xl border border-brand-900/15 bg-cream px-3 text-[11px] outline-none focus:border-saffron-500'
 const cardCls = 'rounded-3xl border border-brand-900/10 bg-white p-5 shadow-sm'
@@ -15,9 +16,25 @@ type FieldDef = { key: string; label: string; type: 'text' | 'number' | 'bool' }
 const FIELD_DEFS: Record<string, FieldDef[]> = {
   zibal: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
   zarinpal: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
-  snappay: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
-  digipay: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
-  torobpay: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
+  snappay: [
+    { key: 'endpoint', label: 'آدرس پایه API', type: 'text' },
+    { key: 'callbackUrl', label: 'آدرس بازگشت (Callback URL)', type: 'text' },
+    { key: 'storefrontUrl', label: 'آدرس فروشگاه برای بازگشت مشتری', type: 'text' },
+    { key: 'contractConfirmed', label: 'قرارداد رسمی API پرتال را خوانده و تأیید می‌کنم', type: 'bool' },
+    { key: 'ipWhitelisted', label: 'IP خروجی سرور توسط اسنپ‌پی whitelist شده است', type: 'bool' },
+  ],
+  digipay: [
+    { key: 'endpoint', label: 'آدرس پایه API (خالی = پیش‌فرض Live رسمی)', type: 'text' },
+    { key: 'callbackUrl', label: 'آدرس بازگشت (Callback URL)', type: 'text' },
+    { key: 'storefrontUrl', label: 'آدرس فروشگاه برای بازگشت مشتری', type: 'text' },
+  ],
+  torobpay: [
+    { key: 'endpoint', label: 'آدرس پایه API', type: 'text' },
+    { key: 'callbackUrl', label: 'آدرس بازگشت (Callback URL)', type: 'text' },
+    { key: 'storefrontUrl', label: 'آدرس فروشگاه برای بازگشت مشتری', type: 'text' },
+    { key: 'contractConfirmed', label: 'قرارداد رسمی API را دریافت و تأیید می‌کنم', type: 'bool' },
+    { key: 'ipWhitelisted', label: 'IP خروجی سرور توسط ترب‌پی whitelist شده است', type: 'bool' },
+  ],
   wallet: [{ key: 'maxChargeToman', label: 'حداکثر مبلغ هر شارژ (تومان، خالی = بدون سقف)', type: 'number' }],
   phone_sms: [
     { key: 'template', label: 'قالب پیامک (Template)', type: 'text' },
@@ -41,9 +58,9 @@ const FIELD_DEFS: Record<string, FieldDef[]> = {
 const SETUP_HINTS: Record<string, string> = {
   zibal: '۱) قرارداد و پذیرندگی زیبال را فعال کنید. ۲) کد پذیرنده (ZIBAL_MERCHANT) و کال‌بک را فقط در بخش «تنظیمات ← کلیدها» ثبت کنید. ۳) سرویس را فعال، محیط را انتخاب و وضعیت پیکربندی را بررسی کنید. اتصال واقعی پرداخت در مرحلهٔ بعد پیاده‌سازی می‌شود و تا آن زمان پرداخت آنلاین در دسترس مشتری نیست.',
   zarinpal: '۱) قرارداد زرین‌پال را فعال کنید. ۲) Merchant ID را فقط در بخش تنظیمات ← کلیدها ثبت کنید. ۳) سرویس را فعال و محیط را انتخاب کنید. درگاه زرین‌پال در این مرحله زیرساخت پیکربندی است و پرداخت واقعی تا پیاده‌سازی اتصال در دسترس نیست.',
-  snappay: '۱) قرارداد اسنپ‌پی را تکمیل کنید. ۲) Client ID و Secret را فقط در بخش تنظیمات ← کلیدها ثبت کنید. ۳) وضعیت تجاری را پس از امضای قرارداد «فعال» کنید. تا پیاده‌سازی اتصال، خرید اقساطی اسنپ‌پی در دسترس مشتری نیست.',
-  digipay: '۱) قرارداد دیجی‌پی را تکمیل کنید. ۲) Client ID و Secret را فقط در بخش تنظیمات ← کلیدها ثبت کنید. ۳) وضعیت تجاری را پس از قرارداد «فعال» کنید. تا پیاده‌سازی اتصال، خرید اقساطی دیجی‌پی در دسترس مشتری نیست.',
-  torobpay: '۱) قرارداد ترب‌پی را تکمیل کنید. ۲) API Key ترب‌پی را فقط در بخش تنظیمات ← کلیدها ثبت کنید. ۳) وضعیت تجاری را پس از قرارداد «فعال» کنید. تا پیاده‌سازی اتصال، خرید اقساطی ترب‌پی در دسترس مشتری نیست.',
+  snappay: 'مستندات رسمی API اسنپ‌پی فقط داخل پرتال پذیرندگان منتشر می‌شود و هنوز تأیید نشده است (BLOCKED_PENDING_OFFICIAL_SPEC). ۱) پس از دریافت و مطالعه مستند رسمی پرتال، گزینهٔ «قرارداد رسمی را تأیید می‌کنم» را روشن کنید. ۲) Client ID/Secret و نام کاربری/رمز را فقط در تنظیمات ← کلیدها ثبت کنید. ۳) IP خروجی سرور باید توسط اسنپ‌پی whitelist شود. تا تأیید قرارداد هیچ فراخوانی انجام نمی‌شود و خرید اقساطی اسنپ‌پی در دسترس مشتری نیست.',
+  digipay: 'قرارداد رسمی UPG دیجی‌پی تأیید و کد کامل پیاده‌سازی شده است. ۱) نام کاربری/رمز OAuth و Client ID/Secret را فقط در تنظیمات ← کلیدها ثبت کنید. ۲) Callback URL را این‌جا ثبت کنید (برای Sandbox، Endpoint محیط تست را از دیجی‌پی بگیرید و این‌جا وارد کنید). ۳) پس از قرارداد تجاری: وضعیت تجاری «فعال»، نمایش در تسویه روشن، محیط Live. تیکت تست فقط در Sandbox ساخته می‌شود؛ Verify باید حداکثر تا ۳ دقیقه پس از پرداخت انجام شود.',
+  torobpay: 'قرارداد رسمی API ترب‌پی هنوز در دسترس/تأیید نیست (BLOCKED_PENDING_OFFICIAL_SPEC). ۱) مستند رسمی CPG و endpointها (به‌ویژه الزام یا عدم الزام Settle) را از ترب‌پی دریافت و گزینهٔ تأیید قرارداد را روشن کنید. ۲) Client ID/Secret و نام کاربری/رمز را فقط در تنظیمات ← کلیدها ثبت کنید. ۳) IP خروجی سرور باید whitelist شود. تا تأیید قرارداد هیچ فراخوانی انجام نمی‌شود و خرید اقساطی ترب‌پی در دسترس مشتری نیست.',
   wallet: 'کیف پول زیرساخت حساب را دارد؛ دفتر کل تراکنش‌ها در مرحلهٔ بعد اضافه می‌شود. تا آن زمان شارژ/پرداخت با کیف پول در دسترس مشتری نیست.',
   phone_sms: 'کلید API و قالب پیامک (yehja-otp) باید در بخش تنظیمات ← کلیدها موجود و قالب در پنل کاوه‌نگار تأیید شده باشد. این پنل فقط وضعیت پیکربندی را نشان می‌دهد و ارسال واقعی پیامک را آزمایش نمی‌کند.',
   email: 'کلید Resend و آدرس فرستنده باید در بخش تنظیمات ← کلیدها ثبت و دامنه در Resend تأیید شده باشد.',
@@ -121,7 +138,7 @@ export default function ServiceCommandCenter({ onOpenSecrets, onOpenLogs }: { on
 
   const replaceOne = (svc: ServiceConfigView) => setServices((prev) => prev.map((s) => (s.providerId === svc.providerId ? svc : s)))
 
-  const patch = async (svc: ServiceConfigView, input: { mode?: ServiceMode; enabled?: boolean; commercialStatus?: ServiceCommercialStatus; configData?: Record<string, unknown> }, note?: string) => {
+  const patch = async (svc: ServiceConfigView, input: { mode?: ServiceMode; enabled?: boolean; customerVisible?: boolean; commercialStatus?: ServiceCommercialStatus; configData?: Record<string, unknown> }, note?: string) => {
     setBusyId(svc.providerId)
     try {
       const r = await servicesApi.patch({ providerId: svc.providerId, ...input })
@@ -192,7 +209,8 @@ export default function ServiceCommandCenter({ onOpenSecrets, onOpenLogs }: { on
               {items.map((svc) => {
                 const busy = busyId === svc.providerId
                 const draft = drafts[svc.providerId] ?? {}
-                const prereqs = servicePrerequisites(svc)
+                const isPayment = svc.providerId === 'digipay' || svc.providerId === 'snappay' || svc.providerId === 'torobpay'
+                const prereqs = isPayment ? paymentCheckoutPrerequisites(svc) : servicePrerequisites(svc)
                 return (
                   <article key={svc.providerId} className={cardCls}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -205,6 +223,8 @@ export default function ServiceCommandCenter({ onOpenSecrets, onOpenLogs }: { on
                       <StatePill ok={svc.configured} text={svc.configured ? 'پیکربندی‌شده' : 'پیکربندی ناقص'} />
                       <StatePill ok={svc.verificationStatus === 'sandbox_verified' || svc.verificationStatus === 'live_verified'} text={verificationLabelFa(svc.verificationStatus)} />
                       <StatePill ok={svc.commercialStatus === 'active'} text={commercialLabelFa(svc.commercialStatus)} />
+                      {isPayment && <StatePill ok={svc.contractVerified} text={svc.contractStatus === 'verified' ? 'قرارداد رسمی تأییدشده' : 'قرارداد رسمی تأیید نشده (BLOCKED)'} />}
+                      {isPayment && <StatePill ok={svc.customerVisible} text={svc.customerVisible ? 'نمایش در تسویه: روشن' : 'نمایش در تسویه: خاموش'} />}
                     </div>
 
                     <div className="mt-3 grid gap-2 text-[10.5px] leading-6 text-brand-800/80">
@@ -241,10 +261,18 @@ export default function ServiceCommandCenter({ onOpenSecrets, onOpenLogs }: { on
                           {COMMERCIAL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select>
                       </label>
-                      <label className="flex items-end gap-2 pb-2 text-[10.5px] font-bold text-brand-900">
-                        <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={svc.enabled} disabled={busy} onChange={(e) => void patch(svc, { enabled: e.target.checked }, e.target.checked ? 'سرویس فعال شد؛ در دسترس مشتری‌شدن منوط به بقیهٔ پیش‌شرط‌هاست.' : 'سرویس متوقف شد و دیگر در دسترس مشتری نیست.')} />
-                        سرویس فعال باشد
-                      </label>
+                      <div className="space-y-2">
+                        <label className="flex items-end gap-2 text-[10.5px] font-bold text-brand-900">
+                          <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={svc.enabled} disabled={busy} onChange={(e) => void patch(svc, { enabled: e.target.checked }, e.target.checked ? 'سرویس فعال شد؛ در دسترس مشتری‌شدن منوط به بقیهٔ پیش‌شرط‌هاست.' : 'سرویس متوقف شد و دیگر در دسترس مشتری نیست.')} />
+                          سرویس فعال باشد
+                        </label>
+                        {isPayment && (
+                          <label className="flex items-end gap-2 text-[10.5px] font-bold text-brand-900">
+                            <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={svc.customerVisible} disabled={busy} onChange={(e) => void patch(svc, { customerVisible: e.target.checked }, e.target.checked ? 'نمایش در تسویه روشن شد؛ در دسترس مشتری‌شدن منوط به بقیهٔ پیش‌شرط‌هاست.' : 'نمایش در تسویه خاموش شد.')} />
+                            نمایش در تسویه مشتری
+                          </label>
+                        )}
+                      </div>
                     </div>
 
                     {(FIELD_DEFS[svc.providerId] ?? []).length > 0 && (
@@ -267,8 +295,29 @@ export default function ServiceCommandCenter({ onOpenSecrets, onOpenLogs }: { on
                       </div>
                     )}
 
+                    {isPayment && (
+                      <div className="mt-3 rounded-xl border border-brand-900/10 p-3">
+                        <p className="text-[10px] font-black text-brand-950">وضعیت‌های مستقل پرداخت (هرگز یک نشان «فعال» واحد)</p>
+                        <ul className="mt-1.5 grid gap-1 text-[10px]">
+                          {([
+                            { label: 'کد پیاده‌سازی شده است', ok: svc.implemented },
+                            { label: 'قرارداد رسمی API تأیید شده است', ok: svc.contractVerified },
+                            { label: 'کلیدهای ضروری پیکربندی شده است', ok: svc.configured },
+                            { label: 'پیکربندی اعتبارسنجی شده است', ok: svc.verificationStatus === 'config_checked' || svc.verificationStatus === 'sandbox_verified' || svc.verificationStatus === 'live_verified' },
+                            { label: 'تست Sandbox قبول شده است', ok: svc.verificationStatus === 'sandbox_verified' },
+                            { label: 'کلیدهای Live پیکربندی شده است (محیط Live + کلید کامل)', ok: svc.mode === 'live' && svc.configured },
+                            { label: 'تراکنش Live به‌صورت عملیاتی تأیید شده است', ok: svc.verificationStatus === 'live_verified' },
+                            { label: 'فعال‌سازی تجاری/پذیرندگی تأیید شده است', ok: svc.commercialStatus === 'active' },
+                            { label: 'تسویه مشتری فعال است', ok: svc.customerAvailable },
+                          ]).map((p) => (
+                            <li key={p.label} className="flex items-center gap-1.5">{p.ok ? <Check size={12} className="text-emerald-700" /> : <X size={12} className="text-red-500" />}<span className={p.ok ? 'text-brand-950' : 'text-brand-800/60'}>{p.label}</span></li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
                     <div className="mt-3 rounded-xl bg-cream p-3">
-                      <p className="text-[10px] font-black text-brand-950">پیش‌شرط‌های «در دسترس مشتری»</p>
+                      <p className="text-[10px] font-black text-brand-950">{isPayment ? 'پیش‌شرط‌های فعال‌شدن در تسویه' : 'پیش‌شرط‌های «در دسترس مشتری»'}</p>
                       <ul className="mt-1.5 grid gap-1 text-[10px]">
                         {prereqs.map((p) => (
                           <li key={p.label} className="flex items-center gap-1.5">{p.ok ? <Check size={12} className="text-emerald-700" /> : <X size={12} className="text-red-500" />}<span className={p.ok ? 'text-brand-950' : 'text-brand-800/60'}>{p.label}</span></li>
@@ -281,6 +330,19 @@ export default function ServiceCommandCenter({ onOpenSecrets, onOpenLogs }: { on
                         {busy ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />} بررسی وضعیت پیکربندی (بدون اتصال به ارائه‌دهنده)
                       </button>
                       <span className="text-[9px] text-brand-800/55">این بررسی اتصال واقعی پرداخت/پیامک را ثابت نمی‌کند.</span>
+                      {isPayment && svc.mode === 'sandbox' && (
+                        <button onClick={async () => {
+                          setBusyId(svc.providerId)
+                          try {
+                            const r = await servicesApi.testTicket(svc.providerId)
+                            toast(r.note)
+                            window.open(r.redirectUrl, '_blank', 'noopener')
+                          } catch (e) { toast((e as Error).message, 'warn') }
+                          finally { setBusyId(null) }
+                        }} disabled={busy} className="flex h-10 items-center gap-1.5 rounded-xl bg-brand-950 px-4 text-[10.5px] font-black text-saffron-300 disabled:opacity-60">
+                          {busy ? <Loader2 size={13} className="animate-spin" /> : <CreditCard size={13} />} ساخت تیکت تست Sandbox
+                        </button>
+                      )}
                     </div>
                   </article>
                 )
@@ -289,6 +351,125 @@ export default function ServiceCommandCenter({ onOpenSecrets, onOpenLogs }: { on
           </section>
         )
       })}
+
+      <PaymentHistorySection />
     </div>
+  )
+}
+
+const TX_STATUS_FA: Record<string, string> = {
+  created: 'ساخته‌شده', eligibility_pending: 'در انتظار بررسی واجد شرایط بودن', eligibility_approved: 'واجد شرایط',
+  payment_requested: 'در حال ساخت پرداخت', redirect_pending: 'در انتظار پرداخت مشتری', callback_received: 'بازگشت از درگاه دریافت شد',
+  verification_pending: 'در حال تأیید سروربه‌سرور', verified: 'تأییدشده', settlement_pending: 'در انتظار تسویه',
+  settled: 'تسویه و نهایی‌شده', failed: 'ناموفق', cancel_pending: 'در انتظار لغو', cancelled: 'لغوشده',
+  refund_pending: 'در انتظار عودت', partially_refunded: 'بخشی عودت‌شده', refunded: 'عودت‌شده',
+  expired: 'منقضی', reconciliation_required: 'نیازمند تطبیق',
+}
+
+function PaymentHistorySection() {
+  const { toast } = useApp()
+  const [txs, setTxs] = useState<PaymentTxView[]>([])
+  const [refunds, setRefunds] = useState<PaymentRefundView[]>([])
+  const [recon, setRecon] = useState<PaymentTxView[]>([])
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [busyId, setBusyId] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setState('loading')
+    try {
+      const [a, b] = await Promise.all([paymentsAdminApi.transactions(), paymentsAdminApi.reconciliation()])
+      setTxs(a.transactions); setRefunds(a.refunds); setRecon(b.transactions)
+      setState('ready')
+    } catch { setState('error') }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusyId(key)
+    try { await fn() } catch (e) { toast((e as Error).message, 'warn') }
+    finally { setBusyId(null); void load() }
+  }
+
+  const refundFor = (tx: PaymentTxView) => {
+    const raw = window.prompt('مبلغ عودت (تومان) — خالی = کل مبلغ قابل‌عودت:', '')
+    const amountToman = raw && raw.trim() ? Number(raw.replace(/[,،\s]/g, '')) : undefined
+    if (amountToman !== undefined && (!Number.isFinite(amountToman) || amountToman <= 0)) { toast('مبلغ عودت نامعتبر است.', 'warn'); return }
+    void run('refund:' + tx.id, async () => {
+      const r = await paymentsAdminApi.refundCreate(tx.id, 'rf-' + tx.id + '-' + Date.now().toString(36), amountToman)
+      toast('درخواست عودت ثبت شد (وضعیت: ' + r.refund.status + ')؛ نهایی‌شدن آن با استعلام از ارائه‌دهنده مشخص می‌شود.')
+    })
+  }
+
+  const txTable = (rows: PaymentTxView[], emptyText: string) => (
+    <div className="overflow-x-auto rounded-3xl border border-brand-900/10 bg-white shadow-sm">
+      <table className="w-full text-right text-[9.5px]">
+        <thead className="bg-cream text-[8px] uppercase text-brand-800/55"><tr><th className="px-3 py-2">زمان</th><th className="px-3 py-2">ارائه‌دهنده</th><th className="px-3 py-2">مرجع پذیرنده</th><th className="px-3 py-2">مبلغ (تومان / ریال)</th><th className="px-3 py-2">وضعیت</th><th className="px-3 py-2">عملیات مالک</th></tr></thead>
+        <tbody className="divide-y divide-brand-900/5">
+          {rows.map((tx) => (
+            <tr key={tx.id}>
+              <td className="whitespace-nowrap px-3 py-2 text-[8.5px] text-brand-800/60">{fmtTime(tx.createdAt)}</td>
+              <td className="px-3 py-2 font-black">{tx.provider} <span className="font-mono text-[8px] text-brand-800/50" dir="ltr">{tx.environment}</span></td>
+              <td className="max-w-44 truncate px-3 py-2 font-mono text-[8.5px]" dir="ltr" title={tx.merchantReference}>{tx.merchantReference}</td>
+              <td className="whitespace-nowrap px-3 py-2">{tx.amountToman.toLocaleString('en-US')} / {tx.providerAmountRial.toLocaleString('en-US')}</td>
+              <td className="px-3 py-2"><span className="rounded-full bg-cream px-2 py-0.5 text-[8.5px] font-black">{TX_STATUS_FA[tx.status] ?? tx.status}</span>{tx.safeFailureMessage ? <span className="block max-w-52 truncate text-[8px] text-red-600" title={tx.safeFailureMessage}>{tx.safeFailureMessage}</span> : null}</td>
+              <td className="whitespace-nowrap px-3 py-2">
+                <div className="flex gap-1">
+                  {(tx.status === 'verified' || tx.status === 'settled' || tx.status === 'partially_refunded') && (
+                    <button disabled={busyId === 'refund:' + tx.id} onClick={() => refundFor(tx)} className="flex items-center gap-1 rounded-lg border border-brand-900/15 px-2 py-1 text-[8.5px] font-black disabled:opacity-60"><RotateCcw size={11} /> عودت</button>
+                  )}
+                  {tx.provider === 'digipay' && tx.status === 'verified' && (
+                    <button disabled={busyId === 'deliver:' + tx.id} onClick={() => void run('deliver:' + tx.id, async () => { await paymentsAdminApi.deliver(tx.id); toast('تحویل خرید به دیجی‌پی اعلام شد.') })} className="flex items-center gap-1 rounded-lg border border-brand-900/15 px-2 py-1 text-[8.5px] font-black disabled:opacity-60"><Truck size={11} /> اعلام تحویل</button>
+                  )}
+                  {['created', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'verified'].includes(tx.status) && (
+                    <button disabled={busyId === 'cancel:' + tx.id} onClick={() => void run('cancel:' + tx.id, async () => { await paymentsAdminApi.cancel(tx.id); toast('تراکنش لغو شد.') })} className="flex items-center gap-1 rounded-lg border border-red-200 px-2 py-1 text-[8.5px] font-black text-red-700 disabled:opacity-60"><Ban size={11} /> لغو</button>
+                  )}
+                </div>
+              </td>
+            </tr>
+          ))}
+          {rows.length === 0 && <tr><td colSpan={6} className="p-5 text-center text-brand-800/55">{emptyText}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  )
+
+  return (
+    <section className="grid gap-5">
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-[12px] font-black text-brand-950"><AlertTriangle size={15} className="text-amber-600" /> موارد نیازمند تطبیق (Reconciliation)</h3>
+          <button onClick={() => void load()} className="flex h-9 items-center gap-1.5 rounded-xl border border-brand-900/15 bg-white px-3 text-[10px] font-black"><RefreshCw size={13} /> رفرش</button>
+        </div>
+        {state === 'error' ? <p className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-[11px] text-amber-900">بارگذاری تاریخچهٔ پرداخت ناموفق بود.</p> : state === 'loading' ? <p className="rounded-2xl border border-dashed border-brand-900/20 bg-white p-6 text-center text-[11px] text-brand-800/55">در حال بارگذاری…</p> : txTable(recon, 'موردی نیازمند تطبیق نیست.')}
+      </div>
+      <div>
+        <h3 className="mb-2 text-[12px] font-black text-brand-950">تراکنش‌های اخیر پرداخت</h3>
+        {state === 'ready' && txTable(txs, 'هنوز تراکنش پرداختی ثبت نشده است.')}
+      </div>
+      <div>
+        <h3 className="mb-2 text-[12px] font-black text-brand-950">عودت‌های اخیر</h3>
+        <div className="overflow-x-auto rounded-3xl border border-brand-900/10 bg-white shadow-sm">
+          <table className="w-full text-right text-[9.5px]">
+            <thead className="bg-cream text-[8px] uppercase text-brand-800/55"><tr><th className="px-3 py-2">زمان</th><th className="px-3 py-2">ارائه‌دهنده</th><th className="px-3 py-2">مبلغ (تومان)</th><th className="px-3 py-2">وضعیت</th><th className="px-3 py-2">عملیات</th></tr></thead>
+            <tbody className="divide-y divide-brand-900/5">
+              {refunds.map((rf) => (
+                <tr key={rf.id}>
+                  <td className="whitespace-nowrap px-3 py-2 text-[8.5px] text-brand-800/60">{fmtTime(rf.createdAt)}</td>
+                  <td className="px-3 py-2 font-black">{rf.provider}</td>
+                  <td className="whitespace-nowrap px-3 py-2">{rf.amountToman.toLocaleString('en-US')}</td>
+                  <td className="px-3 py-2"><span className="rounded-full bg-cream px-2 py-0.5 text-[8.5px] font-black">{rf.status}</span>{rf.safeFailureMessage ? <span className="block max-w-52 truncate text-[8px] text-red-600" title={rf.safeFailureMessage}>{rf.safeFailureMessage}</span> : null}</td>
+                  <td className="px-3 py-2">
+                    {(rf.status === 'processing' || rf.status === 'pending' || rf.status === 'reconciliation_required') && (
+                      <button disabled={busyId === 'rf:' + rf.id} onClick={() => void run('rf:' + rf.id, async () => { const r = await paymentsAdminApi.refundStatus(rf.id); toast('وضعیت عودت: ' + r.status) })} className="rounded-lg border border-brand-900/15 px-2 py-1 text-[8.5px] font-black disabled:opacity-60">استعلام از ارائه‌دهنده</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {refunds.length === 0 && <tr><td colSpan={5} className="p-5 text-center text-brand-800/55">هنوز عودی ثبت نشده است.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   )
 }

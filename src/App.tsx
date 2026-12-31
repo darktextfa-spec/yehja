@@ -15,6 +15,7 @@ import Shop from './pages/Shop'
 import Category from './pages/Category'
 import ProductDetail from './pages/ProductDetail'
 import Checkout from './pages/Checkout'
+import PaymentResult from './pages/PaymentResult'
 import Login from './pages/Login'
 import Account from './pages/Account'
 // پنل‌های مدیریت فقط وقتی لازم‌اند دانلود می‌شوند — باندل اصلی فروشگاه سبک می‌ماند
@@ -166,6 +167,7 @@ export default function App() {
                 <Route path="/shop" element={<Shop />} />
                 <Route path="/category/:slug" element={<Category />} />
                 <Route path="/product/:id" element={<ProductDetail />} />
+                <Route path="/checkout/payment-result" element={<PaymentResult />} />
                 <Route path="/checkout" element={<Checkout />} />
               </Route>
               <Route path="/login" element={<Login />} />

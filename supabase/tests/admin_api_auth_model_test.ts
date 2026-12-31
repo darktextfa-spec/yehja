@@ -552,7 +552,9 @@ Deno.test('۱۶) Phase 1: هیچ مقدار secret در هیچ پاسخ خدما
   const marker = 'TESTONLY-marker-secret-12345'
   stub.secretValues = {
     ZIBAL_MERCHANT: marker, SNAPPAY_CLIENT_ID: marker, SNAPPAY_CLIENT_SECRET: marker,
-    DIGIPAY_CLIENT_ID: marker, DIGIPAY_CLIENT_SECRET: marker, TOROBPAY_API_KEY: marker,
+    SNAPPAY_USERNAME: marker, SNAPPAY_PASSWORD: marker,
+    DIGIPAY_CLIENT_ID: marker, DIGIPAY_CLIENT_SECRET: marker, DIGIPAY_USERNAME: marker, DIGIPAY_PASSWORD: marker,
+    TOROBPAY_API_KEY: marker, TOROBPAY_CLIENT_ID: marker, TOROBPAY_CLIENT_SECRET: marker, TOROBPAY_USERNAME: marker, TOROBPAY_PASSWORD: marker,
     KAVENEGAR_API_KEY: marker, KAVENEGAR_TEMPLATE: 'yehja-otp', RESEND_API_KEY: marker,
   }
   const responses: Array<Record<string, unknown> | null> = []

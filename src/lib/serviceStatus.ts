@@ -47,3 +47,33 @@ export function servicePrerequisites(s: ServiceStatusLike): ServicePrerequisite[
     { key: 'live_verified', label: 'تأیید عملیاتی Live ثبت شده است', ok: s.verificationStatus === 'live_verified' },
   ]
 }
+
+export type PaymentServiceLike = ServiceStatusLike & {
+  customerVisible?: boolean
+  contractVerified?: boolean
+  configured?: boolean
+}
+
+// Checkout availability for payment providers is computed server-side the same way:
+// contract verified + credentials configured + enabled + customer-visible +
+// commercial active + live environment. A settled live transaction is itself the
+// operational-verification evidence (displayed separately), not a precondition.
+export function paymentCheckoutAvailable(s: PaymentServiceLike): boolean {
+  return s.mode === 'live'
+    && s.enabled === true
+    && s.commercialStatus === 'active'
+    && s.customerVisible === true
+    && s.contractVerified === true
+    && s.configured === true
+}
+
+export function paymentCheckoutPrerequisites(s: PaymentServiceLike): ServicePrerequisite[] {
+  return [
+    { key: 'contract_verified', label: 'قرارداد رسمی API تأیید شده است', ok: s.contractVerified === true },
+    { key: 'credentials_configured', label: 'کلیدهای ضروری ارائه‌دهنده موجود است', ok: s.configured === true },
+    { key: 'live_mode', label: 'محیط Live انتخاب شده است', ok: s.mode === 'live' },
+    { key: 'enabled', label: 'ارائه‌دهنده فعال است', ok: s.enabled === true },
+    { key: 'commercial_active', label: 'وضعیت تجاری «فعال» است', ok: s.commercialStatus === 'active' },
+    { key: 'customer_visible', label: 'نمایش در تسویه مشتری روشن است', ok: s.customerVisible === true },
+  ]
+}
