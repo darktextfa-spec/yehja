@@ -67,6 +67,19 @@ ALTER TABLE public.yehja_payment_transactions
   ADD COLUMN IF NOT EXISTS lease_token text,
   ADD COLUMN IF NOT EXISTS lease_expires_at timestamptz;
 
+-- F-A2-1: durable provider-call intent. Recorded by the lease owner (via
+-- yehja_payment_record_call_intent) immediately before ANY provider network
+-- activity (including OAuth/token acquisition). Once recorded, no other
+-- worker may issue a provider request for this transaction: a reclaim
+-- attempt returns an ambiguous result (no lease granted) and routes the transaction to
+-- reconciliation_required/PAYMENT_CREATE_UNCERTAIN instead of blindly
+-- creating a second ticket. At most one external create request can ever
+-- be issued per transaction; its outcome is either persisted by its owner
+-- or reconciled under the same merchant_reference.
+ALTER TABLE public.yehja_payment_transactions
+  ADD COLUMN IF NOT EXISTS provider_call_intent_token text,
+  ADD COLUMN IF NOT EXISTS provider_call_intended_at timestamptz;
+
 CREATE UNIQUE INDEX IF NOT EXISTS yehja_payment_tx_provider_txn_unique
   ON public.yehja_payment_transactions (provider_key, provider_transaction_id)
   WHERE provider_transaction_id IS NOT NULL;
@@ -321,6 +334,29 @@ BEGIN
   IF v_tx.lease_token IS NOT NULL AND v_tx.lease_token <> p_claim_token AND v_tx.lease_expires_at > clock_timestamp() THEN
     RAISE EXCEPTION 'payment creation lease held by another worker' USING errcode = 'P0036';
   END IF;
+  -- F-A2-1: a previous worker durably recorded provider-call intent but its
+  -- result was never persisted. It may already have reached the provider, so
+  -- this worker must not issue a second external request: route the
+  -- transaction to reconciliation (same merchant_reference retained) and
+  -- return an ambiguous result WITHOUT granting a lease. (Returning, rather
+  -- than raising, is essential: an exception would roll back the routing
+  -- transition above.) Same-token reclaim (the intent owner itself
+  -- renewing) is unaffected. External exactly-once still cannot be
+  -- guaranteed against a crash after provider success; that window is
+  -- contained here as uncertain creation, never a blind second ticket.
+  IF v_tx.provider_call_intent_token IS NOT NULL AND v_tx.provider_call_intent_token <> p_claim_token THEN
+    UPDATE public.yehja_payment_transactions
+    SET status = 'reconciliation_required',
+        failure_code = 'PAYMENT_CREATE_UNCERTAIN',
+        safe_failure_message = 'نتیجهٔ ساخت پرداخت نزد ارائه‌دهنده نامشخص است؛ پرداخت تکراری ساخته نشد.',
+        lease_token = NULL,
+        lease_expires_at = NULL,
+        provider_call_intent_token = NULL,
+        provider_call_intended_at = NULL,
+        updated_at = clock_timestamp()
+    WHERE id = p_transaction_id;
+    RETURN jsonb_build_object('transaction_id', p_transaction_id, 'status', 'reconciliation_required', 'failure_code', 'PAYMENT_CREATE_UNCERTAIN', 'ambiguous', true);
+  END IF;
 
   UPDATE public.yehja_payment_transactions
   SET status = p_new_status,
@@ -375,6 +411,8 @@ BEGIN
       settled_at = CASE WHEN p_new_status = 'settled' THEN now() ELSE settled_at END,
       lease_token = CASE WHEN p_new_status IN ('redirect_pending', 'failed', 'reconciliation_required', 'cancelled') THEN NULL ELSE lease_token END,
       lease_expires_at = CASE WHEN p_new_status IN ('redirect_pending', 'failed', 'reconciliation_required', 'cancelled') THEN NULL ELSE lease_expires_at END,
+      provider_call_intent_token = CASE WHEN p_new_status IN ('redirect_pending', 'failed', 'reconciliation_required', 'cancelled') THEN NULL ELSE provider_call_intent_token END,
+      provider_call_intended_at = CASE WHEN p_new_status IN ('redirect_pending', 'failed', 'reconciliation_required', 'cancelled') THEN NULL ELSE provider_call_intended_at END,
       updated_at = clock_timestamp()
   WHERE id = p_transaction_id;
 
@@ -417,6 +455,8 @@ BEGIN
   SET provider_payment_token = p_provider_payment_token,
       provider_transaction_id = p_provider_transaction_id,
       redirect_url = p_redirect_url,
+      provider_call_intent_token = NULL,
+      provider_call_intended_at = NULL,
       updated_at = clock_timestamp()
   WHERE id = p_transaction_id;
 
@@ -424,6 +464,53 @@ BEGIN
 END
 $func$;
 
+
+-- F-A2-1: durably record that the current lease owner is about to perform
+-- provider network activity (OAuth/token acquisition and ticket creation).
+-- Atomic under the row lock: the caller must still own a live lease in
+-- payment_requested. Only the first intent is recorded (same-token calls
+-- are idempotent); once recorded, claim_creation refuses any other worker
+-- (ambiguous result -> reconciliation) so at most one external create request can ever
+-- be issued for this transaction. Cleared when the ticket is persisted or
+-- the creation reaches a lease-terminal state.
+CREATE OR REPLACE FUNCTION public.yehja_payment_record_call_intent(
+  p_transaction_id text,
+  p_claim_token text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $func$
+DECLARE
+  v_tx public.yehja_payment_transactions%ROWTYPE;
+BEGIN
+  IF length(coalesce(p_transaction_id, '')) = 0 OR length(coalesce(p_claim_token, '')) = 0 THEN
+    RAISE EXCEPTION 'invalid intent arguments' USING errcode = '22023';
+  END IF;
+
+  SELECT * INTO v_tx FROM public.yehja_payment_transactions WHERE id = p_transaction_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'payment transaction not found' USING errcode = 'P0033';
+  END IF;
+  IF v_tx.status <> 'payment_requested' OR v_tx.lease_token IS NULL OR v_tx.lease_token <> p_claim_token OR v_tx.lease_expires_at IS NULL OR v_tx.lease_expires_at <= clock_timestamp() THEN
+    RAISE EXCEPTION 'payment creation lease lost or transaction not in claimed state' USING errcode = 'P0037';
+  END IF;
+  IF v_tx.provider_call_intent_token IS NOT NULL AND v_tx.provider_call_intent_token <> p_claim_token THEN
+    RAISE EXCEPTION 'provider call intent already recorded by another worker' USING errcode = 'P0038';
+  END IF;
+
+  UPDATE public.yehja_payment_transactions
+  SET provider_call_intent_token = coalesce(provider_call_intent_token, p_claim_token),
+      provider_call_intended_at = coalesce(provider_call_intended_at, clock_timestamp()),
+      updated_at = clock_timestamp()
+  WHERE id = p_transaction_id;
+
+  RETURN jsonb_build_object('transaction_id', p_transaction_id, 'status', v_tx.status, 'intent_recorded', true);
+END
+$func$;
+
+REVOKE ALL ON FUNCTION public.yehja_payment_record_call_intent(text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.yehja_payment_claim_creation(text, text[], text, text, integer) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.yehja_payment_set_status_with_lease(text, text[], text, text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.yehja_payment_persist_ticket(text, text, text, text, text) FROM PUBLIC, anon, authenticated;
@@ -432,6 +519,7 @@ REVOKE ALL ON FUNCTION public.yehja_payment_set_status(text, text[], text, text,
 GRANT EXECUTE ON FUNCTION public.yehja_payment_finalize_order(text, text, text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.yehja_payment_set_status(text, text[], text, text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.yehja_payment_claim_creation(text, text[], text, text, integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.yehja_payment_record_call_intent(text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.yehja_payment_set_status_with_lease(text, text[], text, text, text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.yehja_payment_persist_ticket(text, text, text, text, text) TO service_role;
 

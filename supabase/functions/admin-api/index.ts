@@ -771,14 +771,21 @@ async function rpcErrorCode(res: Response): Promise<string> {
 // only the lease owner may call the provider, persist its ticket, or move the
 // transaction out of the claimed state. A worker that lost its lease gets
 // leaseHeld/leaseLost and must not mutate the newer owner's state.
-async function rpcClaimCreation(txId: string, expected: string[], next: string, claimToken: string, leaseSeconds: number): Promise<{ ok: boolean; leaseHeld?: boolean }> {
+async function rpcClaimCreation(txId: string, expected: string[], next: string, claimToken: string, leaseSeconds: number): Promise<{ ok: boolean; leaseHeld?: boolean; ambiguous?: boolean }> {
   const res = await rest('rpc/yehja_payment_claim_creation', {
     method: 'POST',
     body: JSON.stringify({ p_transaction_id: txId, p_expected_statuses: expected, p_new_status: next, p_claim_token: claimToken, p_lease_seconds: leaseSeconds }),
   })
-  if (res.ok) return { ok: true }
+  if (res.ok) {
+    // F-A2-1: the claim RPC may route an ambiguous creation (previous worker
+    // recorded provider-call intent) to reconciliation and return
+    // {ambiguous:true} WITHOUT granting a lease — that is not a success.
+    const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    if (parsed?.ambiguous === true) return { ok: false, ambiguous: true }
+    return { ok: true }
+  }
   const code = await rpcErrorCode(res)
-  return { ok: false, leaseHeld: code === 'P0036' }
+  return { ok: false, leaseHeld: code === 'P0036', ambiguous: code === 'P0038' }
 }
 
 async function rpcSetStatusWithLease(txId: string, expected: string[], next: string, failureCode: string | null, safeMsg: string | null, claimToken: string): Promise<{ ok: boolean; leaseLost?: boolean }> {
@@ -799,6 +806,46 @@ async function rpcPersistTicket(txId: string, claimToken: string, providerToken:
   if (res.ok) return { ok: true }
   const code = await rpcErrorCode(res)
   return { ok: false, leaseLost: code === 'P0037' }
+}
+
+
+// F-A2-1: durably record provider-call intent under the live lease. Must
+// succeed immediately before ANY provider network activity (OAuth included).
+// Once recorded, no other worker can ever issue a provider request for this
+// transaction: a reclaim attempt is denied P0038 by the claim RPC and the
+// transaction is routed to reconciliation instead of a second ticket.
+async function rpcRecordCallIntent(txId: string, claimToken: string): Promise<{ ok: boolean; leaseLost?: boolean; ambiguous?: boolean }> {
+  const res = await rest('rpc/yehja_payment_record_call_intent', {
+    method: 'POST',
+    body: JSON.stringify({ p_transaction_id: txId, p_claim_token: claimToken }),
+  })
+  if (res.ok) return { ok: true }
+  const code = await rpcErrorCode(res)
+  return { ok: false, leaseLost: code === 'P0037', ambiguous: code === 'P0038' }
+}
+
+// F-A3-2: recompute a refund parent's state from FRESH persisted refund rows
+// and move it out of refund_pending — but only when no other non-terminal
+// refund exists, and only from refund_pending (never overwriting a newer
+// state owned by a later refund). Safe to retry any number of times (after
+// transient failures, on terminal-refund replay, or during recovery).
+// Returns ok=false ONLY for transient failures (fresh read failed, parent
+// unreadable, or the guarded transition failed for a non-race reason); race
+// losses (P0032, parent already moved) and sibling reservations are ok.
+async function restoreRefundParent(txId: string, settledRefundId: string): Promise<{ ok: boolean }> {
+  const tx = await getPaymentTxById(txId).catch(() => null)
+  if (!tx) return { ok: false }
+  if (tx.status !== 'refund_pending') return { ok: true }
+  const freshRefundsRes = await rest(`yehja_payment_refunds?select=id,provider_amount,status&transaction_id=eq.${encodeURIComponent(txId)}&limit=50`).catch(() => null)
+  if (!freshRefundsRes?.ok) return { ok: false }
+  const freshRows = ((await freshRefundsRes.json().catch(() => [])) as Array<{ id?: string; provider_amount: number; status: string }>)
+  const rowsNow = Array.isArray(freshRows) ? freshRows : []
+  const hasOtherNonTerminal = rowsNow.some((r) => String(r.id ?? '') !== settledRefundId && ['pending', 'processing', 'reconciliation_required'].includes(r.status))
+  if (hasOtherNonTerminal) return { ok: true }
+  const succeededRial = rowsNow.filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
+  const restoreTo = succeededRial >= Number(tx.provider_amount) ? 'refunded' : succeededRial > 0 ? 'partially_refunded' : (tx.settled_at ? 'settled' : 'verified')
+  const moved = await rpcPaymentSetStatus(txId, ['refund_pending'], restoreTo, null, null)
+  return { ok: moved.ok || moved.unexpected === true }
 }
 
 async function rpcFinalizeOrder(orderId: string, providerKey: string, txId: string, providerRef: string | null): Promise<{ ok: boolean; already: boolean }> {
@@ -1723,7 +1770,7 @@ const handler = async (req: Request): Promise<Response> => {
     'team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password', 'team_update_permissions',
     'secrets_list', 'secrets_update', 'secrets_clear',
     'services_list', 'service_patch', 'service_verify',
-    'payment_transactions_list', 'payment_reconciliation_list', 'payment_refund_create', 'payment_refund_status', 'payment_cancel', 'payment_deliver', 'service_test_ticket',
+    'payment_transactions_list', 'payment_reconciliation_list', 'payment_refund_create', 'payment_refund_status', 'payment_refund_recover', 'payment_cancel', 'payment_deliver', 'service_test_ticket',
     'conversion_funnel', 'tickets_list', 'ticket_admin_reply', 'ticket_admin_close', 'assistant_plan',
   ])
   // G18: همهٔ اکشن‌هایی که به هویت تلفنی یا پروفایل خودش (ساخته‌شده با phone) وابسته‌اند؛ برای کاربر ایمیلی fail-closed.
@@ -3404,11 +3451,13 @@ const handler = async (req: Request): Promise<Response> => {
           if (cur === 'eligibility_pending') {
             const el = await adapter.checkEligibility(cfg, amountRial)
             if (!el.ok) {
-              await rpcPaymentSetStatus(tx.id, ['eligibility_pending'], 'failed', el.code, el.message.slice(0, 300))
+              const failTx = await rpcPaymentSetStatus(tx.id, ['eligibility_pending'], 'failed', el.code, el.message.slice(0, 300))
+              if (!failTx.ok) { const fresh = await getPaymentTxById(tx.id).catch(() => null); return fresh ? dedupeTxJson(fresh) : dedupeTxJson(tx) }
               return json({ error: el.message, code: el.code, transactionId: tx.id }, el.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
             }
             if (!el.data.eligible) {
-              await rpcPaymentSetStatus(tx.id, ['eligibility_pending'], 'failed', 'NOT_ELIGIBLE', 'مبلغ این سفارش برای پرداخت اقساطی این ارائه‌دهنده واجد شرایط نیست.')
+              const failTx = await rpcPaymentSetStatus(tx.id, ['eligibility_pending'], 'failed', 'NOT_ELIGIBLE', 'مبلغ این سفارش برای پرداخت اقساطی این ارائه‌دهنده واجد شرایط نیست.')
+              if (!failTx.ok) { const fresh = await getPaymentTxById(tx.id).catch(() => null); return fresh ? dedupeTxJson(fresh) : dedupeTxJson(tx) }
               return json({ error: 'مبلغ این سفارش برای پرداخت اقساطی این ارائه‌دهنده واجد شرایط نیست.', code: 'NOT_ELIGIBLE', transactionId: tx.id }, 409)
             }
             const toEligApproved = await rpcPaymentSetStatus(tx.id, ['eligibility_pending'], 'eligibility_approved', null, null)
@@ -3416,14 +3465,34 @@ const handler = async (req: Request): Promise<Response> => {
             cur = 'eligibility_approved'
           }
         }
-        // A2: exclusive lease claim (atomic compare-and-set in the database).
-        // A live lease owned by another worker denies this claim even if that
-        // worker is merely paused; an expired lease is reclaimable here. The
-        // same persisted merchant_reference is reused across recovery.
+        // A2/F-A2-1: exclusive lease claim (atomic compare-and-set in the
+        // database), then a durable provider-call intent recorded under the
+        // live lease IMMEDIATELY before any provider network activity (OAuth
+        // and ticket creation included). A live lease owned by another
+        // worker denies the claim even if that worker is merely paused. An
+        // expired lease is reclaimable ONLY if no provider-call intent was
+        // recorded; with an intent outstanding the claim is denied P0038 and
+        // the transaction is routed to reconciliation — a second external
+        // request is never issued. The same persisted merchant_reference is
+        // reused across recovery. External exactly-once cannot be guaranteed
+        // across a crash after provider success (no provider idempotency
+        // contract is claimed here); at-most-one-request plus reconciliation
+        // is the durable boundary.
         const claimToken = 'lease-' + crypto.randomUUID()
         const claimExpected = cur === 'payment_requested' ? ['payment_requested'] : caps.eligibility ? ['eligibility_approved'] : ['created']
         const claim = await rpcClaimCreation(tx.id, claimExpected, 'payment_requested', claimToken, CREATE_TICKET_LEASE_SECONDS)
-        if (!claim.ok) return dedupeTxJson(tx)
+        if (!claim.ok) {
+          const fresh = await getPaymentTxById(tx.id).catch(() => null)
+          return fresh ? dedupeTxJson(fresh) : dedupeTxJson(tx)
+        }
+        const intent = await rpcRecordCallIntent(tx.id, claimToken)
+        if (!intent.ok) {
+          // Lease lost/expired between claim and intent, or another worker's
+          // intent already stands: this worker must NOT initiate any provider
+          // request. Return the current durable state.
+          const fresh = await getPaymentTxById(tx.id).catch(() => null)
+          return fresh ? dedupeTxJson(fresh) : json({ error: 'مالکیت ایجاد پرداخت از دست رفت.', code: 'LEASE_LOST', transactionId: tx.id }, 409)
+        }
         const createRes = await adapter.createPayment(cfg, {
           amountToman: placed.total,
           merchantReference: tx.merchant_reference,
@@ -3455,7 +3524,8 @@ const handler = async (req: Request): Promise<Response> => {
           // Ticket may exist at the provider but was not persisted: treat as
           // uncertain creation (the reservation index blocks any second
           // ticket for this order+provider until reconciliation).
-          await rpcSetStatusWithLease(tx.id, ['payment_requested'], 'reconciliation_required', 'PAYMENT_CREATE_UNCERTAIN', 'ذخیرهٔ نتیجهٔ ساخت پرداخت نزد ارائه‌دهنده ناموفق بود؛ پرداخت تکراری ساخته نشد.', claimToken)
+          const uncertainTx = await rpcSetStatusWithLease(tx.id, ['payment_requested'], 'reconciliation_required', 'PAYMENT_CREATE_UNCERTAIN', 'ذخیرهٔ نتیجهٔ ساخت پرداخت نزد ارائه‌دهنده ناموفق بود؛ پرداخت تکراری ساخته نشد.', claimToken)
+          if (!uncertainTx.ok) { const fresh = await getPaymentTxById(tx.id).catch(() => null); return fresh ? dedupeTxJson(fresh) : json({ error: 'مالکیت ایجاد پرداخت از دست رفت.', code: 'LEASE_LOST', transactionId: tx.id }, 409) }
           return json({ error: 'نتیجهٔ ساخت پرداخت نامشخص است؛ سفارش پرداخت‌شده تلقی نمی‌شود و نیازمند بررسی است.', code: 'PAYMENT_CREATE_UNCERTAIN', transactionId: tx.id }, 502)
         }
         const toRedirect = await rpcSetStatusWithLease(tx.id, ['payment_requested'], 'redirect_pending', null, null, claimToken)
@@ -3668,24 +3738,13 @@ const handler = async (req: Request): Promise<Response> => {
         }
         const failedPatchRes = await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'failed', safe_failure_message: refundRes.message.slice(0, 300), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } }).catch(() => null)
         if (!failedPatchRes?.ok) return json({ error: 'ذخیرهٔ نتیجهٔ عودت ناموفق بود؛ وضعیت برای بررسی تطبیق باقی ماند.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
-        // Definite failure only (A3): recompute from FRESH persisted refunds
-        // immediately before restoring — the pre-call snapshot may be stale if
-        // a concurrent inquiry succeeded meanwhile, and a newer non-terminal
-        // refund must keep the parent in refund_pending. Uncertain failures
-        // never reach here. If the fresh read fails, leave the parent
-        // reserved (recoverable via inquiry) instead of guessing.
-        const freshRefundsRes = await rest(`yehja_payment_refunds?select=id,provider_amount,status&transaction_id=eq.${encodeURIComponent(txId)}&limit=50`).catch(() => null)
-        if (freshRefundsRes?.ok) {
-          const freshRows = ((await freshRefundsRes.json().catch(() => [])) as Array<{ id?: string; provider_amount: number; status: string }>)
-          const rowsNow = Array.isArray(freshRows) ? freshRows : []
-          const hasOtherNonTerminal = rowsNow.some((r) => String(r.id ?? '') !== refundId && ['pending', 'processing', 'reconciliation_required'].includes(r.status))
-          if (!hasOtherNonTerminal) {
-            const succeededRial = rowsNow.filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
-            const restoreTo = succeededRial >= Number(tx.provider_amount) ? 'refunded' : succeededRial > 0 ? 'partially_refunded' : (tx.settled_at ? 'settled' : 'verified')
-            const restoreTx = await rpcPaymentSetStatus(txId, ['refund_pending'], restoreTo, null, null)
-            if (!restoreTx.ok) { /* a concurrent inquiry already moved the parent state */ }
-          }
-        }
+        // Definite failure only (F-A3-2): restore the parent from FRESH
+        // persisted refunds via the shared recompute helper (sibling guard,
+        // refund_pending-only, result checked). A transient failure here is
+        // surfaced as 502 and is retryable: replaying this terminal refund's
+        // status inquiry recomputes the parent safely.
+        const restoredParent = await restoreRefundParent(txId, refundId)
+        if (!restoredParent.ok) return json({ error: 'ذخیرهٔ نتیجهٔ عودت ناموفق بود؛ وضعیت تراکنش والد نیازمند تلاش مجدد است.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
         return json({ error: refundRes.message, code: refundRes.code, refundId }, refundRes.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
       }
       const processingPatchRes = await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'processing', provider_reference: refundRes.data.providerReference, updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } }).catch(() => null)
@@ -3709,6 +3768,12 @@ const handler = async (req: Request): Promise<Response> => {
       // not call the provider and must never touch the parent transaction —
       // in particular it can never release a newer refund's reservation.
       if (refund.status === 'succeeded' || refund.status === 'failed') {
+        // F-A3-2: terminal replay also retries parent recomputation (a prior
+        // restore may have failed transiently). The helper only ever moves
+        // the parent out of refund_pending and respects sibling reservations,
+        // so replaying an old refund can never overwrite a newer refund.
+        const restoredParent = await restoreRefundParent(refund.transaction_id, refundId)
+        if (!restoredParent.ok) return json({ error: 'به‌روزرسانی وضعیت تراکنش والد ناموفق بود؛ تلاش مجدد کنید.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
         return json({ ok: true, refundId, status: refund.status, deduplicated: true })
       }
       const tx = await getPaymentTxById(refund.transaction_id)
@@ -3723,36 +3788,83 @@ const handler = async (req: Request): Promise<Response> => {
       const refundPatchRes = await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: nextStatus, provider_reference: st.data.providerReference ?? refund.provider_reference, updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } }).catch(() => null)
       if (!refundPatchRes?.ok) return json({ error: 'ذخیرهٔ وضعیت عودت ناموفق بود؛ وضعیت تراکنش والد تغییر نکرد.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
       if (nextStatus === 'succeeded') {
-        const allRes = await rest(`yehja_payment_refunds?select=id,provider_amount,status&transaction_id=eq.${encodeURIComponent(tx.id)}&limit=50`).catch(() => null)
-        const all = allRes?.ok ? (await allRes.json().catch(() => [])) as Array<{ id?: string; provider_amount: number; status: string }> : []
-        const rows = Array.isArray(all) ? all : []
-        const hasOtherNonTerminal = rows.some((r) => String(r.id ?? '') !== refundId && ['pending', 'processing', 'reconciliation_required'].includes(r.status))
-        if (!hasOtherNonTerminal) {
-          const succeededRial = rows.filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
-          const txNext = succeededRial >= Number(tx.provider_amount) ? 'refunded' : 'partially_refunded'
-          const txMove = await rpcPaymentSetStatus(tx.id, ['verified', 'settled', 'refund_pending', 'partially_refunded'], txNext, null, null)
-          void txMove
-        }
-        // else: another refund still owns the reservation — parent stays refund_pending
+        // F-A3-2: shared fresh recompute (refund_pending-only, sibling-safe,
+        // result checked). The refund row is already terminal-persisted, so a
+        // transient failure here is retryable via terminal replay.
+        const restoredParent = await restoreRefundParent(tx.id, refundId)
+        if (!restoredParent.ok) return json({ error: 'به‌روزرسانی وضعیت تراکنش والد ناموفق بود؛ تلاش مجدد کنید.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
       }
       if (nextStatus === 'failed') {
-        // F-B6/N-2: a definitively failed refund frees its reservation ONLY if
-        // no other non-terminal refund exists. The restored status derives
-        // from refunds that actually succeeded; any other processing /
-        // reconciliation_required refund keeps the parent in refund_pending.
-        const allRes = await rest(`yehja_payment_refunds?select=id,provider_amount,status&transaction_id=eq.${encodeURIComponent(tx.id)}&limit=50`).catch(() => null)
-        const all = allRes?.ok ? (await allRes.json().catch(() => [])) as Array<{ id?: string; provider_amount: number; status: string }> : []
-        const rows = Array.isArray(all) ? all : []
-        const hasOtherNonTerminal = rows.some((r) => String(r.id ?? '') !== refundId && ['pending', 'processing', 'reconciliation_required'].includes(r.status))
-        if (!hasOtherNonTerminal) {
-          const succeededRial = rows.filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
-          const txNext = succeededRial >= Number(tx.provider_amount) ? 'refunded' : succeededRial > 0 ? 'partially_refunded' : (tx.settled_at ? 'settled' : 'verified')
-          const txMove = await rpcPaymentSetStatus(tx.id, ['refund_pending'], txNext, null, null)
-          void txMove
-        }
+        // F-B6/N-2/F-A3-2: a definitively failed refund frees its reservation
+        // ONLY if no other non-terminal refund exists. Shared fresh recompute
+        // (refund_pending-only, sibling-safe, result checked); transient
+        // failures surface as 502 and are retryable via terminal replay.
+        const restoredParent = await restoreRefundParent(tx.id, refundId)
+        if (!restoredParent.ok) return json({ error: 'به‌روزرسانی وضعیت تراکنش والد ناموفق بود؛ تلاش مجدد کنید.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
       }
       await audit(profile, 'payment_refund_status', refundId, { status: nextStatus })
       return json({ ok: true, refundId, status: nextStatus })
+    }
+    if (action === 'payment_refund_recover' && req.method === 'POST') {
+      // F-A3-1: owner-only recovery for refunds stuck in pending /
+      // reconciliation_required whose reservation persistence failed (or
+      // whose handler died before any provider call). Recovery is allowed
+      // ONLY when the provider definitively has no such refund
+      // (REFUND_NOT_FOUND) AND the row is at least
+      // REFUND_RECOVERY_MIN_AGE_MS old (so an in-flight first attempt can
+      // never be raced). The row is CAS-marked failed (status=eq.<current>)
+      // so a concurrent handler is never clobbered; the parent is then
+      // recomputed from fresh rows. Until recovery the amount stays counted
+      // in usedRial — uncertainty is never silently released, and no money
+      // moves here: the only provider interaction is the read-only inquiry.
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const REFUND_RECOVERY_MIN_AGE_MS = 15 * 60 * 1000
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const refundId = cleanStr(body?.refundId, 120) ?? ''
+      if (!refundId) return json({ error: 'شناسه عودت الزامی است.', code: 'INVALID_REQUEST' }, 400)
+      const rfRes = await rest(`yehja_payment_refunds?select=*&id=eq.${encodeURIComponent(refundId)}&limit=1`)
+      const rfRows = rfRes.ok ? (await rfRes.json().catch(() => [])) as PaymentRefundRow[] : []
+      const refund = rfRows[0]
+      if (!refund) return json({ error: 'عودت یافت نشد.', code: 'REFUND_NOT_FOUND' }, 404)
+      if (refund.status === 'succeeded' || refund.status === 'failed') {
+        const restoredParent = await restoreRefundParent(refund.transaction_id, refundId)
+        if (!restoredParent.ok) return json({ error: 'به‌روزرسانی وضعیت تراکنش والد ناموفق بود؛ تلاش مجدد کنید.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
+        return json({ ok: true, refundId, status: refund.status, deduplicated: true, recovered: false })
+      }
+      if (refund.status !== 'pending' && refund.status !== 'reconciliation_required') {
+        return json({ error: 'این عودت در وضعیت processing است؛ از استعلام وضعیت استفاده کنید.', code: 'REFUND_RECOVERY_NOT_APPLICABLE' }, 409)
+      }
+      const createdMs = Date.parse(String(refund.created_at ?? ''))
+      if (!Number.isFinite(createdMs) || Date.now() - createdMs < REFUND_RECOVERY_MIN_AGE_MS) {
+        return json({ error: 'این درخواست عودت هنوز ممکن است در جریان باشد؛ بازیابی زودهنگام مجاز نیست.', code: 'RECOVERY_TOO_EARLY' }, 409)
+      }
+      const tx = await getPaymentTxById(refund.transaction_id)
+      if (!tx) return json({ error: 'تراکنش یافت نشد.', code: 'TX_NOT_FOUND' }, 404)
+      const loaded = await loadProviderConfig(refund.provider_key)
+      if (!loaded) return json({ error: 'ارائه‌دهنده یافت نشد.', code: 'INVALID_PROVIDER' }, 400)
+      const st = await PAYMENT_ADAPTERS[refund.provider_key].getRefundStatus(loaded.cfg, {
+        refundReference: refund.refund_reference, purchaseType: tx.purchase_type, providerPaymentToken: tx.provider_payment_token,
+      })
+      if (st.ok) {
+        return json({ error: 'عودت نزد ارائه‌دهنده وجود دارد؛ بازیابی دستی مجاز نیست و باید از استعلام وضعیت استفاده شود.', code: 'REFUND_EXISTS_AT_PROVIDER' }, 409)
+      }
+      if (st.code !== 'REFUND_NOT_FOUND') {
+        return json({ error: st.message, code: st.code }, st.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
+      }
+      const casRes = await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}&status=eq.${encodeURIComponent(String(refund.status))}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'failed', safe_failure_message: 'بازیابی شد: ارائه‌دهنده هیچ عودتی برای این درخواست ندارد؛ هیچ پرداختی انجام نشده است.', updated_at: new Date().toISOString() }),
+        headers: { Prefer: 'return=representation' },
+      }).catch(() => null)
+      if (!casRes?.ok) return json({ error: 'ذخیرهٔ بازیابی عودت ناموفق بود؛ تلاش مجدد کنید.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
+      const casRows = (await casRes.json().catch(() => [])) as unknown[]
+      if (!Array.isArray(casRows) || casRows.length !== 1) {
+        return json({ error: 'وضعیت عودت هم‌زمان تغییر کرده است؛ بازیابی انجام نشد.', code: 'RECOVERY_CONFLICT' }, 409)
+      }
+      const restoredParent = await restoreRefundParent(refund.transaction_id, refundId)
+      if (!restoredParent.ok) return json({ error: 'به‌روزرسانی وضعیت تراکنش والد ناموفق بود؛ تلاش مجدد کنید.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
+      await audit(profile, 'payment_refund_recovered', refundId, { transactionId: refund.transaction_id, provider: refund.provider_key })
+      return json({ ok: true, refundId, status: 'failed', recovered: true })
     }
     if (action === 'payment_cancel' && req.method === 'POST') {
       if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
