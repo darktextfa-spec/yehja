@@ -168,6 +168,12 @@ const stub = {
   blockNextPaymentRequestTransition: false,
   txPatchCount: 0,
   failTxPatchAt: 0,
+  refundInsertDelayMs: 0,
+  cancelDelayMs: 0,
+  ticketEntered: false,
+  ticketSeq: 0,
+  failRefundPatchCount: 0,
+  refundDefiniteError: false,
 }
 const resetAll = () => {
   stub.secrets = {}
@@ -192,6 +198,12 @@ const resetAll = () => {
   stub.blockNextPaymentRequestTransition = false
   stub.txPatchCount = 0
   stub.failTxPatchAt = 0
+  stub.refundInsertDelayMs = 0
+  stub.cancelDelayMs = 0
+  stub.ticketEntered = false
+  stub.ticketSeq = 0
+  stub.failRefundPatchCount = 0
+  stub.refundDefiniteError = false
 }
 
 const PROFILES: Record<string, { authId: string; row: Row }> = {
@@ -241,11 +253,13 @@ const myFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Re
     stub.providerCalls.push(method + ' ' + path)
     if (path.includes('/oauth/token')) return Promise.resolve(jsonRes({ access_token: 'tok', expires_in: 3600 }))
     if (path.includes('/tickets/business')) {
+      stub.ticketEntered = true
+      const ticketSeq = ++stub.ticketSeq
       if (stub.ticketDelayMs > 0) await sleep(stub.ticketDelayMs)
       if (stub.ticketNetworkError) throw new Error('simulated network failure')
       const b = body as Record<string, unknown>
       if (b.amount !== 2500000) return Promise.resolve(jsonRes({ result: { status: 1054 } }, 422))
-      return Promise.resolve(jsonRes({ result: { status: 0 }, ticket: 'ticket-1', redirectUrl: 'https://pay.invalid/redirect' }))
+      return Promise.resolve(jsonRes({ result: { status: 0 }, ticket: `ticket-${ticketSeq}`, redirectUrl: 'https://pay.invalid/redirect' }))
     }
     if (path.includes('/purchases/verify')) {
       const b = body as Record<string, unknown>
@@ -253,14 +267,14 @@ const myFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Re
       const amount = stub.verifyMode === 'amount_mismatch' ? 2000000 : 2500000
       return Promise.resolve(jsonRes({ result: { status: 0 }, trackingCode: b.trackingCode, providerId: b.providerId, amount, rrn: 'rrn-1' }))
     }
-    if (path.endsWith('/refunds') && method === 'POST') { if (stub.refundDelayMs > 0) await sleep(stub.refundDelayMs); if (stub.refundNetworkError) throw new Error('simulated network failure'); return Promise.resolve(jsonRes({ result: { status: 0 }, trackingCode: 'rf-track-1' })) }
+    if (path.endsWith('/refunds') && method === 'POST') { if (stub.refundDelayMs > 0) await sleep(stub.refundDelayMs); if (stub.refundNetworkError) throw new Error('simulated network failure'); if (stub.refundDefiniteError) return Promise.resolve(jsonRes({ result: { status: 9010 } }, 422)); return Promise.resolve(jsonRes({ result: { status: 0 }, trackingCode: 'rf-track-1' })) }
     if (path.includes('/refunds/') && method === 'GET') return Promise.resolve(jsonRes({ result: { status: 0 }, status: stub.refundInquiryStatus, trackingCode: 'rf-track-1', providerId: 'rf-x' }))
     return Promise.resolve(jsonRes({}, 404))
   }
   if (u.hostname === 'snappay.invalid' || u.hostname === 'torobpay.invalid') {
     stub.providerCalls.push(method + ' ' + path)
     if (path.includes('/oauth/token')) return Promise.resolve(jsonRes({ access_token: 'tok', expires_in: 3600 }))
-    if (path.includes('/payment/v1/cancel')) { if (stub.cancelNetworkError) throw new Error('simulated network failure'); return Promise.resolve(jsonRes({ successful: true, response: { transactionId: 'sn-tx-1' } })) }
+    if (path.includes('/payment/v1/cancel')) { if (stub.cancelDelayMs > 0) await sleep(stub.cancelDelayMs); if (stub.cancelNetworkError) throw new Error('simulated network failure'); return Promise.resolve(jsonRes({ successful: true, response: { transactionId: 'sn-tx-1' } })) }
     return Promise.resolve(jsonRes({}, 404))
   }
 
@@ -307,10 +321,10 @@ const myFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Re
       if (stub.txs.some((r) => r.provider_key === body.provider_key && r.merchant_reference === body.merchant_reference)) return Promise.resolve(jsonRes({ code: '23505', message: 'duplicate key value violates unique constraint "yehja_payment_tx_merchant_ref_unique"' }, 409))
       // Mirror of the migration partial unique indexes (N-1). The real SQL is
       // verified separately against a disposable PostgreSQL in the mission gate.
-      const RESERVED_ON_INSERT = ['created', 'eligibility_pending', 'eligibility_approved', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'verified', 'settlement_pending', 'refund_pending']
-      const reservationClash = stub.txs.some((r) => r.order_id === body.order_id && r.provider_key === body.provider_key && (RESERVED_ON_INSERT.includes(String(r.status)) || (r.status === 'reconciliation_required' && r.failure_code === 'PAYMENT_CREATE_UNCERTAIN')))
+      const RESERVED_ON_INSERT = ['created', 'eligibility_pending', 'eligibility_approved', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'verified', 'cancel_pending', 'settlement_pending', 'refund_pending']
+      const reservationClash = stub.txs.some((r) => r.order_id === body.order_id && r.provider_key === body.provider_key && (RESERVED_ON_INSERT.includes(String(r.status)) || (r.status === 'reconciliation_required' && String(r.failure_code ?? '').includes('UNCERTAIN'))))
       if (reservationClash) return Promise.resolve(jsonRes({ code: '23505', message: 'duplicate key value violates unique constraint "yehja_payment_tx_order_provider_active_unique"' }, 409))
-      const row = { redirect_url: null, purchase_type: null, provider_transaction_id: null, provider_payment_token: null, provider_reference: null, callback_received_at: null, verified_at: null, settled_at: null, failure_code: null, safe_failure_message: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...body }
+      const row = { redirect_url: null, purchase_type: null, provider_transaction_id: null, provider_payment_token: null, provider_reference: null, callback_received_at: null, verified_at: null, settled_at: null, failure_code: null, safe_failure_message: null, lease_token: null, lease_expires_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...body }
       stub.txs.push(row as Row)
       return Promise.resolve(jsonRes([{ ...row }], 201))
     }
@@ -347,17 +361,65 @@ const myFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Re
       return Promise.resolve(jsonRes(snapshot))
     }
     if (method === 'POST') {
+      if (stub.refundInsertDelayMs > 0) await sleep(stub.refundInsertDelayMs)
       if (stub.refunds.some((r) => r.idempotency_key === body.idempotency_key)) return Promise.resolve(jsonRes({ code: '23505' }, 409))
       const row = { provider_reference: null, safe_failure_message: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...body }
       stub.refunds.push(row as Row)
       return Promise.resolve(jsonRes([{ ...row }], 201))
     }
     if (method === 'PATCH') {
+      if (stub.failRefundPatchCount > 0) { stub.failRefundPatchCount--; return Promise.resolve(jsonRes({ code: '500', message: 'simulated refund PATCH failure' }, 500)) }
       const id = eqVal(qs, 'id') ?? ''
       const row = stub.refunds.find((r) => r.id === id)
       if (row) Object.assign(row, body)
       return Promise.resolve(jsonRes([], 200))
     }
+  }
+  if (path === '/rest/v1/rpc/yehja_payment_claim_creation' && method === 'POST') {
+    const tx = stub.txs.find((r) => r.id === body.p_transaction_id)
+    if (!tx) return Promise.resolve(jsonRes({ code: 'P0033' }, 404))
+    if (body.p_new_status === 'payment_requested' && stub.blockNextPaymentRequestTransition) { stub.blockNextPaymentRequestTransition = false; return Promise.resolve(jsonRes({ code: 'P0032' }, 409)) }
+    const expected = (body.p_expected_statuses as string[]) ?? []
+    if (!expected.includes(String(tx.status))) return Promise.resolve(jsonRes({ code: 'P0032' }, 409))
+    const token = String(body.p_claim_token ?? '')
+    const expiresMs = tx.lease_expires_at ? Date.parse(String(tx.lease_expires_at)) : NaN
+    if (tx.lease_token && String(tx.lease_token) !== token && Number.isFinite(expiresMs) && expiresMs > Date.now()) return Promise.resolve(jsonRes({ code: 'P0036' }, 409))
+    tx.status = body.p_new_status
+    tx.lease_token = token
+    tx.lease_expires_at = new Date(Date.now() + Number(body.p_lease_seconds ?? 120) * 1000).toISOString()
+    tx.updated_at = new Date().toISOString()
+    return Promise.resolve(jsonRes({ transaction_id: tx.id, status: tx.status, lease_token: token, lease_expires_at: tx.lease_expires_at }))
+  }
+  if (path === '/rest/v1/rpc/yehja_payment_set_status_with_lease' && method === 'POST') {
+    const tx = stub.txs.find((r) => r.id === body.p_transaction_id)
+    if (!tx) return Promise.resolve(jsonRes({ code: 'P0033' }, 404))
+    const expected = (body.p_expected_statuses as string[]) ?? []
+    if (!expected.includes(String(tx.status))) return Promise.resolve(jsonRes({ code: 'P0032' }, 409))
+    const token = String(body.p_claim_token ?? '')
+    const expiresMs = tx.lease_expires_at ? Date.parse(String(tx.lease_expires_at)) : NaN
+    if (!tx.lease_token || String(tx.lease_token) !== token || !Number.isFinite(expiresMs) || expiresMs <= Date.now()) return Promise.resolve(jsonRes({ code: 'P0037' }, 409))
+    tx.status = body.p_new_status
+    if (body.p_new_status === 'verified') tx.verified_at = new Date().toISOString()
+    if (body.p_new_status === 'settled') tx.settled_at = new Date().toISOString()
+    if (['failed', 'reconciliation_required', 'cancelled'].includes(String(body.p_new_status))) {
+      tx.failure_code = body.p_failure_code ?? null
+      tx.safe_failure_message = body.p_safe_message ?? null
+    }
+    if (['redirect_pending', 'failed', 'reconciliation_required', 'cancelled'].includes(String(body.p_new_status))) { tx.lease_token = null; tx.lease_expires_at = null }
+    tx.updated_at = new Date().toISOString()
+    return Promise.resolve(jsonRes({ transaction_id: tx.id, status: tx.status }))
+  }
+  if (path === '/rest/v1/rpc/yehja_payment_persist_ticket' && method === 'POST') {
+    const tx = stub.txs.find((r) => r.id === body.p_transaction_id)
+    if (!tx) return Promise.resolve(jsonRes({ code: 'P0033' }, 404))
+    const token = String(body.p_claim_token ?? '')
+    const expiresMs = tx.lease_expires_at ? Date.parse(String(tx.lease_expires_at)) : NaN
+    if (tx.status !== 'payment_requested' || !tx.lease_token || String(tx.lease_token) !== token || !Number.isFinite(expiresMs) || expiresMs <= Date.now()) return Promise.resolve(jsonRes({ code: 'P0037' }, 409))
+    tx.provider_payment_token = body.p_provider_payment_token
+    tx.provider_transaction_id = body.p_provider_transaction_id
+    tx.redirect_url = body.p_redirect_url
+    tx.updated_at = new Date().toISOString()
+    return Promise.resolve(jsonRes({ transaction_id: tx.id, status: tx.status }))
   }
   if (path === '/rest/v1/rpc/yehja_payment_set_status' && method === 'POST') {
     const tx = stub.txs.find((r) => r.id === body.p_transaction_id)
@@ -1137,4 +1199,347 @@ Deno.test('N-5 mock: genuinely overlapping conflicting callbacks finalize exactl
   assert(['trk-A', 'trk-B'].includes(String(stub.txs[0].provider_transaction_id)))
   const locations = [c1.location ?? '', c2.location ?? '']
   assertEquals(locations.filter((l) => l.includes('result=success')).length, 1)
+})
+
+// ───────────────────────── A1-A4 remediation (cancel_pending reservation, lease, refund races) ─────────────────────────
+
+Deno.test('A1 mock: payment_create during cancel_pending cannot create a second transaction or ticket', async () => {
+  resetAll()
+  seedDigipayLive()
+  stub.txs.push({
+    id: 'pay-cx-1', order_id: 'ord-1', user_id: 'prof-p1', provider_key: 'digipay', environment: 'live', status: 'cancel_pending',
+    amount: 250000, currency: 'IRT', provider_amount: 2500000, provider_currency: 'IRR',
+    merchant_reference: 'yh-YHJ-1001-cancelp1', idempotency_key: 'payidem-a1-0001',
+    provider_transaction_id: 'trk-cx', provider_payment_token: 'ticket-1', provider_reference: null,
+    redirect_url: 'https://pay.invalid/redirect', purchase_type: null, callback_received_at: null,
+    verified_at: null, settled_at: null, failure_code: null, safe_failure_message: null,
+    lease_token: null, lease_expires_at: null, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  })
+  const r = await call('payment_create', { tok: 'tok-p1', method: 'POST', body: { providerId: 'digipay', orderId: 'ord-1', idempotencyKey: 'payidem-a1-0002' } })
+  assertEquals(r.status, 200)
+  assertEquals((r.json as Record<string, unknown>)?.deduplicated, true)
+  assertEquals((r.json as Record<string, unknown>)?.transactionId, 'pay-cx-1')
+  assertEquals((r.json as Record<string, unknown>)?.status, 'cancel_pending')
+  assertEquals(stub.txs.length, 1)
+  assertEquals(digiTicketCalls(), 0)
+})
+
+Deno.test('A1 mock: concurrent owner cancel and customer create keep exactly one transaction/reservation', async () => {
+  seedSnappTx('redirect_pending')
+  stub.cancelDelayMs = 300 // provider cancel in flight while status is cancel_pending
+  const cancelP = call('payment_cancel', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-sn-1' } })
+  for (let i = 0; i < 200 && stub.txs[0].status !== 'cancel_pending'; i++) await sleep(5)
+  assertEquals(stub.txs[0].status, 'cancel_pending')
+  const createRes = await call('payment_create', { tok: 'tok-p1', method: 'POST', body: { providerId: 'snappay', orderId: 'ord-1', idempotencyKey: 'payidem-a1c-0001' } })
+  const cancelRes = await cancelP
+  assertEquals(createRes.status, 200)
+  assertEquals((createRes.json as Record<string, unknown>)?.transactionId, 'pay-sn-1')
+  assertEquals((createRes.json as Record<string, unknown>)?.status, 'cancel_pending')
+  assertEquals(cancelRes.status, 200)
+  assertEquals(stub.txs.length, 1)
+  assertEquals(stub.providerCalls.filter((c) => c.includes('/payment/v1/token')).length, 0)
+  assertEquals(stub.txs[0].status, 'cancelled')
+})
+
+Deno.test('A1 mock: uncertain cancellation keeps the reservation (reconciliation_required blocks a new ticket)', async () => {
+  seedSnappTx('redirect_pending')
+  stub.cancelNetworkError = true
+  const cancelRes = await call('payment_cancel', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-sn-1' } })
+  assertEquals(cancelRes.status, 502)
+  assertEquals(stub.txs[0].status, 'reconciliation_required')
+  assertEquals(stub.txs[0].failure_code, 'CANCEL_UNCERTAIN')
+  const createRes = await call('payment_create', { tok: 'tok-p1', method: 'POST', body: { providerId: 'snappay', orderId: 'ord-1', idempotencyKey: 'payidem-a1u-0001' } })
+  assertEquals(createRes.status, 200)
+  assertEquals((createRes.json as Record<string, unknown>)?.deduplicated, true)
+  assertEquals((createRes.json as Record<string, unknown>)?.transactionId, 'pay-sn-1')
+  assertEquals((createRes.json as Record<string, unknown>)?.status, 'reconciliation_required')
+  assertEquals(stub.txs.length, 1)
+  assertEquals(stub.providerCalls.filter((c) => c.includes('/payment/v1/token')).length, 0)
+})
+
+Deno.test('A1/N-5 mock: callback arriving during cancellation cannot mutate cancel_pending', async () => {
+  resetAll()
+  seedDigipayLive()
+  stub.txs.push({
+    id: 'pay-cx-9', order_id: 'ord-1', user_id: 'prof-p1', provider_key: 'digipay', environment: 'live', status: 'cancel_pending',
+    amount: 250000, currency: 'IRT', provider_amount: 2500000, provider_currency: 'IRR',
+    merchant_reference: 'yh-YHJ-1001-cbref001', idempotency_key: 'payidem-a1cb-001',
+    provider_transaction_id: 'trk-orig', provider_payment_token: 'ticket-1', provider_reference: null,
+    redirect_url: 'https://pay.invalid/redirect', purchase_type: null, callback_received_at: null,
+    verified_at: null, settled_at: null, failure_code: null, safe_failure_message: null,
+    lease_token: null, lease_expires_at: null, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  })
+  const cb = await callback({ provider: 'digipay', providerId: 'yh-YHJ-1001-cbref001', trackingCode: 'trk-new', amount: '2500000', type: '11', result: 'SUCCESS' })
+  assertStringIncludes(cb.location ?? '', 'result=pending')
+  assertEquals(stub.txs[0].status, 'cancel_pending')
+  assertEquals(stub.txs[0].provider_transaction_id, 'trk-orig')
+  assertEquals(stub.finalizeCalls, 0)
+})
+
+Deno.test('A2 mock: lease test — paused owner denied to others, reclaim after expiry wins, stale owner cannot persist or overwrite', async () => {
+  resetAll()
+  seedDigipayLive()
+  stub.ticketDelayMs = 400 // worker A pauses inside the provider ticket call (>> any handler step)
+  const aP = call('payment_create', { tok: 'tok-p1', method: 'POST', body: { providerId: 'digipay', orderId: 'ord-1', idempotencyKey: 'payidem-a2-0001' } })
+  for (let i = 0; i < 400 && !stub.ticketEntered; i++) await sleep(5)
+  assertEquals(stub.ticketEntered, true)
+  assertEquals(stub.txs[0].status, 'payment_requested')
+  const leaseA = String(stub.txs[0].lease_token ?? '')
+  assert(leaseA.length > 0, 'worker A must hold a lease token')
+  // B attempts before expiry: denied claim, dedupe, no second provider entry
+  const bDenied = await call('payment_create', { tok: 'tok-p1', method: 'POST', body: { providerId: 'digipay', orderId: 'ord-1', idempotencyKey: 'payidem-a2-0002' } })
+  assertEquals(bDenied.status, 200)
+  assertEquals((bDenied.json as Record<string, unknown>)?.deduplicated, true)
+  assertEquals((bDenied.json as Record<string, unknown>)?.status, 'payment_requested')
+  assertEquals(digiTicketCalls(), 1)
+  // Lease expires (simulated passage of time on the persisted expiry), B reclaims
+  stub.txs[0].lease_expires_at = new Date(Date.now() - 1000).toISOString()
+  stub.ticketDelayMs = 50
+  const bP = call('payment_create', { tok: 'tok-p1', method: 'POST', body: { providerId: 'digipay', orderId: 'ord-1', idempotencyKey: 'payidem-a2-0002' } })
+  const [aRes, bRes] = await Promise.all([aP, bP])
+  assertEquals(bRes.status, 200)
+  assertEquals((bRes.json as Record<string, unknown>)?.redirectUrl, 'https://pay.invalid/redirect')
+  // A resumes with its stale result: rejected, deduped, cannot overwrite B
+  assertEquals(aRes.status, 200)
+  assertEquals((aRes.json as Record<string, unknown>)?.deduplicated, true)
+  assertEquals(stub.txs.length, 1)
+  assertEquals(digiTicketCalls(), 2) // A attempt + authorized B reclaim attempt; DB holds exactly B's ticket
+  assertEquals(stub.txs[0].provider_payment_token, 'ticket-2')
+  assertEquals(stub.txs[0].status, 'redirect_pending')
+  assertEquals(stub.txs[0].lease_token, null) // lease released on completion
+})
+
+Deno.test('A2 mock: lease RPC renewal by same token, denial to others, stale token rejection on persist/transition', async () => {
+  resetAll()
+  seedDigipayLive()
+  stub.txs.push({
+    id: 'pay-lease-1', order_id: 'ord-1', user_id: 'prof-p1', provider_key: 'digipay', environment: 'live', status: 'created',
+    amount: 250000, currency: 'IRT', provider_amount: 2500000, provider_currency: 'IRR',
+    merchant_reference: 'yh-YHJ-1001-lease001', idempotency_key: 'payidem-a2rpc-01',
+    provider_transaction_id: null, provider_payment_token: null, provider_reference: null,
+    redirect_url: null, purchase_type: null, callback_received_at: null, verified_at: null, settled_at: null,
+    failure_code: null, safe_failure_message: null, lease_token: null, lease_expires_at: null,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  })
+  globalThis.fetch = myFetch
+  try {
+    const rpc = async (name: string, body: Row) => {
+      const res = await fetch('https://stub.invalid/rest/v1/rpc/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      return { ok: res.ok, status: res.status, json: (await res.json().catch(() => ({}))) as Row }
+    }
+    const c1 = await rpc('yehja_payment_claim_creation', { p_transaction_id: 'pay-lease-1', p_expected_statuses: ['created'], p_new_status: 'payment_requested', p_claim_token: 'tok-A', p_lease_seconds: 120 })
+    assertEquals(c1.ok, true)
+    const exp1 = Date.parse(String(stub.txs[0].lease_expires_at))
+    const renew = await rpc('yehja_payment_claim_creation', { p_transaction_id: 'pay-lease-1', p_expected_statuses: ['payment_requested'], p_new_status: 'payment_requested', p_claim_token: 'tok-A', p_lease_seconds: 120 })
+    assertEquals(renew.ok, true)
+    assert(Date.parse(String(stub.txs[0].lease_expires_at)) >= exp1, 'same-token claim must renew')
+    const denied = await rpc('yehja_payment_claim_creation', { p_transaction_id: 'pay-lease-1', p_expected_statuses: ['payment_requested'], p_new_status: 'payment_requested', p_claim_token: 'tok-B', p_lease_seconds: 120 })
+    assertEquals(denied.ok, false)
+    assertEquals(denied.json.code, 'P0036')
+    stub.txs[0].lease_expires_at = new Date(Date.now() - 1000).toISOString()
+    const reclaim = await rpc('yehja_payment_claim_creation', { p_transaction_id: 'pay-lease-1', p_expected_statuses: ['payment_requested'], p_new_status: 'payment_requested', p_claim_token: 'tok-B', p_lease_seconds: 120 })
+    assertEquals(reclaim.ok, true)
+    const stalePersist = await rpc('yehja_payment_persist_ticket', { p_transaction_id: 'pay-lease-1', p_claim_token: 'tok-A', p_provider_payment_token: 'ticket-stale', p_provider_transaction_id: 'trk-stale', p_redirect_url: 'https://pay.invalid/stale' })
+    assertEquals(stalePersist.ok, false)
+    assertEquals(stalePersist.json.code, 'P0037')
+    assertEquals(stub.txs[0].provider_payment_token, null)
+    const okPersist = await rpc('yehja_payment_persist_ticket', { p_transaction_id: 'pay-lease-1', p_claim_token: 'tok-B', p_provider_payment_token: 'ticket-B', p_provider_transaction_id: 'trk-B', p_redirect_url: 'https://pay.invalid/redirect' })
+    assertEquals(okPersist.ok, true)
+    assertEquals(stub.txs[0].provider_payment_token, 'ticket-B')
+    const staleTransition = await rpc('yehja_payment_set_status_with_lease', { p_transaction_id: 'pay-lease-1', p_expected_statuses: ['payment_requested'], p_new_status: 'redirect_pending', p_failure_code: null, p_safe_message: null, p_claim_token: 'tok-A' })
+    assertEquals(staleTransition.ok, false)
+    assertEquals(stub.txs[0].status, 'payment_requested')
+    const okTransition = await rpc('yehja_payment_set_status_with_lease', { p_transaction_id: 'pay-lease-1', p_expected_statuses: ['payment_requested'], p_new_status: 'redirect_pending', p_failure_code: null, p_safe_message: null, p_claim_token: 'tok-B' })
+    assertEquals(okTransition.ok, true)
+    assertEquals(stub.txs[0].status, 'redirect_pending')
+    assertEquals(stub.txs[0].lease_token, null)
+  } finally {
+    globalThis.fetch = ORIGINAL_FETCH
+  }
+})
+
+const seedDigipayVerifiedTx = (id = 'pay-dp-1', status = 'verified', over: Row = {}) => {
+  const row: Row = {
+    id, order_id: 'ord-1', user_id: 'prof-p1', provider_key: 'digipay', environment: 'live', status,
+    amount: 250000, currency: 'IRT', provider_amount: 2500000, provider_currency: 'IRR',
+    merchant_reference: 'yh-YHJ-1001-dpref001', idempotency_key: 'payidem-dpseed-001',
+    provider_transaction_id: 'trk-1', provider_payment_token: null, provider_reference: null,
+    redirect_url: 'https://pay.invalid/redirect', purchase_type: '11',
+    callback_received_at: '2026-01-01T00:00:00Z', verified_at: '2026-01-01T00:00:00Z', settled_at: null,
+    failure_code: null, safe_failure_message: null, lease_token: null, lease_expires_at: null,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...over,
+  }
+  stub.txs.push(row)
+  return row
+}
+
+const seedRefundRow = (over: Row) => {
+  const row: Row = {
+    order_id: 'ord-1', provider_key: 'digipay', currency: 'IRT', provider_currency: 'IRR',
+    provider_reference: null, safe_failure_message: null,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...over,
+  }
+  stub.refunds.push(row)
+  return row
+}
+
+Deno.test('A3 mock: loser reservation PATCH is checked with retry — no provider call for loser, no falsely pending loser row', async () => {
+  resetAll()
+  seedDigipayLive()
+  seedDigipayVerifiedTx()
+  stub.refundReadDelayMs = 50 // both prior-refund snapshots are taken while empty
+  stub.refundReserveDelayMs = 40 // both guarded reserve transitions are in flight together
+  stub.refundDelayMs = 300 // winner stays inside the provider call while the loser is resolved
+  stub.failRefundPatchCount = 1 // the loser's first marking PATCH fails; its retry must succeed
+  const [r1, r2] = await Promise.all([
+    call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a3patch-001' } }),
+    call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a3patch-002' } }),
+  ])
+  assertEquals([r1.status, r2.status].sort(), [200, 409])
+  const loserRes = [r1, r2].find((r) => r.status === 409)!
+  assertEquals((loserRes.json as Record<string, unknown>)?.code, 'REFUND_RESERVATION_CONFLICT')
+  const winnerRes = [r1, r2].find((r) => r.status === 200)!
+  const winnerId = String(((winnerRes.json as Record<string, unknown>)?.refund as Row)?.id)
+  assertEquals(digiRefundPosts(), 1) // exactly ONE provider call (winner only; loser never reached the provider)
+  const failedRows = stub.refunds.filter((r) => r.status === 'failed')
+  assertEquals(failedRows.length, 1) // loser is marked failed — never left falsely pending
+  assert(failedRows[0].id !== winnerId, 'the failed row must be the loser, not the winner')
+  assertEquals(stub.refunds.filter((r) => r.status === 'processing').length, 1)
+  assertEquals(stub.refunds.filter((r) => r.status === 'pending').length, 0)
+  assertEquals(stub.txs[0].status, 'refund_pending') // winner's reservation is held
+})
+
+Deno.test('A3 mock: loser marking PATCH failing twice surfaces REFUND_PERSIST_FAILED (502) instead of a false conflict success', async () => {
+  resetAll()
+  seedDigipayLive()
+  seedDigipayVerifiedTx()
+  stub.refundReadDelayMs = 50
+  stub.refundReserveDelayMs = 40
+  stub.refundDelayMs = 300
+  stub.failRefundPatchCount = 2 // both loser PATCH attempts fail
+  const [r1, r2] = await Promise.all([
+    call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a3pfail-001' } }),
+    call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a3pfail-002' } }),
+  ])
+  assertEquals([r1.status, r2.status].sort(), [200, 502])
+  const loserRes = [r1, r2].find((r) => r.status === 502)!
+  assertEquals((loserRes.json as Record<string, unknown>)?.code, 'REFUND_PERSIST_FAILED')
+  const loserId = String((loserRes.json as Record<string, unknown>)?.refundId)
+  assertEquals(digiRefundPosts(), 1) // loser made no provider call even though its marking failed
+  const loserRow = stub.refunds.find((r) => r.id === loserId)!
+  assert(loserRow, 'loser row must be identifiable from the 502 refundId')
+  // Residual (documented): with persistence itself failing, the row stays
+  // pending and visible for reconciliation — it is surfaced, never hidden
+  // behind a false success. The winner is untouched.
+  assertEquals(loserRow.status, 'pending')
+  assertEquals(stub.refunds.filter((r) => r.status === 'processing').length, 1)
+  assertEquals(stub.txs[0].status, 'refund_pending')
+})
+
+Deno.test('A3 mock: definite provider failure restores parent from fresh state (partially_refunded, never verified)', async () => {
+  resetAll()
+  seedDigipayLive()
+  seedDigipayVerifiedTx('pay-dp-1', 'partially_refunded')
+  seedRefundRow({ id: 'rf-done', transaction_id: 'pay-dp-1', refund_reference: 'yh-rf-done', amount: 100000, provider_amount: 1000000, status: 'succeeded', idempotency_key: 'rfkey-done-00000001', provider_reference: 'rf-track-1' })
+  stub.refundDefiniteError = true
+  const r = await call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a3restore01' } })
+  assertEquals(r.status, 502)
+  assertEquals(digiRefundPosts(), 1)
+  const failed = stub.refunds.find((r) => r.idempotency_key === 'rfkey-a3restore01')!
+  assertEquals(failed.status, 'failed')
+  assertEquals(stub.txs[0].status, 'partially_refunded') // correct fresh state from the succeeded refund — NOT verified
+})
+
+Deno.test('A3 mock: definite failure restore never overwrites a newer sibling refund reservation', async () => {
+  resetAll()
+  seedDigipayLive()
+  seedDigipayVerifiedTx('pay-dp-1', 'verified')
+  stub.refundDefiniteError = true
+  stub.refundDelayMs = 300 // first refund stays inside the provider call
+  const firstP = call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a3sibling01' } })
+  for (let i = 0; i < 400 && !(stub.txs[0].status === 'refund_pending' && digiRefundPosts() === 1); i++) await sleep(5)
+  assertEquals(stub.txs[0].status, 'refund_pending')
+  assertEquals(digiRefundPosts(), 1)
+  // A concurrent worker's refund row lands while the first is in flight: the
+  // first refund's definite-failure restore must see it and leave the parent
+  // reserved (refund_pending) instead of restoring verified/partially_refunded.
+  seedRefundRow({ id: 'rf-sibling-live', transaction_id: 'pay-dp-1', refund_reference: 'yh-rf-sib', amount: 40000, provider_amount: 400000, status: 'pending', idempotency_key: 'rfkey-a3sibling02' })
+  const first = await firstP
+  assertEquals(first.status, 502)
+  const firstRow = stub.refunds.find((r) => r.idempotency_key === 'rfkey-a3sibling01')!
+  assertEquals(firstRow.status, 'failed')
+  assertEquals(stub.txs[0].status, 'refund_pending') // sibling reservation NOT overwritten
+  assertEquals(stub.refunds.find((r) => r.id === 'rf-sibling-live')!.status, 'pending')
+})
+
+Deno.test('A4 mock: overlapping same-key refund_create calls return the same refund, one provider call; a distinct key then works normally', async () => {
+  resetAll()
+  seedDigipayLive()
+  seedDigipayVerifiedTx()
+  stub.refundInsertDelayMs = 200 // both pass the idempotency pre-check before either insert lands
+  const body = { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a4overlap01' }
+  const [r1, r2] = await Promise.all([
+    call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body }),
+    call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body }),
+  ])
+  assertEquals(r1.status, 200) // deterministic dedupe — never a spurious 502
+  assertEquals(r2.status, 200)
+  const j1 = r1.json as Record<string, unknown>
+  const j2 = r2.json as Record<string, unknown>
+  const id1 = String((j1.refund as Row)?.id)
+  const id2 = String((j2.refund as Row)?.id)
+  assertEquals(id1, id2)
+  assertEquals([j1.deduplicated === true, j2.deduplicated === true].filter(Boolean).length, 1)
+  assertEquals(digiRefundPosts(), 1) // exactly one provider refund
+  assertEquals(stub.refunds.filter((r) => r.idempotency_key === 'rfkey-a4overlap01').length, 1)
+  assertEquals(stub.refunds[0].status, 'processing')
+  // Resolve via inquiry -> partially_refunded (500k of 2500k Rial succeeded).
+  const st = await call('payment_refund_status', { tok: 'tok-owner1', method: 'POST', body: { refundId: id1 } })
+  assertEquals(st.status, 200)
+  assertEquals((st.json as Record<string, unknown>)?.status, 'succeeded')
+  assertEquals(stub.txs[0].status, 'partially_refunded')
+  // A different key still works normally afterwards (refund of the remainder).
+  const r3 = await call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 200000, idempotencyKey: 'rfkey-a4overlap02' } })
+  assertEquals(r3.status, 200)
+  assertEquals(digiRefundPosts(), 2)
+  const id3 = String(((r3.json as Record<string, unknown>)?.refund as Row)?.id)
+  const st3 = await call('payment_refund_status', { tok: 'tok-owner1', method: 'POST', body: { refundId: id3 } })
+  assertEquals((st3.json as Record<string, unknown>)?.status, 'succeeded')
+  assertEquals(stub.txs[0].status, 'refunded')
+})
+
+Deno.test('A4 mock: same key against another transaction or with a different amount is 409 and never leaks the other record', async () => {
+  resetAll()
+  seedDigipayLive()
+  seedDigipayVerifiedTx('pay-dp-1', 'verified')
+  seedDigipayVerifiedTx('another-tx', 'verified', { merchant_reference: 'yh-YHJ-1002-other1', order_id: 'ord-2', idempotency_key: 'payidem-dpseed-002' })
+  const ok = await call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a4scope-001' } })
+  assertEquals(ok.status, 200)
+  const origId = String(((ok.json as Record<string, unknown>)?.refund as Row)?.id)
+  // Same key, different transaction => 409; the other transaction's refund is not returned.
+  const cross = await call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'another-tx', amountToman: 50000, idempotencyKey: 'rfkey-a4scope-001' } })
+  assertEquals(cross.status, 409)
+  assertEquals((cross.json as Record<string, unknown>)?.code, 'IDEMPOTENCY_KEY_REUSED')
+  assertEquals((cross.json as Record<string, unknown>)?.refund, undefined)
+  assert(String(JSON.stringify(cross.json)).indexOf(origId) === -1, 'cross-transaction replay must not leak the existing refund')
+  // Same key, same transaction, different amount => 409.
+  const amt = await call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 60000, idempotencyKey: 'rfkey-a4scope-001' } })
+  assertEquals(amt.status, 409)
+  assertEquals((amt.json as Record<string, unknown>)?.code, 'IDEMPOTENCY_KEY_REUSED')
+  assertEquals(digiRefundPosts(), 1) // still only the original provider call
+  assertEquals(stub.refunds.length, 1)
+})
+
+Deno.test('A4 mock: sequential same-key replay returns the original refund without a second provider call (N-4 regression)', async () => {
+  resetAll()
+  seedDigipayLive()
+  seedDigipayVerifiedTx()
+  const first = await call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a4iso-00001' } })
+  assertEquals(first.status, 200)
+  const replay = await call('payment_refund_create', { tok: 'tok-owner1', method: 'POST', body: { transactionId: 'pay-dp-1', amountToman: 50000, idempotencyKey: 'rfkey-a4iso-00001' } })
+  assertEquals(replay.status, 200)
+  assertEquals((replay.json as Record<string, unknown>)?.deduplicated, true)
+  assertEquals(String(((replay.json as Record<string, unknown>)?.refund as Row)?.id), String(((first.json as Record<string, unknown>)?.refund as Row)?.id))
+  assertEquals(digiRefundPosts(), 1)
+  assertEquals(stub.refunds.length, 1)
 })

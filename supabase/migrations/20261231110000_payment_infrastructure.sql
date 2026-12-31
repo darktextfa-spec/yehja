@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS public.yehja_payment_transactions (
   CONSTRAINT yehja_payment_tx_merchant_ref_unique UNIQUE (provider_key, merchant_reference)
 );
 
+-- A2: payment-creation lease (one authorized worker at a time; see the
+-- claim RPCs in section 6). Null when no worker currently owns creation.
+ALTER TABLE public.yehja_payment_transactions
+  ADD COLUMN IF NOT EXISTS lease_token text,
+  ADD COLUMN IF NOT EXISTS lease_expires_at timestamptz;
+
 CREATE UNIQUE INDEX IF NOT EXISTS yehja_payment_tx_provider_txn_unique
   ON public.yehja_payment_transactions (provider_key, provider_transaction_id)
   WHERE provider_transaction_id IS NOT NULL;
@@ -74,16 +80,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS yehja_payment_tx_provider_txn_unique
 -- possible and no future attempt is permanently blocked.
 -- single predicate covering BOTH in-flight statuses and uncertain creations:
 -- an uncertain provider creation may already hold a ticket at the provider,
--- so it keeps the reservation until reconciliation resolves it (distinct
--- failure_code so other reconciliation_required reasons do not block a fresh
+-- so it keeps the reservation until reconciliation resolves it (uncertain
+-- failure codes match LIKE '%UNCERTAIN%', so other reconciliation_required
+-- reasons do not block a fresh
 -- attempt). One index is essential: separate partial indexes would not
 -- conflict with each other across the active -> uncertain transition.
 CREATE UNIQUE INDEX IF NOT EXISTS yehja_payment_tx_order_provider_active_unique
   ON public.yehja_payment_transactions (order_id, provider_key)
   WHERE status IN ('created', 'eligibility_pending', 'eligibility_approved', 'payment_requested',
-    'redirect_pending', 'callback_received', 'verification_pending', 'verified',
+    'redirect_pending', 'callback_received', 'verification_pending', 'verified', 'cancel_pending',
     'settlement_pending', 'refund_pending')
-    OR (status = 'reconciliation_required' AND failure_code = 'PAYMENT_CREATE_UNCERTAIN');
+    OR (status = 'reconciliation_required' AND failure_code LIKE '%UNCERTAIN%');
 CREATE INDEX IF NOT EXISTS yehja_payment_tx_order_idx ON public.yehja_payment_transactions (order_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS yehja_payment_tx_status_idx ON public.yehja_payment_transactions (status, created_at DESC);
 
@@ -277,10 +284,156 @@ BEGIN
 END
 $func$;
 
+
+-- A2: payment-creation lease. Exactly one worker may drive a reserved
+-- transaction into (and through) a provider ticket call at a time. The claim
+-- is acquired for a bounded lease with compare-and-set semantics inside the
+-- row lock: a paused worker whose lease expired and was reclaimed by another
+-- worker can neither persist its provider result nor transition the
+-- transaction (P0036 lease held by another worker, P0037 lease lost/expired).
+CREATE OR REPLACE FUNCTION public.yehja_payment_claim_creation(
+  p_transaction_id text,
+  p_expected_statuses text[],
+  p_new_status text,
+  p_claim_token text,
+  p_lease_seconds integer
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $func$
+DECLARE
+  v_tx public.yehja_payment_transactions%ROWTYPE;
+BEGIN
+  IF length(coalesce(p_transaction_id, '')) = 0 OR p_new_status IS NULL OR coalesce(array_length(p_expected_statuses, 1), 0) = 0
+    OR length(coalesce(p_claim_token, '')) = 0 OR p_lease_seconds IS NULL OR p_lease_seconds < 1 OR p_lease_seconds > 3600 THEN
+    RAISE EXCEPTION 'invalid claim arguments' USING errcode = '22023';
+  END IF;
+
+  SELECT * INTO v_tx FROM public.yehja_payment_transactions WHERE id = p_transaction_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'payment transaction not found' USING errcode = 'P0033';
+  END IF;
+  IF v_tx.status <> ALL (p_expected_statuses) THEN
+    RAISE EXCEPTION 'unexpected payment status % (expected one of %)', v_tx.status, p_expected_statuses USING errcode = 'P0032';
+  END IF;
+  IF v_tx.lease_token IS NOT NULL AND v_tx.lease_token <> p_claim_token AND v_tx.lease_expires_at > clock_timestamp() THEN
+    RAISE EXCEPTION 'payment creation lease held by another worker' USING errcode = 'P0036';
+  END IF;
+
+  UPDATE public.yehja_payment_transactions
+  SET status = p_new_status,
+      lease_token = p_claim_token,
+      lease_expires_at = clock_timestamp() + make_interval(secs => p_lease_seconds),
+      updated_at = clock_timestamp()
+  WHERE id = p_transaction_id;
+
+  RETURN jsonb_build_object('transaction_id', p_transaction_id, 'status', p_new_status, 'lease_token', p_claim_token,
+    'lease_expires_at', clock_timestamp() + make_interval(secs => p_lease_seconds));
+END
+$func$;
+
+-- Lease-guarded variant of yehja_payment_set_status: the caller must still
+-- own a live lease. On terminal-for-creation states the lease is released.
+CREATE OR REPLACE FUNCTION public.yehja_payment_set_status_with_lease(
+  p_transaction_id text,
+  p_expected_statuses text[],
+  p_new_status text,
+  p_failure_code text DEFAULT NULL,
+  p_safe_message text DEFAULT NULL,
+  p_claim_token text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $func$
+DECLARE
+  v_tx public.yehja_payment_transactions%ROWTYPE;
+BEGIN
+  IF length(coalesce(p_transaction_id, '')) = 0 OR p_new_status IS NULL OR coalesce(array_length(p_expected_statuses, 1), 0) = 0 OR length(coalesce(p_claim_token, '')) = 0 THEN
+    RAISE EXCEPTION 'invalid transition arguments' USING errcode = '22023';
+  END IF;
+
+  SELECT * INTO v_tx FROM public.yehja_payment_transactions WHERE id = p_transaction_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'payment transaction not found' USING errcode = 'P0033';
+  END IF;
+  IF v_tx.status <> ALL (p_expected_statuses) THEN
+    RAISE EXCEPTION 'unexpected payment status % (expected one of %)', v_tx.status, p_expected_statuses USING errcode = 'P0032';
+  END IF;
+  IF v_tx.lease_token IS NULL OR v_tx.lease_token <> p_claim_token OR v_tx.lease_expires_at IS NULL OR v_tx.lease_expires_at <= clock_timestamp() THEN
+    RAISE EXCEPTION 'payment creation lease lost or expired' USING errcode = 'P0037';
+  END IF;
+
+  UPDATE public.yehja_payment_transactions
+  SET status = p_new_status,
+      failure_code = CASE WHEN p_new_status IN ('failed', 'reconciliation_required', 'cancelled') THEN p_failure_code ELSE failure_code END,
+      safe_failure_message = CASE WHEN p_new_status IN ('failed', 'reconciliation_required', 'cancelled') THEN p_safe_message ELSE safe_failure_message END,
+      verified_at = CASE WHEN p_new_status = 'verified' THEN now() ELSE verified_at END,
+      settled_at = CASE WHEN p_new_status = 'settled' THEN now() ELSE settled_at END,
+      lease_token = CASE WHEN p_new_status IN ('redirect_pending', 'failed', 'reconciliation_required', 'cancelled') THEN NULL ELSE lease_token END,
+      lease_expires_at = CASE WHEN p_new_status IN ('redirect_pending', 'failed', 'reconciliation_required', 'cancelled') THEN NULL ELSE lease_expires_at END,
+      updated_at = clock_timestamp()
+  WHERE id = p_transaction_id;
+
+  RETURN jsonb_build_object('transaction_id', p_transaction_id, 'status', p_new_status);
+END
+$func$;
+
+-- Persist a created provider ticket ONLY for the current lease owner while
+-- the transaction is still in the claimed state. A stale worker that lost
+-- its lease (or whose transaction was completed by the new owner) is
+-- rejected with P0037 and can never overwrite the newer result.
+CREATE OR REPLACE FUNCTION public.yehja_payment_persist_ticket(
+  p_transaction_id text,
+  p_claim_token text,
+  p_provider_payment_token text,
+  p_provider_transaction_id text,
+  p_redirect_url text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $func$
+DECLARE
+  v_tx public.yehja_payment_transactions%ROWTYPE;
+BEGIN
+  IF length(coalesce(p_transaction_id, '')) = 0 OR length(coalesce(p_claim_token, '')) = 0 OR length(coalesce(p_redirect_url, '')) = 0 THEN
+    RAISE EXCEPTION 'invalid persist arguments' USING errcode = '22023';
+  END IF;
+
+  SELECT * INTO v_tx FROM public.yehja_payment_transactions WHERE id = p_transaction_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'payment transaction not found' USING errcode = 'P0033';
+  END IF;
+  IF v_tx.status <> 'payment_requested' OR v_tx.lease_token IS NULL OR v_tx.lease_token <> p_claim_token OR v_tx.lease_expires_at IS NULL OR v_tx.lease_expires_at <= clock_timestamp() THEN
+    RAISE EXCEPTION 'payment creation lease lost or transaction not in claimed state' USING errcode = 'P0037';
+  END IF;
+
+  UPDATE public.yehja_payment_transactions
+  SET provider_payment_token = p_provider_payment_token,
+      provider_transaction_id = p_provider_transaction_id,
+      redirect_url = p_redirect_url,
+      updated_at = clock_timestamp()
+  WHERE id = p_transaction_id;
+
+  RETURN jsonb_build_object('transaction_id', p_transaction_id, 'status', v_tx.status);
+END
+$func$;
+
+REVOKE ALL ON FUNCTION public.yehja_payment_claim_creation(text, text[], text, text, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.yehja_payment_set_status_with_lease(text, text[], text, text, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.yehja_payment_persist_ticket(text, text, text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.yehja_payment_finalize_order(text, text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.yehja_payment_set_status(text, text[], text, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.yehja_payment_finalize_order(text, text, text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.yehja_payment_set_status(text, text[], text, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.yehja_payment_claim_creation(text, text[], text, text, integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.yehja_payment_set_status_with_lease(text, text[], text, text, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.yehja_payment_persist_ticket(text, text, text, text, text) TO service_role;
 
 COMMENT ON FUNCTION public.yehja_payment_finalize_order IS 'نهایی‌سازی پرداخت سفارش دقیقاً یک‌بار با قفل ردیف؛ callback تکراری بی‌اثر است.';
 COMMENT ON FUNCTION public.yehja_payment_set_status IS 'تغییر وضعیت محافظت‌شده تراکنش پرداخت؛ وضعیت غیرمنتظره ⇒ P0032.';

@@ -762,6 +762,45 @@ async function rpcPaymentSetStatus(txId: string, expected: string[], next: strin
   return { ok: false, unexpected: code === 'P0032' }
 }
 
+async function rpcErrorCode(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '')
+  try { return String((JSON.parse(text) as Record<string, unknown>)?.code ?? '') } catch { return '' }
+}
+
+// A2: payment-creation lease helpers. The claim is atomic in the database:
+// only the lease owner may call the provider, persist its ticket, or move the
+// transaction out of the claimed state. A worker that lost its lease gets
+// leaseHeld/leaseLost and must not mutate the newer owner's state.
+async function rpcClaimCreation(txId: string, expected: string[], next: string, claimToken: string, leaseSeconds: number): Promise<{ ok: boolean; leaseHeld?: boolean }> {
+  const res = await rest('rpc/yehja_payment_claim_creation', {
+    method: 'POST',
+    body: JSON.stringify({ p_transaction_id: txId, p_expected_statuses: expected, p_new_status: next, p_claim_token: claimToken, p_lease_seconds: leaseSeconds }),
+  })
+  if (res.ok) return { ok: true }
+  const code = await rpcErrorCode(res)
+  return { ok: false, leaseHeld: code === 'P0036' }
+}
+
+async function rpcSetStatusWithLease(txId: string, expected: string[], next: string, failureCode: string | null, safeMsg: string | null, claimToken: string): Promise<{ ok: boolean; leaseLost?: boolean }> {
+  const res = await rest('rpc/yehja_payment_set_status_with_lease', {
+    method: 'POST',
+    body: JSON.stringify({ p_transaction_id: txId, p_expected_statuses: expected, p_new_status: next, p_failure_code: failureCode, p_safe_message: safeMsg, p_claim_token: claimToken }),
+  })
+  if (res.ok) return { ok: true }
+  const code = await rpcErrorCode(res)
+  return { ok: false, leaseLost: code === 'P0037' }
+}
+
+async function rpcPersistTicket(txId: string, claimToken: string, providerToken: string | null, providerTxnId: string | null, redirectUrl: string): Promise<{ ok: boolean; leaseLost?: boolean }> {
+  const res = await rest('rpc/yehja_payment_persist_ticket', {
+    method: 'POST',
+    body: JSON.stringify({ p_transaction_id: txId, p_claim_token: claimToken, p_provider_payment_token: providerToken, p_provider_transaction_id: providerTxnId, p_redirect_url: redirectUrl }),
+  })
+  if (res.ok) return { ok: true }
+  const code = await rpcErrorCode(res)
+  return { ok: false, leaseLost: code === 'P0037' }
+}
+
 async function rpcFinalizeOrder(orderId: string, providerKey: string, txId: string, providerRef: string | null): Promise<{ ok: boolean; already: boolean }> {
   const res = await rest('rpc/yehja_payment_finalize_order', {
     method: 'POST',
@@ -806,7 +845,7 @@ function refundSafeView(rf: PaymentRefundRow) {
   }
 }
 
-const ACTIVE_TX_STATUSES = ['created', 'eligibility_pending', 'eligibility_approved', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'verified', 'settlement_pending', 'refund_pending']
+const ACTIVE_TX_STATUSES = ['created', 'eligibility_pending', 'eligibility_approved', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'verified', 'cancel_pending', 'settlement_pending', 'refund_pending']
 // N-5: callback hints (amount mismatch / failure / cancel) may only move
 // pre-verification states. Protected states — verified, settlement_pending,
 // settled, refund_pending, partially_refunded, refunded — can never be
@@ -3325,18 +3364,23 @@ const handler = async (req: Request): Promise<Response> => {
         return Array.isArray(rows) && rows[0] ? rows[0] : null
       }
       const fetchUncertainTx = async (): Promise<PaymentTxRow | null> => {
-        const res = await rest(`yehja_payment_transactions?select=*&order_id=eq.${encodeURIComponent(orderId)}&provider_key=eq.${encodeURIComponent(providerKey)}&status=eq.reconciliation_required&failure_code=eq.PAYMENT_CREATE_UNCERTAIN&order=created_at.desc&limit=1`).catch(() => null)
+        // Any uncertain reconciliation (creation/cancel/verify/settle) retains
+        // the reservation; the DB partial index enforces the same rule.
+        const res = await rest(`yehja_payment_transactions?select=*&order_id=eq.${encodeURIComponent(orderId)}&provider_key=eq.${encodeURIComponent(providerKey)}&status=eq.reconciliation_required&order=created_at.desc&limit=20`).catch(() => null)
         if (!res?.ok) return null
         const rows = (await res.json().catch(() => [])) as PaymentTxRow[]
-        return Array.isArray(rows) && rows[0] ? rows[0] : null
+        return (Array.isArray(rows) ? rows : []).find((r) => String(r.failure_code ?? '').includes('UNCERTAIN')) ?? null
       }
       const caps = adapter.getCapabilities()
-      const CREATE_TICKET_STALE_MS = 120_000
+      const CREATE_TICKET_LEASE_SECONDS = 120
       // Drives one reserved transaction to a provider ticket. Safe to call on
       // retry after a process interruption: the persisted merchant_reference
-      // is reused, and only the request that wins the guarded transition into
-      // payment_requested (or the stale-payment_requested claim) may call the
-      // provider — concurrent retries return the existing transaction instead.
+      // is reused, and only the current lease owner may call the provider or
+      // persist its result — other retries return the existing transaction.
+      // Exactly-once provider creation cannot be guaranteed against a crash
+      // after the provider processed a request but before we persisted it;
+      // that window is handled as uncertain creation under the same
+      // merchant_reference, never as a blind second ticket.
       const createTicketForTx = async (initial: PaymentTxRow): Promise<Response> => {
         const tx = (await getPaymentTxById(initial.id).catch(() => null)) ?? initial
         if (tx.provider_payment_token || tx.redirect_url) {
@@ -3372,16 +3416,14 @@ const handler = async (req: Request): Promise<Response> => {
             cur = 'eligibility_approved'
           }
         }
-        if (cur === 'payment_requested') {
-          const updatedMs = Date.parse(String(tx.updated_at ?? ''))
-          const stale = Number.isFinite(updatedMs) && Date.now() - updatedMs > CREATE_TICKET_STALE_MS
-          if (!stale) return dedupeTxJson(tx)
-          const claim = await rpcPaymentSetStatus(tx.id, ['payment_requested'], 'payment_requested', null, null)
-          if (!claim.ok) return dedupeTxJson(tx)
-        } else {
-          const claim = await rpcPaymentSetStatus(tx.id, caps.eligibility ? ['eligibility_approved'] : ['created'], 'payment_requested', null, null)
-          if (!claim.ok) return dedupeTxJson(tx)
-        }
+        // A2: exclusive lease claim (atomic compare-and-set in the database).
+        // A live lease owned by another worker denies this claim even if that
+        // worker is merely paused; an expired lease is reclaimable here. The
+        // same persisted merchant_reference is reused across recovery.
+        const claimToken = 'lease-' + crypto.randomUUID()
+        const claimExpected = cur === 'payment_requested' ? ['payment_requested'] : caps.eligibility ? ['eligibility_approved'] : ['created']
+        const claim = await rpcClaimCreation(tx.id, claimExpected, 'payment_requested', claimToken, CREATE_TICKET_LEASE_SECONDS)
+        if (!claim.ok) return dedupeTxJson(tx)
         const createRes = await adapter.createPayment(cfg, {
           amountToman: placed.total,
           merchantReference: tx.merchant_reference,
@@ -3394,31 +3436,33 @@ const handler = async (req: Request): Promise<Response> => {
         })
         if (!createRes.ok) {
           if (createRes.uncertain) {
-            await rpcPaymentSetStatus(tx.id, ['payment_requested'], 'reconciliation_required', 'PAYMENT_CREATE_UNCERTAIN', 'نتیجهٔ ساخت پرداخت نزد ارائه‌دهنده نامشخص است؛ پرداخت تکراری ساخته نشد.')
+            const failTx = await rpcSetStatusWithLease(tx.id, ['payment_requested'], 'reconciliation_required', 'PAYMENT_CREATE_UNCERTAIN', 'نتیجهٔ ساخت پرداخت نزد ارائه‌دهنده نامشخص است؛ پرداخت تکراری ساخته نشد.', claimToken)
+            if (!failTx.ok) { const fresh = await getPaymentTxById(tx.id).catch(() => null); return fresh ? dedupeTxJson(fresh) : json({ error: 'مالکیت ایجاد پرداخت از دست رفت.', code: 'LEASE_LOST', transactionId: tx.id }, 409) }
             return json({ error: 'نتیجهٔ ساخت پرداخت نامشخص است؛ سفارش پرداخت‌شده تلقی نمی‌شود و نیازمند بررسی است.', code: 'PAYMENT_CREATE_UNCERTAIN', transactionId: tx.id }, 502)
           }
-          await rpcPaymentSetStatus(tx.id, ['payment_requested'], 'failed', createRes.code, createRes.message.slice(0, 300))
+          const failTx = await rpcSetStatusWithLease(tx.id, ['payment_requested'], 'failed', createRes.code, createRes.message.slice(0, 300), claimToken)
+          if (!failTx.ok) { const fresh = await getPaymentTxById(tx.id).catch(() => null); return fresh ? dedupeTxJson(fresh) : json({ error: 'مالکیت ایجاد پرداخت از دست رفت.', code: 'LEASE_LOST', transactionId: tx.id }, 409) }
           return json({ error: createRes.message, code: createRes.code, transactionId: tx.id }, createRes.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
         }
-        const ticketPatchRes = await rest(`yehja_payment_transactions?id=eq.${encodeURIComponent(tx.id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            provider_payment_token: createRes.data.providerPaymentToken,
-            provider_transaction_id: createRes.data.providerTransactionId,
-            redirect_url: createRes.data.redirectUrl,
-            updated_at: new Date().toISOString(),
-          }),
-          headers: { Prefer: 'return=minimal' },
-        }).catch(() => null)
-        if (!ticketPatchRes?.ok) {
+        const persistRes = await rpcPersistTicket(tx.id, claimToken, createRes.data.providerPaymentToken, createRes.data.providerTransactionId, createRes.data.redirectUrl)
+        if (!persistRes.ok) {
+          if (persistRes.leaseLost) {
+            // A newer worker owns (or completed) this creation: never
+            // overwrite its persisted ticket or state with our stale result.
+            const fresh = await getPaymentTxById(tx.id).catch(() => null)
+            return fresh ? dedupeTxJson(fresh) : json({ error: 'مالکیت ایجاد پرداخت از دست رفت.', code: 'LEASE_LOST', transactionId: tx.id }, 409)
+          }
           // Ticket may exist at the provider but was not persisted: treat as
-          // uncertain creation (the uncertain-create unique index now blocks
-          // any second ticket for this order+provider).
-          await rpcPaymentSetStatus(tx.id, ['payment_requested'], 'reconciliation_required', 'PAYMENT_CREATE_UNCERTAIN', 'ذخیرهٔ نتیجهٔ ساخت پرداخت نزد ارائه‌دهنده ناموفق بود؛ پرداخت تکراری ساخته نشد.')
+          // uncertain creation (the reservation index blocks any second
+          // ticket for this order+provider until reconciliation).
+          await rpcSetStatusWithLease(tx.id, ['payment_requested'], 'reconciliation_required', 'PAYMENT_CREATE_UNCERTAIN', 'ذخیرهٔ نتیجهٔ ساخت پرداخت نزد ارائه‌دهنده ناموفق بود؛ پرداخت تکراری ساخته نشد.', claimToken)
           return json({ error: 'نتیجهٔ ساخت پرداخت نامشخص است؛ سفارش پرداخت‌شده تلقی نمی‌شود و نیازمند بررسی است.', code: 'PAYMENT_CREATE_UNCERTAIN', transactionId: tx.id }, 502)
         }
-        const toRedirect = await rpcPaymentSetStatus(tx.id, ['payment_requested'], 'redirect_pending', null, null)
-        if (!toRedirect.ok) return json({ error: 'وضعیت تراکنش پرداخت قابل به‌روزرسانی نیست.', code: 'TX_STATE_FAILED', transactionId: tx.id }, 500)
+        const toRedirect = await rpcSetStatusWithLease(tx.id, ['payment_requested'], 'redirect_pending', null, null, claimToken)
+        if (!toRedirect.ok) {
+          const fresh = await getPaymentTxById(tx.id).catch(() => null)
+          return fresh ? dedupeTxJson(fresh) : json({ error: 'وضعیت تراکنش پرداخت قابل به‌روزرسانی نیست.', code: 'TX_STATE_FAILED', transactionId: tx.id }, 500)
+        }
         await audit(profile, 'payment_created', tx.id, { provider: providerKey, orderId, amountToman: placed.total })
         return json({ ok: true, transactionId: tx.id, redirectUrl: createRes.data.redirectUrl, provider: providerKey })
       }
@@ -3570,14 +3614,45 @@ const handler = async (req: Request): Promise<Response> => {
         }),
         headers: { Prefer: 'return=representation' },
       })
-      if (!insRes.ok) return json({ error: 'ثبت درخواست عودت ناموفق بود.', code: 'REFUND_CREATE_FAILED' }, 502)
+      if (!insRes.ok) {
+        // A4: a concurrent same-key insert may have won the race. Re-query
+        // with transaction-scoped criteria instead of a spurious 502.
+        const againRes = await rest(`yehja_payment_refunds?select=*&idempotency_key=eq.${encodeURIComponent(idem)}&transaction_id=eq.${encodeURIComponent(txId)}&limit=1`).catch(() => null)
+        if (againRes?.ok) {
+          const againRows = (await againRes.json().catch(() => [])) as PaymentRefundRow[]
+          if (Array.isArray(againRows) && againRows[0]) {
+            if (body?.amountToman !== undefined && Number(againRows[0].amount) !== Number(body.amountToman)) {
+              return json({ error: 'کلید idempotency قبلاً با مبلغ دیگری استفاده شده است.', code: 'IDEMPOTENCY_KEY_REUSED' }, 409)
+            }
+            return json({ ok: true, deduplicated: true, refund: refundSafeView(againRows[0]) })
+          }
+        }
+        const againProbeRes = await rest(`yehja_payment_refunds?select=transaction_id&idempotency_key=eq.${encodeURIComponent(idem)}&limit=1`).catch(() => null)
+        if (againProbeRes?.ok) {
+          const againProbeRows = (await againProbeRes.json().catch(() => [])) as Array<{ transaction_id?: unknown }>
+          if (Array.isArray(againProbeRows) && againProbeRows[0]) {
+            return json({ error: 'کلید idempotency قبلاً برای تراکنش دیگری استفاده شده است.', code: 'IDEMPOTENCY_KEY_REUSED' }, 409)
+          }
+        }
+        return json({ error: 'ثبت درخواست عودت ناموفق بود.', code: 'REFUND_CREATE_FAILED' }, 502)
+      }
       // F-B4: reserve the refundable balance atomically BEFORE any provider call.
       // A concurrent refund — even with a different idempotency key — loses this
       // guarded transition and is rejected without touching the provider, so two
       // in-flight refunds can never spend the same balance twice.
       const reserve = await rpcPaymentSetStatus(txId, ['verified', 'settled', 'partially_refunded'], 'refund_pending', null, null)
       if (!reserve.ok) {
-        await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'failed', safe_failure_message: 'رزرو هم‌زمان عودت با درخواست دیگری تداخل داشت؛ هیچ فراخوانی به ارائه‌دهنده انجام نشد.', updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+        // A3: the losing refund row MUST NOT stay falsely pending — it would
+        // keep counting against the balance and block the parent forever.
+        // No provider call was made for this refund. Retry the marking once;
+        // if persistence still fails, surface a safe error (the pending row
+        // remains visible and inquiry-resolvable; the winner is untouched).
+        let loserMarked = false
+        for (let attempt = 0; attempt < 2 && !loserMarked; attempt++) {
+          const loserPatchRes = await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'failed', safe_failure_message: 'رزرو هم‌زمان عودت با درخواست دیگری تداخل داشت؛ هیچ فراخوانی به ارائه‌دهنده انجام نشد.', updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } }).catch(() => null)
+          loserMarked = loserPatchRes?.ok === true
+        }
+        if (!loserMarked) return json({ error: 'ثبت نتیجهٔ تداخل رزرو عودت ناموفق بود؛ از بخش تطبیق پیگیری کنید و درخواست جدید نسازید.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
         return json({ error: 'درخواست عودت دیگری برای این تراکنش در حال انجام است.', code: 'REFUND_RESERVATION_CONFLICT' }, 409)
       }
       const refundRes = await adapter.refundPayment(loaded.cfg, {
@@ -3593,12 +3668,24 @@ const handler = async (req: Request): Promise<Response> => {
         }
         const failedPatchRes = await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'failed', safe_failure_message: refundRes.message.slice(0, 300), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } }).catch(() => null)
         if (!failedPatchRes?.ok) return json({ error: 'ذخیرهٔ نتیجهٔ عودت ناموفق بود؛ وضعیت برای بررسی تطبیق باقی ماند.', code: 'REFUND_PERSIST_FAILED', refundId }, 502)
-        // Definite failure only: release the reservation back to the status derived
-        // from refunds that actually succeeded. Uncertain failures never reach here.
-        const succeededRial = priorRefunds.filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
-        const restoreTo = succeededRial >= Number(tx.provider_amount) ? 'refunded' : succeededRial > 0 ? 'partially_refunded' : (tx.settled_at ? 'settled' : 'verified')
-        const restoreTx = await rpcPaymentSetStatus(txId, ['refund_pending'], restoreTo, null, null)
-        if (!restoreTx.ok) { /* a concurrent inquiry already moved the parent state */ }
+        // Definite failure only (A3): recompute from FRESH persisted refunds
+        // immediately before restoring — the pre-call snapshot may be stale if
+        // a concurrent inquiry succeeded meanwhile, and a newer non-terminal
+        // refund must keep the parent in refund_pending. Uncertain failures
+        // never reach here. If the fresh read fails, leave the parent
+        // reserved (recoverable via inquiry) instead of guessing.
+        const freshRefundsRes = await rest(`yehja_payment_refunds?select=id,provider_amount,status&transaction_id=eq.${encodeURIComponent(txId)}&limit=50`).catch(() => null)
+        if (freshRefundsRes?.ok) {
+          const freshRows = ((await freshRefundsRes.json().catch(() => [])) as Array<{ id?: string; provider_amount: number; status: string }>)
+          const rowsNow = Array.isArray(freshRows) ? freshRows : []
+          const hasOtherNonTerminal = rowsNow.some((r) => String(r.id ?? '') !== refundId && ['pending', 'processing', 'reconciliation_required'].includes(r.status))
+          if (!hasOtherNonTerminal) {
+            const succeededRial = rowsNow.filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
+            const restoreTo = succeededRial >= Number(tx.provider_amount) ? 'refunded' : succeededRial > 0 ? 'partially_refunded' : (tx.settled_at ? 'settled' : 'verified')
+            const restoreTx = await rpcPaymentSetStatus(txId, ['refund_pending'], restoreTo, null, null)
+            if (!restoreTx.ok) { /* a concurrent inquiry already moved the parent state */ }
+          }
+        }
         return json({ error: refundRes.message, code: refundRes.code, refundId }, refundRes.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
       }
       const processingPatchRes = await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'processing', provider_reference: refundRes.data.providerReference, updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } }).catch(() => null)
@@ -3698,7 +3785,7 @@ const handler = async (req: Request): Promise<Response> => {
         : await adapter.cancelPayment(loaded.cfg, { providerPaymentToken: tx.provider_payment_token, merchantReference: tx.merchant_reference })
       if (!res.ok) {
         if (res.uncertain) {
-          await rpcPaymentSetStatus(txId, ['cancel_pending'], 'reconciliation_required', res.code, res.message.slice(0, 300))
+          await rpcPaymentSetStatus(txId, ['cancel_pending'], 'reconciliation_required', 'CANCEL_UNCERTAIN', `${res.code}: ${res.message}`.slice(0, 300))
           return json({ error: res.message, code: res.code, transactionId: txId }, 502)
         }
         const restored = await rpcPaymentSetStatus(txId, ['cancel_pending'], tx.status, null, null)
