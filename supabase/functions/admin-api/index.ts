@@ -866,32 +866,32 @@ async function handlePaymentCallback(req: Request): Promise<Response> {
     return redirect('pending')
   }
   const nowIso = new Date().toISOString()
-  const mergedTx: PaymentTxRow = {
-    ...tx,
-    purchase_type: parsed.purchaseType ?? tx.purchase_type,
-    provider_transaction_id: parsed.providerTransactionId ?? tx.provider_transaction_id,
+  const cbPurchaseType = parsed.purchaseType ?? tx.purchase_type
+  const cbTrackingCode = parsed.providerTransactionId ?? tx.provider_transaction_id
+  // F-B2: the guarded transition owns the race. Callback-supplied identifiers are
+  // persisted only AFTER this request wins the transition; a concurrent or forged
+  // callback whose transition is rejected can never overwrite stored references.
+  const toCallback = await rpcPaymentSetStatus(tx.id, ['created', 'eligibility_approved', 'payment_requested', 'redirect_pending'], 'callback_received', null, null)
+  if (!toCallback.ok) {
+    return redirect(tx.status === 'verified' || tx.status === 'settled' ? 'success' : tx.status === 'failed' || tx.status === 'cancelled' ? 'failed' : 'pending')
   }
   await rest(`yehja_payment_transactions?id=eq.${encodeURIComponent(tx.id)}`, {
     method: 'PATCH',
     body: JSON.stringify({
       callback_received_at: nowIso,
-      purchase_type: mergedTx.purchase_type,
-      provider_transaction_id: mergedTx.provider_transaction_id,
+      purchase_type: cbPurchaseType,
+      provider_transaction_id: cbTrackingCode,
       updated_at: nowIso,
     }),
     headers: { Prefer: 'return=minimal' },
   }).catch(() => null)
-  const toCallback = await rpcPaymentSetStatus(tx.id, ['created', 'eligibility_approved', 'payment_requested', 'redirect_pending'], 'callback_received', null, null)
-  if (!toCallback.ok) {
-    return redirect(tx.status === 'verified' || tx.status === 'settled' ? 'success' : tx.status === 'failed' || tx.status === 'cancelled' ? 'failed' : 'pending')
-  }
   await rpcPaymentSetStatus(tx.id, ['callback_received'], 'verification_pending', null, null)
   const caps = adapter.getCapabilities()
   const verifyRes = await adapter.verifyPayment(loaded.cfg, {
     merchantReference: tx.merchant_reference,
-    providerTransactionId: mergedTx.provider_transaction_id,
+    providerTransactionId: cbTrackingCode,
     providerPaymentToken: tx.provider_payment_token,
-    purchaseType: mergedTx.purchase_type,
+    purchaseType: cbPurchaseType,
     expectedAmountRial: Number(tx.provider_amount),
   })
   if (!verifyRes.ok) {
@@ -3216,8 +3216,9 @@ const handler = async (req: Request): Promise<Response> => {
       }
       const presence = await serviceSecretPresence(def.secretKeys)
       const configured = serviceConfigured(def, presence)
-      // Phase 1 honesty rule: no provider adapter exists yet, so this never performs a
-      // provider call and can only reach 'config_checked' (presence + state), never verified.
+      // Honesty rule (Phase 1/2): this verification never performs a provider call.
+      // Without settled/verified transaction evidence in the same environment
+      // (checked above) it can only reach 'config_checked' (presence + state).
       const result = configured
         ? (existing.enabled
             ? { verification_status: 'config_checked', verification_mode: null, last_verification_result: 'config_checked_only_no_provider_call', last_error_summary: null as string | null }
@@ -3288,33 +3289,58 @@ const handler = async (req: Request): Promise<Response> => {
           return json({ ok: true, deduplicated: true, transactionId: tx.id, redirectUrl: tx.redirect_url, status: tx.status, provider: providerKey })
         }
       }
+      // F-B3: an uncertain previous creation may already hold a provider ticket.
+      // Until reconciliation resolves it, never mint a second ticket for the same
+      // order+provider — return the existing transaction instead.
+      const uncertainRes = await rest(`yehja_payment_transactions?select=*&order_id=eq.${encodeURIComponent(orderId)}&provider_key=eq.${encodeURIComponent(providerKey)}&status=eq.reconciliation_required&failure_code=eq.PAYMENT_CREATE_UNCERTAIN&order=created_at.desc&limit=1`).catch(() => null)
+      if (uncertainRes?.ok) {
+        const uncertain = (await uncertainRes.json().catch(() => [])) as PaymentTxRow[]
+        if (Array.isArray(uncertain) && uncertain[0]) {
+          const tx = uncertain[0]
+          return json({ ok: true, deduplicated: true, transactionId: tx.id, redirectUrl: tx.redirect_url, status: tx.status, provider: providerKey })
+        }
+      }
       const caps = adapter.getCapabilities()
       if (caps.eligibility) {
         const el = await adapter.checkEligibility(cfg, amountRial)
         if (!el.ok) return json({ error: el.message, code: el.code }, el.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
         if (!el.data.eligible) return json({ error: 'مبلغ این سفارش برای پرداخت اقساطی این ارائه‌دهنده واجد شرایط نیست.', code: 'NOT_ELIGIBLE' }, 409)
       }
-      const countRes = await rest(`yehja_payment_transactions?select=id&order_id=eq.${encodeURIComponent(orderId)}&provider_key=eq.${encodeURIComponent(providerKey)}&limit=20`).catch(() => null)
-      const priorCount = countRes?.ok ? ((await countRes.json().catch(() => [])) as unknown[]).length : 0
-      const merchantReference = (`yh-${placed.code}` + (priorCount > 0 ? `-${priorCount + 1}` : '')).slice(0, 90)
+      // F-B1: the merchant reference carries a 64-bit cryptographic suffix so it
+      // cannot be guessed from the (sequential, often disclosed) order number.
+      // It is persisted once on the transaction row: same-key retries and the
+      // active-transaction dedupe above recover exactly this reference. Per
+      // attempt the reference is unique (random + DB UNIQUE backstop). Length
+      // stays far below the DigiPay 100-char providerId limit.
+      const newMerchantReference = () => {
+        const rand = Array.from(crypto.getRandomValues(new Uint8Array(8))).map((b) => b.toString(16).padStart(2, '0')).join('')
+        return `yh-${placed.code}-${rand}`.slice(0, 90)
+      }
       const txId = 'pay-' + crypto.randomUUID().replace(/-/g, '').slice(0, 20)
-      const insRes = await rest('yehja_payment_transactions', {
+      const insertTx = (reference: string) => rest('yehja_payment_transactions', {
         method: 'POST',
         body: JSON.stringify({
           id: txId, order_id: orderId, user_id: String(profile.id), provider_key: providerKey,
           environment: row.mode, status: 'created', amount: placed.total, currency: 'IRT',
-          provider_amount: amountRial, provider_currency: 'IRR', merchant_reference: merchantReference,
+          provider_amount: amountRial, provider_currency: 'IRR', merchant_reference: reference,
           idempotency_key: idem,
         }),
         headers: { Prefer: 'return=representation' },
       })
+      let merchantReference = newMerchantReference()
+      let insRes = await insertTx(merchantReference)
       if (!insRes.ok) {
         const again = await rest(`yehja_payment_transactions?select=*&idempotency_key=eq.${encodeURIComponent(idem)}&limit=1`).catch(() => null)
         if (again?.ok) {
           const rows2 = (await again.json().catch(() => [])) as PaymentTxRow[]
           if (rows2[0]) return json({ ok: true, deduplicated: true, transactionId: rows2[0].id, redirectUrl: rows2[0].redirect_url, status: rows2[0].status, provider: providerKey })
         }
-        return json({ error: 'ساخت تراکنش پرداخت ناموفق بود.', code: 'TX_CREATE_FAILED' }, 502)
+        // Random-reference collision (or a same-key insert that has not landed in
+        // the re-check yet): retry exactly once with a fresh reference. A second
+        // failure is a hard error — never a duplicate transaction.
+        merchantReference = newMerchantReference()
+        insRes = await insertTx(merchantReference)
+        if (!insRes.ok) return json({ error: 'ساخت تراکنش پرداخت ناموفق بود.', code: 'TX_CREATE_FAILED' }, 502)
       }
       if (caps.eligibility) {
         await rpcPaymentSetStatus(txId, ['created'], 'eligibility_pending', null, null)
@@ -3404,7 +3430,7 @@ const handler = async (req: Request): Promise<Response> => {
       const caps = adapter.getCapabilities()
       const refundsRes = await rest(`yehja_payment_refunds?select=provider_amount,status&transaction_id=eq.${encodeURIComponent(txId)}&limit=50`).catch(() => null)
       const priorRefunds = refundsRes?.ok ? (await refundsRes.json().catch(() => [])) as Array<{ provider_amount: number; status: string }> : []
-      const usedRial = (Array.isArray(priorRefunds) ? priorRefunds : []).filter((r) => ['pending', 'processing', 'succeeded'].includes(r.status)).reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
+      const usedRial = (Array.isArray(priorRefunds) ? priorRefunds : []).filter((r) => ['pending', 'processing', 'succeeded', 'reconciliation_required'].includes(r.status)).reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0) // F-B5: uncertain refunds keep their reservation until an inquiry resolves them
       const remainingRial = Number(tx.provider_amount) - usedRial
       const amountTomanIn = body?.amountToman
       const amountToman = amountTomanIn === undefined ? Math.floor(remainingRial / 10) : (typeof amountTomanIn === 'number' ? amountTomanIn : NaN)
@@ -3426,6 +3452,15 @@ const handler = async (req: Request): Promise<Response> => {
         headers: { Prefer: 'return=representation' },
       })
       if (!insRes.ok) return json({ error: 'ثبت درخواست عودت ناموفق بود.', code: 'REFUND_CREATE_FAILED' }, 502)
+      // F-B4: reserve the refundable balance atomically BEFORE any provider call.
+      // A concurrent refund — even with a different idempotency key — loses this
+      // guarded transition and is rejected without touching the provider, so two
+      // in-flight refunds can never spend the same balance twice.
+      const reserve = await rpcPaymentSetStatus(txId, ['verified', 'settled', 'partially_refunded'], 'refund_pending', null, null)
+      if (!reserve.ok) {
+        await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'failed', safe_failure_message: 'رزرو هم‌زمان عودت با درخواست دیگری تداخل داشت؛ هیچ فراخوانی به ارائه‌دهنده انجام نشد.', updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+        return json({ error: 'درخواست عودت دیگری برای این تراکنش در حال انجام است.', code: 'REFUND_RESERVATION_CONFLICT' }, 409)
+      }
       const refundRes = await adapter.refundPayment(loaded.cfg, {
         refundReference, amountRial, fullAmountRial: Number(tx.provider_amount),
         merchantReference: tx.merchant_reference, providerTransactionId: tx.provider_transaction_id,
@@ -3437,10 +3472,15 @@ const handler = async (req: Request): Promise<Response> => {
           return json({ error: 'نتیجهٔ ثبت عودت نزد ارائه‌دهنده نامشخص است؛ درخواست جدید نسازید و از بخش تطبیق پیگیری کنید.', code: refundRes.code, refundId }, 502)
         }
         await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'failed', safe_failure_message: refundRes.message.slice(0, 300), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+        // Definite failure only: release the reservation back to the status derived
+        // from refunds that actually succeeded. Uncertain failures never reach here.
+        const succeededRial = priorRefunds.filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
+        const restoreTo = succeededRial >= Number(tx.provider_amount) ? 'refunded' : succeededRial > 0 ? 'partially_refunded' : (tx.settled_at ? 'settled' : 'verified')
+        await rpcPaymentSetStatus(txId, ['refund_pending'], restoreTo, null, null)
         return json({ error: refundRes.message, code: refundRes.code, refundId }, refundRes.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' ? 409 : 502)
       }
       await rest(`yehja_payment_refunds?id=eq.${encodeURIComponent(refundId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'processing', provider_reference: refundRes.data.providerReference, updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
-      await rpcPaymentSetStatus(txId, ['verified', 'settled', 'partially_refunded'], 'refund_pending', null, null)
+      // The transaction is already in refund_pending (reserved before the call, F-B4).
       await audit(profile, 'payment_refund_created', refundId, { transactionId: txId, provider: providerKey, amountToman })
       const savedRes = await rest(`yehja_payment_refunds?select=*&id=eq.${encodeURIComponent(refundId)}&limit=1`).catch(() => null)
       const saved = savedRes?.ok ? ((await savedRes.json().catch(() => [])) as PaymentRefundRow[])[0] : null
@@ -3472,6 +3512,17 @@ const handler = async (req: Request): Promise<Response> => {
         const txNext = succeededRial >= Number(tx.provider_amount) ? 'refunded' : 'partially_refunded'
         await rpcPaymentSetStatus(tx.id, ['verified', 'settled', 'refund_pending', 'partially_refunded'], txNext, null, null)
       }
+      if (nextStatus === 'failed') {
+        // F-B6: a definitively failed refund frees its reservation. The restored
+        // status derives from refunds that actually succeeded; refunds still
+        // processing/reconciliation_required keep their reservations (F-B5) and
+        // are resolved by their own inquiries — nothing is freed automatically.
+        const allRes = await rest(`yehja_payment_refunds?select=provider_amount,status&transaction_id=eq.${encodeURIComponent(tx.id)}&limit=50`).catch(() => null)
+        const all = allRes?.ok ? (await allRes.json().catch(() => [])) as Array<{ provider_amount: number; status: string }> : []
+        const succeededRial = (Array.isArray(all) ? all : []).filter((r) => r.status === 'succeeded').reduce((sum, r) => sum + Number(r.provider_amount ?? 0), 0)
+        const txNext = succeededRial >= Number(tx.provider_amount) ? 'refunded' : succeededRial > 0 ? 'partially_refunded' : (tx.settled_at ? 'settled' : 'verified')
+        await rpcPaymentSetStatus(tx.id, ['refund_pending'], txNext, null, null)
+      }
       await audit(profile, 'payment_refund_status', refundId, { status: nextStatus })
       return json({ ok: true, refundId, status: nextStatus })
     }
@@ -3489,7 +3540,12 @@ const handler = async (req: Request): Promise<Response> => {
         ? await adapter.revertPayment(loaded.cfg, { providerPaymentToken: tx.provider_payment_token, merchantReference: tx.merchant_reference })
         : await adapter.cancelPayment(loaded.cfg, { providerPaymentToken: tx.provider_payment_token, merchantReference: tx.merchant_reference })
       if (!res.ok) return json({ error: res.message, code: res.code }, res.code === 'BLOCKED_PENDING_OFFICIAL_SPEC' || res.code === 'UNSUPPORTED' ? 409 : 502)
-      await rpcPaymentSetStatus(txId, ['created', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'verified'], 'cancelled', 'OWNER_CANCELLED', 'تراکنش توسط مالک لغو شد.')
+      const cancelTx = await rpcPaymentSetStatus(txId, ['created', 'payment_requested', 'redirect_pending', 'callback_received', 'verification_pending', 'verified'], 'cancelled', 'OWNER_CANCELLED', 'تراکنش توسط مالک لغو شد.')
+      if (!cancelTx.ok) {
+        // Never report a successful cancellation the state machine rejected.
+        await audit(profile, 'payment_cancel_conflict', txId, { provider: tx.provider_key, via: useRevert ? 'revert' : 'cancel' })
+        return json({ error: 'وضعیت فعلی تراکنش اجازهٔ لغو نمی‌دهد (ممکن است هم‌زمان تغییر کرده باشد).', code: 'CANCEL_STATE_CONFLICT', transactionId: txId }, 409)
+      }
       await audit(profile, 'payment_cancelled', txId, { provider: tx.provider_key, via: useRevert ? 'revert' : 'cancel' })
       return json({ ok: true, transactionId: txId, status: 'cancelled' })
     }

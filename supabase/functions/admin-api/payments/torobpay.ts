@@ -23,7 +23,7 @@ import {
   providerErr, providerOk,
 } from './types.ts'
 import {
-  asFiniteNumber, asRecord, asString, providerFetchJson, ProviderNetworkError,
+  asFiniteNumber, asRecord, asString, credentialFingerprint, providerFetchJson, ProviderNetworkError,
   tokenCacheDelete, tokenCacheGet, tokenCacheSet,
 } from './http.ts'
 
@@ -80,12 +80,16 @@ export class TorobPayAdapter implements PaymentProvider {
     return null
   }
 
-  private tokenKey(cfg: ProviderConfig): string {
-    return `torobpay:${cfg.environment}:${this.baseUrl(cfg)}:${cfg.credentials.TOROBPAY_CLIENT_ID ?? ''}`
+  private async tokenKey(cfg: ProviderConfig): Promise<string> {
+    const fp = await credentialFingerprint([
+      cfg.credentials.TOROBPAY_CLIENT_ID ?? '', cfg.credentials.TOROBPAY_CLIENT_SECRET ?? '',
+      cfg.credentials.TOROBPAY_USERNAME ?? '', cfg.credentials.TOROBPAY_PASSWORD ?? '',
+    ])
+    return `torobpay:${cfg.environment}:${this.baseUrl(cfg)}:${fp}`
   }
 
   private async bearerToken(cfg: ProviderConfig, forceRefresh = false): Promise<string | null> {
-    const key = this.tokenKey(cfg)
+    const key = await this.tokenKey(cfg)
     if (!forceRefresh) {
       const cached = tokenCacheGet(key)
       if (cached) return cached

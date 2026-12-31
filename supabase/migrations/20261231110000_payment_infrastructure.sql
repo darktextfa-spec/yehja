@@ -153,6 +153,9 @@ END $$;
 -- =====================================================================
 -- Finalize an order as paid exactly once. Locks the order row; a duplicate callback
 -- returns {already:true} without side effects; a different payer raises P0031.
+-- Defense in depth: the transaction row is locked and cross-checked against the
+-- order/provider inside the same transaction before any write (P0033 unknown
+-- transaction, P0034 transaction/order mismatch, P0035 transaction not verified).
 CREATE OR REPLACE FUNCTION public.yehja_payment_finalize_order(
   p_order_id text,
   p_provider_key text,
@@ -166,6 +169,7 @@ SET search_path = ''
 AS $func$
 DECLARE
   v_order public.yehja_orders%ROWTYPE;
+  v_tx public.yehja_payment_transactions%ROWTYPE;
 BEGIN
   IF length(coalesce(p_order_id, '')) = 0 OR p_provider_key NOT IN ('digipay', 'snappay', 'torobpay') OR length(coalesce(p_transaction_id, '')) = 0 THEN
     RAISE EXCEPTION 'invalid finalize arguments' USING errcode = '22023';
@@ -174,6 +178,19 @@ BEGIN
   SELECT * INTO v_order FROM public.yehja_orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'order not found' USING errcode = 'P0030';
+  END IF;
+
+  -- Cross-check inside the same locking boundary: the transaction must exist,
+  -- belong to this order and provider, and already be server-verified.
+  SELECT * INTO v_tx FROM public.yehja_payment_transactions WHERE id = p_transaction_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'payment transaction not found' USING errcode = 'P0033';
+  END IF;
+  IF v_tx.order_id <> p_order_id OR v_tx.provider_key <> p_provider_key THEN
+    RAISE EXCEPTION 'payment transaction does not belong to order/provider' USING errcode = 'P0034';
+  END IF;
+  IF v_tx.status NOT IN ('verified', 'settlement_pending', 'settled') THEN
+    RAISE EXCEPTION 'payment transaction is not verified' USING errcode = 'P0035';
   END IF;
 
   IF coalesce(v_order.payment_status, '') = 'paid' THEN

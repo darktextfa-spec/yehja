@@ -19,7 +19,7 @@ import {
   providerErr, providerOk,
 } from './types.ts'
 import {
-  asFiniteNumber, asRecord, asString, providerFetchJson, ProviderNetworkError,
+  asFiniteNumber, asRecord, asString, credentialFingerprint, providerFetchJson, ProviderNetworkError,
   tokenCacheDelete, tokenCacheGet, tokenCacheSet,
 } from './http.ts'
 
@@ -99,12 +99,16 @@ export class DigiPayAdapter implements PaymentProvider {
     return { valid: missing.length === 0, missing }
   }
 
-  private tokenKey(cfg: ProviderConfig): string {
-    return `digipay:${cfg.environment}:${this.baseUrl(cfg)}:${cfg.credentials.DIGIPAY_CLIENT_ID ?? ''}:${cfg.credentials.DIGIPAY_USERNAME ?? ''}`
+  private async tokenKey(cfg: ProviderConfig): Promise<string> {
+    const fp = await credentialFingerprint([
+      cfg.credentials.DIGIPAY_CLIENT_ID ?? '', cfg.credentials.DIGIPAY_CLIENT_SECRET ?? '',
+      cfg.credentials.DIGIPAY_USERNAME ?? '', cfg.credentials.DIGIPAY_PASSWORD ?? '',
+    ])
+    return `digipay:${cfg.environment}:${this.baseUrl(cfg)}:${fp}`
   }
 
   private async bearerToken(cfg: ProviderConfig, forceRefresh = false): Promise<string | null> {
-    const key = this.tokenKey(cfg)
+    const key = await this.tokenKey(cfg)
     if (!forceRefresh) {
       const cached = tokenCacheGet(key)
       if (cached) return cached

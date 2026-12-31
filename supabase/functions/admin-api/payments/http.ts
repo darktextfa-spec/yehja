@@ -55,6 +55,15 @@ export function tokenCacheGet(key: string): string | null {
   return hit.token
 }
 
+// Stable fingerprint of the credential material used for a provider token.
+// Rotating any credential changes the fingerprint, so a stale cached token is
+// never reused after rotation. The raw secret is never stored or logged — only
+// this one-way SHA-256 prefix (kept in memory as part of a cache key).
+export async function credentialFingerprint(parts: string[]): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join('|')))
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16)
+}
+
 export function tokenCacheSet(key: string, token: string, expiresInSeconds: number): void {
   const ttl = Number.isFinite(expiresInSeconds) && expiresInSeconds > 0 ? expiresInSeconds : 3600
   tokenCache.set(key, { token, expiresAtMs: Date.now() + ttl * 1000 })
