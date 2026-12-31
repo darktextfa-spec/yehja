@@ -24,7 +24,7 @@ const SellerPortal = lazy(() => import('./pages/Portals').then((m) => ({ default
 import { About, Contact, Terms, NotFound } from './pages/Static'
 
 const BASE_TITLE = 'یه جا | فروشگاه اینترنتی همه‌چیز؛ ساعت هوشمند و بازار کیف'
-const BASE_DESC = 'خرید آنلاین ساعت هوشمند و کیف، کوله، ساک و چمدان با قیمت واقعی؛ ارسال مطمئن به سراسر کشور (۵ تا ۷ روز کاری)، ضمانت اصالت، ۷ روز مهلت تست و پرداخت اقساطی بدون ضامن.'
+const BASE_DESC = 'خرید آنلاین ساعت هوشمند و کیف، کوله، ساک و چمدان با قیمت واقعی؛ ارسال مطمئن به سراسر کشور (۵ تا ۷ روز کاری)، ضمانت اصالت، ۷ روز مهلت تست و پرداخت نقدی هنگام تحویل.'
 const ROUTE_META: [RegExp, { title: string; desc?: string; noindex?: boolean }][] = [
   [/^\/$/, { title: BASE_TITLE, desc: BASE_DESC }],
   [/^\/shop/, { title: 'فروشگاه | یه جا — همه محصولات', desc: 'همه محصولات فروشگاه «یه جا»: ساعت هوشمند، بازار کیف، کیف و کوله با قیمت واقعی و ارسال سراسری.' }],
@@ -69,7 +69,7 @@ function RouteMeta() {
       const c = categories.find((x) => x.slug === decodeURIComponent(catMatch[1]))
       const name = c?.name ?? 'دسته‌بندی محصولات'
       title = `${name} | خرید آنلاین از یه جا`
-      desc = `خرید ${name} با قیمت واقعی و ارسال سراسری (۵ تا ۷ روز کاری)، ضمانت اصالت، ۷ روز مهلت تست و پرداخت اقساطی ۴ مرحله‌ای از فروشگاه اینترنتی یه جا.`
+      desc = `خرید ${name} با قیمت واقعی و ارسال سراسری (۵ تا ۷ روز کاری)، ضمانت اصالت، ۷ روز مهلت تست و پرداخت نقدی هنگام تحویل از فروشگاه اینترنتی یه جا.`
       canonical = `${SITE}/category/${encodeURIComponent(decodeURIComponent(catMatch[1]))}`
     } else {
       const hit = ROUTE_META.find(([re]) => re.test(pathname))?.[1] ?? { title: BASE_TITLE }
