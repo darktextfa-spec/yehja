@@ -64,6 +64,26 @@ CREATE TABLE IF NOT EXISTS public.yehja_payment_transactions (
 CREATE UNIQUE INDEX IF NOT EXISTS yehja_payment_tx_provider_txn_unique
   ON public.yehja_payment_transactions (provider_key, provider_transaction_id)
   WHERE provider_transaction_id IS NOT NULL;
+-- N-1: database-enforced reservation — at most one in-flight payment attempt
+-- per (order, provider). The row is inserted (and this index is claimed)
+-- BEFORE any eligibility/provider network call, so two concurrent
+-- payment_create requests with different idempotency keys can never mint two
+-- provider tickets. A slot is released only by a definitive transition to a
+-- non-reserved status (failed/cancelled/expired, or a settled/refund outcome),
+-- so legitimate retries after a definitively failed/cancelled attempt remain
+-- possible and no future attempt is permanently blocked.
+-- single predicate covering BOTH in-flight statuses and uncertain creations:
+-- an uncertain provider creation may already hold a ticket at the provider,
+-- so it keeps the reservation until reconciliation resolves it (distinct
+-- failure_code so other reconciliation_required reasons do not block a fresh
+-- attempt). One index is essential: separate partial indexes would not
+-- conflict with each other across the active -> uncertain transition.
+CREATE UNIQUE INDEX IF NOT EXISTS yehja_payment_tx_order_provider_active_unique
+  ON public.yehja_payment_transactions (order_id, provider_key)
+  WHERE status IN ('created', 'eligibility_pending', 'eligibility_approved', 'payment_requested',
+    'redirect_pending', 'callback_received', 'verification_pending', 'verified',
+    'settlement_pending', 'refund_pending')
+    OR (status = 'reconciliation_required' AND failure_code = 'PAYMENT_CREATE_UNCERTAIN');
 CREATE INDEX IF NOT EXISTS yehja_payment_tx_order_idx ON public.yehja_payment_transactions (order_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS yehja_payment_tx_status_idx ON public.yehja_payment_transactions (status, created_at DESC);
 
