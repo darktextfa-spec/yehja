@@ -1,6 +1,7 @@
 import type { Role } from '../types'
 import { supabase } from './supabase'
 import { ADMIN_API_URL } from './env'
+import { buildRefundRecoverPayload } from './refundRecovery'
 
 // Owner-only admin API (Supabase Edge Function) backed by the service role.
 const FN_URL = ADMIN_API_URL
@@ -35,8 +36,8 @@ async function call<T>(action: string, params?: Record<string, string>, body?: u
   } finally {
     globalThis.clearTimeout(timeoutId)
   }
-  let data: T & { error?: string }
-  try { data = JSON.parse(text) as T & { error?: string } } catch { data = { error: text } as T & { error?: string } }
+  let data: T & { error?: string; code?: string }
+  try { data = JSON.parse(text) as T & { error?: string; code?: string } } catch { data = { error: text } as T & { error?: string; code?: string } }
   if (!res.ok) {
     const code = data?.error || ''
     const fa =
@@ -51,7 +52,12 @@ async function call<T>(action: string, params?: Record<string, string>, body?: u
               : code === 'unknown action'
                 ? 'این قابلیت هنوز در سرور فعال نیست؛ با تیم فنی تماس بگیرید.'
                 : (code && code.length <= 300 ? code : `خطای سرور (${res.status})`)
-    throw new Error(fa)
+    // Preserve the exact server error code/message for callers that need it
+    // (e.g. refund recovery conflicts). Existing callers use `.message` only.
+    const err = new Error(fa) as Error & { code?: string; serverError?: string }
+    if (data?.code) err.code = data.code
+    if (data?.error) err.serverError = data.error
+    throw err
   }
   return data
 }
@@ -504,12 +510,27 @@ export interface PaymentRefundView {
   providerReference: string | null; safeFailureMessage: string | null
   createdAt: string; updatedAt: string
 }
+/** پاسخ `payment_refund_recover`: در موفقیتِ بازیابی، status='failed' و recovered=true؛
+ *  برای ردیف نهاییِ ازپیش‌ثبت‌شده، deduplicated=true و recovered=false. */
+export interface RefundRecoverResponse {
+  ok: boolean
+  refundId: string
+  status: string
+  recovered?: boolean
+  deduplicated?: boolean
+}
 export const paymentsAdminApi = {
   transactions: () => call<{ ok: boolean; transactions: PaymentTxView[]; refunds: PaymentRefundView[] }>('payment_transactions_list'),
   reconciliation: () => call<{ ok: boolean; transactions: PaymentTxView[] }>('payment_reconciliation_list'),
   refundCreate: (transactionId: string, idempotencyKey: string, amountToman?: number) =>
     call<{ ok: boolean; refund: PaymentRefundView }>('payment_refund_create', undefined, { transactionId, idempotencyKey, ...(amountToman !== undefined ? { amountToman } : {}) }),
   refundStatus: (refundId: string) => call<{ ok: boolean; refundId: string; status: string }>('payment_refund_status', undefined, { refundId }),
+  /**
+   * بازیابی مالک‌محور ردیف عودت گیرکرده (فقط owner سمت سرور؛ 403 برای غیرمالک).
+   * این عملیات عودت جدیدی صادر نمی‌کند: ابتدا فقط یک استعلام فقط‌خواندنی از ارائه‌دهنده انجام می‌شود
+   * و فقط اگر ارائه‌دهنده REFUND_NOT_FOUND بدهد (و حداقل ۱۵ دقیقه از ساخت ردیف گذشته باشد) سرور آن را بازیابی می‌کند.
+   */
+  refundRecover: (refundId: string) => call<RefundRecoverResponse>('payment_refund_recover', undefined, buildRefundRecoverPayload(refundId)),
   cancel: (transactionId: string) => call<{ ok: boolean; transactionId: string; status: string }>('payment_cancel', undefined, { transactionId }),
   deliver: (transactionId: string) => call<{ ok: boolean; transactionId: string }>('payment_deliver', undefined, { transactionId }),
 }

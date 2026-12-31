@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   ShieldCheck, LayoutDashboard, ShoppingCart, Package, Users, LogOut, Plus, Ban,
   CheckCircle2, KeyRound, Pencil, RefreshCw, Loader2, UserRound, Copy, ExternalLink,
-  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot, BellRing, ListChecks, LifeBuoy, ServerCog} from 'lucide-react'
+  FolderTree, TicketPercent, MessageSquareText, FileText, Settings, ScrollText, Mail, Bot, BellRing, ListChecks, LifeBuoy, ServerCog, Undo2} from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { profileApi, teamApi, type RemoteProfile } from '../lib/adminApi'
 import { useApp } from '../store/AppContext'
@@ -15,6 +15,8 @@ import ProductsAdmin from './admin/ProductsAdmin'
 import { CategoriesPanel, CouponsPanel, ReviewsPanel, ContentPanel, SettingsPanel, LogsPanel, EmailPanel, AbandonedCartsPanel, FunnelPanel, TicketsPanel } from './AdminRemote'
 import OwnerAssistant from './admin/OwnerAssistant'
 import ServiceCommandCenter from './admin/ServiceCommandCenter'
+import RefundRecoveryPanel from './admin/RefundRecoveryPanel'
+import { canViewRefundRecovery } from '../lib/refundRecovery'
 
 type PortalKind = 'owner' | 'admin' | 'seller'
 
@@ -156,6 +158,7 @@ const TABS: Record<PortalKind, { id: string; label: string; icon: React.ReactNod
     { id: 'tickets', label: 'تیکت‌ها', icon: <LifeBuoy size={15} /> },
     { id: 'content', label: 'محتوا', icon: <FileText size={15} /> },
     { id: 'services', label: 'مدیریت خدمات', icon: <ServerCog size={15} /> },
+    { id: 'refunds', label: 'بازیابی عودت‌ها', icon: <Undo2 size={15} /> },
     { id: 'settings', label: 'تنظیمات', icon: <Settings size={15} /> },
     { id: 'logs', label: 'لاگ‌ها', icon: <ScrollText size={15} /> },
     { id: 'email', label: 'ایمیل', icon: <Mail size={15} /> },
@@ -230,6 +233,7 @@ function PortalChrome({ kind, profile, onSignOut }: { kind: PortalKind; profile:
         {tab === 'content' && kind === 'owner' && <ContentPanel />}
         {tab === 'settings' && kind === 'owner' && <SettingsPanel />}
         {tab === 'services' && kind === 'owner' && <ServiceCommandCenter onOpenSecrets={() => setTab('settings')} onOpenLogs={() => setTab('logs')} />}
+        {tab === 'refunds' && kind === 'owner' && canViewRefundRecovery(kind) && <RefundRecoveryPanel portalKind={kind} />}
         {tab === 'logs' && kind === 'owner' && <LogsPanel />}
         {tab === 'email' && kind === 'owner' && <EmailPanel />}
         {tab === 'team' && kind === 'owner' && <TeamPanel />}
