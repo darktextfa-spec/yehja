@@ -10,6 +10,7 @@ import {
   extractErrorCode,
   isRecoverableRefundStatus,
   isTerminalRefundStatus,
+  refundListScopeNoteFa,
   refundRecoveryErrorFa,
 } from './.test-dist/refundRecovery.mjs'
 
@@ -151,6 +152,13 @@ test('کد ناشناخته: متن دقیق سرور بدون تغییر به �
   assert.equal(refundRecoveryErrorFa(undefined, 'پیام دقیق سرور'), 'پیام دقیق سرور')
   assert.equal(extractErrorCode(new Error('x')), undefined)
   assert.equal(extractErrorCode(codedError('REFUND_NOT_FOUND')), 'REFUND_NOT_FOUND')
+})
+
+test('یادداشت دامنهٔ فهرست: نما فقط اخیرترین‌ها را نشان می‌دهد، نه همهٔ تاریخچه', () => {
+  const note = refundListScopeNoteFa()
+  assert.match(note, /جدیدترین ردیف‌های اخیرِ برگشتی از سرور/)
+  assert.match(note, /لزوماً همهٔ ردیف‌های تاریخی/)
+  assert.doesNotMatch(note, /همهٔ ردیف‌ها نشان داده می‌شوند/)
 })
 
 test('پاسخ تکراریِ ردیف نهایی (deduplicated) موفقیت بازیابی محسوب نمی‌شود', async () => {

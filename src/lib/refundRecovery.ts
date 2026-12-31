@@ -36,6 +36,15 @@ export function refundStatusLabelFa(status: string): string {
   return REFUND_STATUS_FA[status] ?? status
 }
 
+/**
+ * Scope honesty note for the refund lists: the backing endpoint returns only
+ * the most recent records, so the panel must never imply it shows every
+ * historical refund.
+ */
+export function refundListScopeNoteFa(): string {
+  return 'این نما فقط جدیدترین ردیف‌های اخیرِ برگشتی از سرور را نشان می‌دهد و لزوماً همهٔ ردیف‌های تاریخی عودت را شامل نمی‌شود.'
+}
+
 /** Exact POST body for the existing `payment_refund_recover` action. */
 export function buildRefundRecoverPayload(refundId: string): { refundId: string } {
   const id = String(refundId ?? '').trim()

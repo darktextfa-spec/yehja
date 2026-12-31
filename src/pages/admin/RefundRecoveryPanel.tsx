@@ -7,7 +7,7 @@ import {
 import {
   RefundRecoveryRunner, canViewRefundRecovery,
   extractErrorCode, extractErrorMessage, isRecoverableRefundStatus, isTerminalRefundStatus,
-  refundRecoveryErrorFa, refundStatusLabelFa,
+  refundRecoveryErrorFa, refundStatusLabelFa, refundListScopeNoteFa,
 } from '../../lib/refundRecovery'
 import { useApp } from '../../store/AppContext'
 import { cx, formatToman, shamsiTime } from '../../lib/format'
@@ -307,7 +307,7 @@ export default function RefundRecoveryPanel({ portalKind }: { portalKind: string
             <h3 className="mb-2 text-[12px] font-black text-brand-950">قابل بازیابی ({recoverable.length})</h3>
             {recoverable.length === 0 ? (
               <p className="rounded-2xl border border-dashed border-brand-900/20 bg-white p-5 text-center text-[10.5px] text-brand-800/55">
-                ردیف عودی در وضعیت «در انتظار» یا «نیازمند تطبیق» وجود ندارد.
+                در فهرست اخیرِ دریافت‌شده از سرور، ردیف عودی در وضعیت «در انتظار» یا «نیازمند تطبیق» وجود ندارد. {refundListScopeNoteFa()}
               </p>
             ) : (
               <div className="grid gap-3">{recoverable.map((rf) => refundCard(rf, 'recoverable'))}</div>
@@ -320,7 +320,7 @@ export default function RefundRecoveryPanel({ portalKind }: { portalKind: string
               ردیف‌های نهایی (موفق/ناموفق) قابل بازیابی نیستند؛ برای آن‌ها فقط بازپخش استعلام وضعیت از مسیر موجود در دسترس است تا در صورت نیاز، وضعیت تراکنش والد دوباره محاسبه شود.
             </p>
             {others.length === 0 ? (
-              <p className="rounded-2xl border border-dashed border-brand-900/20 bg-white p-5 text-center text-[10.5px] text-brand-800/55">ردیف عودی دیگری ثبت نشده است.</p>
+              <p className="rounded-2xl border border-dashed border-brand-900/20 bg-white p-5 text-center text-[10.5px] text-brand-800/55">در فهرست اخیرِ دریافت‌شده از سرور، ردیف عودی دیگری دیده نمی‌شود. {refundListScopeNoteFa()}</p>
             ) : (
               <div className="grid gap-3">{others.map((rf) => refundCard(rf, 'other'))}</div>
             )}
