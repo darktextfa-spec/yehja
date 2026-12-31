@@ -1,0 +1,71 @@
+# کنترل راستی‌آزمایی Pull Request — امن، حداقلی، بدون secret
+# این workflow فقط روی رویداد pull_request اجرا می‌شود.
+# هیچ secret تولیدی، هیچ دسترسی نوشتنی و هیچ deploy/migrationای در کار نیست.
+# گزارش: هیچ‌کدام از مقادیر محیط یا توکن در log چاپ نمی‌شود.
+name: PR Verify
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (tests + typecheck + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Deno (for admin-api and env tests)
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install dependencies (locked)
+        run: npm ci
+
+      # نسخه‌های embedded-postgres/pg دقیقاً با نسخهٔ راستی‌آزمایی‌شده روی محیط محلی همگام‌اند.
+      # باینری PostgreSQL هنگام اجرای اول از انبار عمومی zonky دانلود می‌شود؛ هیچ credential لازم نیست.
+      # نصب در /tmp/pg-tool = مسیر پیش‌فرضِ harnessهای Embedded-PG؛ چیزی از آن در repo commit نمی‌شود.
+      - name: Provision Embedded PostgreSQL (local test harness only)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pg-tool
+          npm --prefix /tmp/pg-tool install --no-save embedded-postgres@19.0.0-beta.20 pg@8.23.1
+
+      - name: Deno unit tests (npm test)
+        run: npm test
+
+      - name: Edge Function tests (admin-api, stubbed)
+        run: npm run test:admin-api
+
+      - name: Coupon phone-audience tests (Embedded PG)
+        run: npm run test:coupon-audience
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build (fail-closed env gate; no VITE_* secrets present)
+        run: npm run build
+
+      - name: Embedded PostgreSQL harnesses (race + correctness)
+        run: |
+          set -euo pipefail
+          node supabase/tests/rate_limit_local.mjs
+          node supabase/tests/ticket_append_reply_local.mjs
+          node supabase/tests/abandoned_cart_claim_local.mjs
+          node supabase/tests/abandoned_cart_coupon_unique_local.mjs
+          node supabase/tests/race_place_order_local.mjs

@@ -2,11 +2,14 @@ import { useMemo } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { X, Trash2, ShoppingBag, Truck } from 'lucide-react'
 import { useApp } from '../store/AppContext'
+import { useStoreInfo } from '../lib/useStoreInfo'
 import ProductArt from './ProductArt'
 import { cx, formatToman, toFaDigits } from '../lib/format'
+import { trackBeginCheckout } from '../lib/analytics'
 
 export default function CartDrawer() {
   const { cart, cartOpen, closeCart, products, setQty, removeFromCart, content } = useApp()
+  const storeInfo = useStoreInfo()
   const navigate = useNavigate()
 
   const { subtotal, count } = useMemo(() => {
@@ -18,9 +21,19 @@ export default function CartDrawer() {
     return { subtotal: s, count: n }
   }, [cart, products])
 
-  const freeMin = content.freeShippingMin
-  const remaining = Math.max(0, freeMin - subtotal)
-  const progress = Math.min(100, (subtotal / freeMin) * 100)
+  // آستانهٔ ارسال رایگان فقط از سرور (store_info) یا تنظیمات سایت خوانده می‌شود؛ در نبودش ادعای «رایگان» ساخته نمی‌شود.
+  const serverFreeMin = storeInfo?.freeShippingThreshold ?? 0
+  const freeMin = serverFreeMin > 0 ? serverFreeMin : (content?.freeShippingMin ?? 0)
+  const shipCost = storeInfo?.defaultShippingCost // undefined = سرور نرخی اعلام نکرده
+  const etaText = storeInfo?.deliveryEstimateText?.trim() || '۵ تا ۷ روز کاری'
+  const remaining = freeMin > 0 ? Math.max(0, freeMin - subtotal) : 0
+  const progress = freeMin > 0 ? Math.min(100, (subtotal / freeMin) * 100) : 0
+  // برچسب هزینهٔ ارسال: فقط وقتی سرور نرخ/آستانه اعلام کرده چیزی ادعا می‌شود؛ در غیر این‌صورت به محاسبهٔ سرور در تسویه‌حساب ارجاع می‌دهد.
+  const shipNote = freeMin > 0 && remaining <= 0
+    ? 'رایگان'
+    : shipCost != null && shipCost > 0
+      ? formatToman(shipCost)
+      : 'محاسبهٔ نهایی در تسویه‌حساب'
 
   return (
     <>
@@ -38,17 +51,23 @@ export default function CartDrawer() {
           <button onClick={closeCart} aria-label="بستن سبد" className="rounded-xl p-2 text-cream/80 transition hover:bg-white/10 hover:text-white"><X size={20} /></button>
         </div>
 
-        {/* نوار ارسال رایگان */}
+        {/* نوار ارسال رایگان — آستانه فقط از سرور/تنظیمات سایت؛ در نبودِ داده، هزینهٔ ارسال ادعا نمی‌شود (مبلغ قطعی در تسویه‌حساب و روی سرور تعیین می‌شود) */}
         <div className="border-b border-brand-900/10 bg-saffron-400/15 px-5 py-2.5">
           <p className="flex items-center gap-1.5 text-[11px] font-bold text-brand-950">
             <Truck size={13} />
-            {remaining > 0
-              ? <>تا <b className="text-saffron-700">ارسال رایگان</b> فقط <b>{formatToman(remaining)}</b> مانده!</>
-              : <span className="text-brand-800">🎉 تبریک! ارسال شما رایگان شد.</span>}
+            {freeMin > 0
+              ? remaining > 0
+                ? <>تا <b className="text-saffron-700">ارسال رایگان</b> فقط <b>{formatToman(remaining)}</b> مانده!</>
+                : <span className="text-brand-800">🎉 تبریک! ارسال شما رایگان شد.</span>
+              : shipCost != null && shipCost > 0
+                ? <span className="text-brand-800">ارسال استاندارد «یه جا» — {formatToman(shipCost)}، {etaText}</span>
+                : <span className="text-brand-800">زمان تقریبی ارسال: {etaText} — هزینهٔ قطعی ارسال در تسویه‌حساب روی سرور محاسبه می‌شود.</span>}
           </p>
-          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-brand-900/10">
-            <div className="h-full rounded-full bg-gradient-to-l from-saffron-600 to-saffron-400 transition-all duration-500" style={{ width: `${progress}%` }} />
-          </div>
+          {freeMin > 0 && (
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-brand-900/10">
+              <div className="h-full rounded-full bg-gradient-to-l from-saffron-600 to-saffron-400 transition-all duration-500" style={{ width: `${progress}%` }} />
+            </div>
+          )}
         </div>
 
         {/* اقلام */}
@@ -69,7 +88,7 @@ export default function CartDrawer() {
               return (
                 <li key={l.productId} className="flex gap-3 rounded-2xl border border-brand-900/10 bg-white p-2.5 shadow-sm">
                   <Link to={`/product/${p.id}`} onClick={closeCart} className="flex h-24 w-24 shrink-0 items-center justify-center rounded-xl p-1" style={{ background: `linear-gradient(140deg, ${p.hue[0]}, ${p.hue[1]})` }}>
-                    <ProductArt model={p.model} className="h-full w-full drop-shadow" />
+                    <ProductArt model={p.model} imageUrl={p.imageUrl} alt={p.title} className="h-full w-full drop-shadow" />
                   </Link>
                   <div className="min-w-0 flex-1">
                     <Link to={`/product/${p.id}`} onClick={closeCart} className="line-clamp-1 text-[12.5px] font-extrabold text-brand-950 hover:text-brand-700">{p.title}</Link>
@@ -92,12 +111,13 @@ export default function CartDrawer() {
         {cart.length > 0 && (
           <div className="border-t border-brand-900/10 bg-white p-4">
             <div className="mb-1.5 flex items-center justify-between text-[12px] text-brand-900"><span>جمع جزء</span><span>{formatToman(subtotal)}</span></div>
-            <div className="mb-2.5 flex items-center justify-between text-[12px] text-brand-800/70"><span>هزینه ارسال</span><span>{remaining === 0 ? 'رایگان 🎉' : 'در مرحله‌ی بعد'}</span></div>
+            <div className="mb-1 flex items-center justify-between text-[12px] text-brand-800/70"><span>هزینه ارسال</span><span>{shipNote}</span></div>
+            <div className="mb-2 flex items-center justify-between text-[10px] text-brand-800/60"><span>زمان تقریبی تحویل</span><span>{etaText}</span></div>
             <div className="mb-3 flex items-center justify-between border-t border-dashed border-brand-900/15 pt-2">
               <span className="text-sm font-black text-brand-950">مبلغ قابل پرداخت</span>
               <span className="text-base font-black text-brand-950">{formatToman(subtotal)}</span>
             </div>
-            <button onClick={() => { closeCart(); navigate('/checkout') }}
+            <button onClick={() => { trackBeginCheckout(cart, products); closeCart(); navigate('/checkout') }}
               className="w-full rounded-2xl bg-gradient-to-l from-brand-800 to-brand-950 py-3.5 text-sm font-black text-saffron-300 shadow-card transition hover:brightness-110">
               تکمیل خرید و پرداخت ←
             </button>

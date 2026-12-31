@@ -9,8 +9,8 @@ export default function TransactionsAdmin() {
   return (
     <div className="space-y-3">
       <h1 className="flex items-center gap-2 text-base font-black text-brand-950"><ArrowLeftRight size={18} className="text-saffron-600" /> تراکنش‌های پرداخت</h1>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {[{ l: 'مجموع تراکنش‌های موفق', v: formatToman(totalSuccess) }, { l: 'تعداد کل تراکنش‌ها', v: toFaDigits(txns.length) }, { l: 'بازگشت‌خورده (refunded)', v: toFaDigits(txns.filter((t) => t.status === 'refunded').length) }].map((s, i) => (
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[{ l: 'مجموع تراکنش‌های موفق', v: formatToman(totalSuccess) }, { l: 'تعداد کل تراکنش‌ها', v: toFaDigits(txns.length) }, { l: 'در انتظار (pending)', v: toFaDigits(txns.filter((t) => t.status === 'pending').length) }, { l: 'بازگشت‌خورده (refunded)', v: toFaDigits(txns.filter((t) => t.status === 'refunded').length) }].map((s, i) => (
           <div key={i} className="rounded-3xl border border-brand-900/10 bg-white p-4 text-center shadow-sm"><p className="text-sm font-black text-brand-950">{s.v}</p><p className="mt-1 text-[8.5px] font-bold text-brand-800/60">{s.l}</p></div>
         ))}
       </div>
@@ -27,7 +27,7 @@ export default function TransactionsAdmin() {
                   <td className="px-4 py-2.5">{t.gateway}</td>
                   <td className="px-4 py-2.5">{shamsiTime(t.createdAt)}</td>
                   <td className="px-4 py-2.5 font-bold">{formatToman(t.amount)}</td>
-                  <td className="px-4 py-2.5"><span className={cx('rounded-full px-2 py-0.5 text-[8.5px] font-black', t.status === 'success' ? 'bg-emerald-100 text-emerald-800' : t.status === 'refunded' ? 'bg-rose-100 text-rose-800' : 'bg-red-100 text-red-700')}>{t.status === 'success' ? 'موفق' : t.status === 'refunded' ? 'استرداد شد' : 'ناموفق'}</span></td>
+                  <td className="px-4 py-2.5"><span className={cx('rounded-full px-2 py-0.5 text-[8.5px] font-black', t.status === 'success' ? 'bg-emerald-100 text-emerald-800' : t.status === 'refunded' ? 'bg-rose-100 text-rose-800' : t.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700')}>{t.status === 'success' ? 'موفق' : t.status === 'refunded' ? 'استرداد شد' : t.status === 'pending' ? 'در انتظار' : 'ناموفق'}</span></td>
                   <td className="px-4 py-2.5">{t.status === 'success' && order && (<button onClick={() => { if (window.confirm('این تراکنش استرداد شود؟ مبلغ به کیف پول مشتری برمی‌گردد.')) refundOrder(order.id) }} className="flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-[9px] font-bold text-red-700 hover:bg-red-100"><RotateCcw size={12} /> استرداد</button>)}</td>
                 </tr>
               )

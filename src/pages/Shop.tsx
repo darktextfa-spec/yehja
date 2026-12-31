@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams, Link } from 'react-router-dom'
+import { useSearchParams, Link, useNavigate } from 'react-router-dom'
 import { SearchX, SlidersHorizontal, Check } from 'lucide-react'
 import { useApp } from '../store/AppContext'
 import ProductCard from '../components/ProductCard'
+import Pagination from '../components/Pagination'
 import { cx, toFaDigits } from '../lib/format'
+import { track } from '../lib/analytics'
 
 const SORTS = [
   { id: 'popular', label: 'پرفروش‌ترین' },
@@ -20,23 +22,26 @@ const PRICE_RANGES = [
   { id: 'gt4', label: 'بالای ۴ میلیون' },
 ] as const
 
-const PAGE_SIZE = 6
+const PAGE_SIZE = 24
 
-export default function Shop() {
-  const { products, categories, gateways } = useApp()
+export default function Shop({ categorySlug }: { categorySlug?: string } = {}) {
+  const { products, categories } = useApp()
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
   const [page, setPage] = useState(1)
   const [onlyStock, setOnlyStock] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
 
   const q = params.get('q') ?? ''
-  const category = params.get('category') ?? 'all'
+  // مسیر /category/:slug — دسته از مسیر می‌آید و انتخاب‌های فیلتر به مسیر جدید هدایت می‌شوند
+  const category = categorySlug ?? params.get('category') ?? 'all'
+  const pickCategory = (slug: string | null) => {
+    if (categorySlug !== undefined) { navigate(slug ? `/category/${slug}` : '/shop'); setPage(1); return }
+    setParam('category', slug)
+  }
   const sort = (params.get('sort') ?? 'popular') as (typeof SORTS)[number]['id']
   const price = params.get('price') ?? 'all'
   const onsale = params.get('onsale') === '1'
-  const installment = params.get('installment') === '1'
-
-  const installmentActive = gateways.some((g) => g.active && g.installments)
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params)
@@ -53,7 +58,6 @@ export default function Shop() {
     }
     if (category !== 'all') list = list.filter((p) => p.categorySlug === category)
     if (onsale) list = list.filter((p) => p.salePrice)
-    if (installment) list = list.filter((p) => installmentActive) // همه اقلام فروشگاه با اعتبار اسنپ‌پی/دیجی‌پی/ترب‌پی قابل خریدند
     if (onlyStock) list = list.filter((p) => p.stock > 0)
     if (price === 'lt2') list = list.filter((p) => (p.salePrice ?? p.price) < 2_000_000)
     else if (price === '2to4') list = list.filter((p) => { const v = p.salePrice ?? p.price; return v >= 2_000_000 && v <= 4_000_000 })
@@ -66,7 +70,12 @@ export default function Shop() {
       default: list.sort((a, b) => b.sales - a.sales)
     }
     return list
-  }, [products, q, category, sort, price, onsale, installment, onlyStock, installmentActive])
+  }, [products, q, category, sort, price, onsale, onlyStock])
+
+  useEffect(() => {
+    if (q.trim()) track('search', { search_term: q.trim() })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const pageItems = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -74,9 +83,8 @@ export default function Shop() {
 
   const activeFilters = [
     q && { label: `جستجو: ${q}`, clear: () => setParam('q', null) },
-    category !== 'all' && { label: categories.find((c) => c.slug === category)?.name ?? category, clear: () => setParam('category', null) },
+    category !== 'all' && { label: categories.find((c) => c.slug === category)?.name ?? category, clear: () => pickCategory(null) },
     onsale && { label: 'فقط حراجی‌ها', clear: () => setParam('onsale', null) },
-    installment && { label: 'قابل خرید اقساطی', clear: () => setParam('installment', null) },
     price !== 'all' && { label: PRICE_RANGES.find((r) => r.id === price)?.label ?? '', clear: () => setParam('price', null) },
   ].filter(Boolean) as { label: string; clear: () => void }[]
 
@@ -86,7 +94,7 @@ export default function Shop() {
         <p className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-brand-800/60">دسته‌بندی</p>
         {[{ slug: 'all', name: 'همه', icon: '🛍️' }, ...categories].map((c) => (
           <label key={c.slug} className={cx('flex cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-[12px] font-bold transition', category === c.slug ? 'bg-brand-900 text-saffron-300' : 'text-brand-950 hover:bg-brand-50')}>
-            <input type="radio" name="cat" className="sr-only" checked={category === c.slug} onChange={() => setParam('category', c.slug === 'all' ? null : c.slug)} />
+            <input type="radio" name="cat" className="sr-only" checked={category === c.slug} onChange={() => pickCategory(c.slug === 'all' ? null : c.slug)} />
             <span aria-hidden>{c.icon}</span> {c.name}
             {category === c.slug && <Check size={14} className="mr-auto" />}
           </label>
@@ -109,7 +117,10 @@ export default function Shop() {
           <span className={cx('block h-5 w-5 rounded-full bg-white shadow transition-transform', onlyStock && '-translate-x-5')} />
         </button>
       </label>
-      <button onClick={() => { setParams(new URLSearchParams(), { replace: true }); setOnlyStock(false) }}
+      <button onClick={() => {
+        if (categorySlug !== undefined) { navigate(`/category/${categorySlug}`); setParams(new URLSearchParams(), { replace: true }) } else setParams(new URLSearchParams(), { replace: true })
+        setOnlyStock(false)
+      }}
         className="w-full rounded-2xl border border-dashed border-brand-900/25 py-2 text-[11px] font-bold text-brand-800 hover:bg-brand-50">حذف همه‌ی فیلترها</button>
     </aside>
   )
@@ -119,8 +130,8 @@ export default function Shop() {
       {/* سربرگ */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-black text-brand-950">فروشگاه <span className="text-saffron-600">یه جا</span></h1>
-          <p className="text-[10.5px] text-brand-800/60">{toFaDigits(filtered.length)} محصول یافت شد{installmentActive && ' · همه‌ی اقلام با اعتبار اسنپ‌پی و دیجی‌پی قابل خریدند'}</p>
+          <h1 className="text-xl font-black text-brand-950">{categorySlug && categorySlug !== 'all' ? (categories.find((c) => c.slug === categorySlug)?.name ?? 'دسته‌بندی') : <>فروشگاه <span className="text-saffron-600">یه جا</span></>}</h1>
+          <p className="text-[10.5px] text-brand-800/60">{toFaDigits(filtered.length)} محصول یافت شد</p>
         </div>
         <div className="flex items-center gap-2">
           <button onClick={() => setShowFilters(!showFilters)} className="flex h-10 items-center gap-1.5 rounded-2xl border border-brand-900/15 bg-white px-3 text-[11px] font-bold text-brand-900 lg:hidden" aria-expanded={showFilters}><SlidersHorizontal size={15} /> فیلترها</button>
@@ -155,24 +166,15 @@ export default function Shop() {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
                 {pageItems.map((p) => <ProductCard key={p.id} product={p} />)}
               </div>
-              {totalPages > 1 && (
-                <nav className="mt-5 flex items-center justify-center gap-1.5" aria-label="صفحه‌بندی">
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
-                    <button key={n} onClick={() => setPage(n)} aria-current={n === page ? 'page' : undefined}
-                      className={cx('h-9 w-9 rounded-xl text-[12px] font-black transition', n === page ? 'bg-brand-900 text-saffron-300' : 'bg-white text-brand-900 hover:bg-brand-100 border border-brand-900/10')}>
-                      {toFaDigits(n)}
-                    </button>
-                  ))}
-                </nav>
-              )}
+              <Pagination page={page} totalPages={totalPages} onChange={(n) => { setPage(n); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
             </>
           )}
         </div>
       </div>
-      <p className="mt-6 text-center text-[9.5px] text-brand-800/45">همه‌ی قیمت‌ها به تومان است · پرداخت اقساطی با <Link to="/contact" className="underline">دیجی‌پی، اسنپ‌پی و ترب‌پی</Link> (با عقد قرارداد فروشگاهی)</p>
+      <p className="mt-6 text-center text-[9.5px] text-brand-800/45">همه‌ی قیمت‌ها به تومان است · روش پرداخت فعال: نقدی هنگام تحویل</p>
     </div>
   )
 }

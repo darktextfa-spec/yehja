@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /yehja-own-7q9x2-k4vm
+Disallow: /yehja-adm-3n8f6-t2pw
+Disallow: /yehja-sel-9m4q8-v6dk
+Disallow: /account
+Sitemap: https://yehja.ir/sitemap.xml

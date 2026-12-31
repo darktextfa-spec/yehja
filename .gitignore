@@ -4,3 +4,18 @@ dist
 .DS_Store
 yehja-dist.zip
 yehja-deploy.zip
+
+# محیط واقعی/secret — هرگز commit نشود (فقط .env.example مجاز است)
+.env.local
+.env.*.local
+.env.production
+
+# محل پیوند پروژهٔ Supabase CLI — هرگز commit نشود (شامل شناسهٔ پروژه)
+supabase/.temp/
+
+# Playwright artifacts
+test-results/
+playwright-report/
+
+# build artifacts of unit-test runner
+scripts/.test-dist/
