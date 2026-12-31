@@ -1,19 +1,19 @@
 import { useState } from 'react'
-import { Phone, Mail, MapPin, Clock, Send, Store, Sparkles } from 'lucide-react'
+import { Phone, Mail, MapPin, Clock, Send, Store, Sparkles, LifeBuoy } from 'lucide-react'
 import { useApp } from '../store/AppContext'
+import { useStoreInfo } from '../lib/useStoreInfo'
 import { toFaDigits } from '../lib/format'
 
 /* ========== درباره ما ========== */
 export function About() {
-  const { content, products, orders } = useApp()
-  const soldCount = products.reduce((s, p) => s + p.sales, 0)
+  const { content, products } = useApp()
   return (
     <div className="mx-auto max-w-4xl px-4 py-10">
       <span className="inline-flex items-center gap-1.5 rounded-full bg-saffron-400/20 px-3 py-1 text-[10px] font-black text-saffron-800"><Sparkles size={12} /> درباره یه جا</span>
       <h1 className="mt-3 text-3xl font-black leading-[1.5] text-brand-950">همه‌چیز،<br /><span className="text-saffron-600">یه جا</span></h1>
       <p className="mt-4 max-w-2xl text-[13px] leading-8 text-brand-950/85">{content.aboutText}</p>
       <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {[{ n: toFaDigits(soldCount) + '+', l: 'سفارش موفق' }, { n: toFaDigits(products.length), l: 'کالکشن فعال (و بیشتر در راه)' }, { n: '۹۸٪', l: 'رضایت مشتریان' }].map((s, i) => (
+        {[{ n: toFaDigits(products.length) + '+', l: 'محصول در کالکشن فعال' }, { n: '۷ روز', l: 'مهلت تست کالا' }, { n: 'سراسری', l: 'ارسال به سراسر کشور' }].map((s, i) => (
           <div key={i} className="rounded-3xl border border-brand-900/10 bg-white p-5 text-center shadow-sm"><p className="text-2xl font-black text-brand-950">{s.n}</p><p className="mt-1 text-[10px] font-bold text-brand-800/60">{s.l}</p></div>
         ))}
       </div>
@@ -22,20 +22,26 @@ export function About() {
           <div key={v.t} className="rounded-3xl border border-brand-900/10 bg-white p-5 shadow-sm"><p className="font-black text-brand-950">{v.t}</p><p className="mt-1 text-[11.5px] leading-6 text-brand-900/75">{v.d}</p></div>
         ))}
       </div>
-      <p className="mt-6 text-[10px] text-brand-800/50">تعداد سفارش‌های ثبت‌شده در این فروشگاه: {toFaDigits(orders.length)}</p>
     </div>
   )
 }
 
 /* ========== تماس ========== */
 export function Contact() {
-  const { content, currentUser, createTicket, toast } = useApp()
+  const { content, toast } = useApp()
+  const store = useStoreInfo()
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
+  const phone = store?.supportMobile ?? content.contactPhone
+  const email = store?.email ?? content.contactEmail
+  const address = store?.address ?? content.contactAddress
+  const hours = store?.supportHoursText
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!currentUser) { toast('برای ثبت پیام وارد حساب شوید تا بتوانیم پاسخ دهیم.', 'warn'); return }
-    createTicket(subject, body); setSubject(''); setBody('')
+    // ارسال واقعی و مطمئن: ایمیل کاربر با متن آماده به پشتیبانی — بدون وابستگی به سرویس می‌انی
+    const href = `mailto:${email}?subject=${encodeURIComponent('پیام از سایت یه جا: ' + subject.trim())}&body=${encodeURIComponent(body.trim())}`
+    window.location.href = href
+    toast('برنامهٔ ایمیل شما با پیام آماده باز شد؛ ارسال را در آن تأیید کنید.')
   }
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
@@ -43,35 +49,47 @@ export function Contact() {
       <p className="mt-1 text-[12px] text-brand-800/70">سوال داری؟ ما یکی از همین آدم‌ها هستیم؛ پیامت را بفرست یا زنگ بزن.</p>
       <div className="mt-6 grid gap-5 md:grid-cols-2">
         <div className="space-y-3">
-          {[
-            { icon: <Phone size={19} />, t: 'تلفن پشتیبانی', v: content.contactPhone, dir: 'ltr' as const },
-            { icon: <Mail size={19} />, t: 'ایمیل', v: content.contactEmail, dir: 'ltr' as const },
-            { icon: <MapPin size={19} />, t: 'نشانی', v: content.contactAddress, dir: 'rtl' as const },
-            { icon: <Clock size={19} />, t: 'ساعت پاسخگویی', v: 'شنبه تا پنجشنبه ۹ تا ۱۹ — جمعه‌ها ۱۰ تا ۱۴', dir: 'rtl' as const },
-          ].map((c, i) => (
-            <div key={i} className="flex items-center gap-3 rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-900 text-saffron-400">{c.icon}</span>
-              <span><span className="block text-[10px] font-black text-brand-800/60">{c.t}</span><span className="mt-0.5 block text-[12px] font-bold text-brand-950" dir={c.dir}>{c.v}</span></span>
+          <a href={`tel:${phone}`} className="flex items-center gap-3 rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm transition hover:border-saffron-500">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-900 text-saffron-400"><Phone size={19} /></span>
+            <span><span className="block text-[10px] font-black text-brand-800/60">موبایل پشتیبانی (پاسخگویی مستقیم)</span><span className="mt-0.5 block text-[13px] font-black text-brand-950" dir="ltr">{toFaDigits(phone)}{store?.phone ? <span className="text-brand-800/60"> — {toFaDigits(store.phone)}</span> : null}</span></span>
+          </a>
+          <a href={`mailto:${email}`} className="flex items-center gap-3 rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm transition hover:border-saffron-500">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-900 text-saffron-400"><Mail size={19} /></span>
+            <span><span className="block text-[10px] font-black text-brand-800/60">ایمیل پشتیبانی</span><span className="mt-0.5 block text-[12.5px] font-black text-brand-950" dir="ltr">{email}</span></span>
+          </a>
+          <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm transition hover:border-saffron-500">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-900 text-saffron-400"><MapPin size={19} /></span>
+            <span><span className="block text-[10px] font-black text-brand-800/60">نشانی فروشگاه (مسیریابی گوگل‌مپ)</span><span className="mt-0.5 block text-[11.5px] font-bold leading-5 text-brand-950">{address}</span></span>
+          </a>
+          {hours && (
+            <div className="flex items-center gap-3 rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-900 text-saffron-400"><Clock size={19} /></span>
+              <span><span className="block text-[10px] font-black text-brand-800/60">ساعت پاسخگویی</span><span className="mt-0.5 block text-[11px] font-bold leading-5 text-brand-950">{hours}</span></span>
             </div>
-          ))}
-          {/* نقشه‌ی شماتیک */}
-          <svg viewBox="0 0 400 170" className="w-full rounded-3xl border border-brand-900/10 shadow-sm" role="img" aria-label="نقشه‌ی شماتیک دفتر یه جا">
-            <rect width="400" height="170" fill="#eef3ee" />
-            <path d="M0 60 H400" stroke="#c9d6c9" strokeWidth="14" /><path d="M120 0 V170" stroke="#c9d6c9" strokeWidth="10" /><path d="M250 0 V170" stroke="#c9d6c9" strokeWidth="6" />
-            <text x="30" y="52" fontSize="10" fill="#5b7560" fontFamily="Vazirmatn">ولیعصر</text>
-            <circle cx="120" cy="60" r="13" fill="#f5a623" stroke="#0e2723" strokeWidth="3" />
-            <text x="120" y="64" fontSize="11" textAnchor="middle" fill="#0e2723" fontWeight="900">ی</text>
-            <text x="142" y="42" fontSize="10" fill="#0e2723" fontWeight="800" fontFamily="Vazirmatn">دفتر یه جا — پلاک ۲۱۰</text>
-          </svg>
+          )}
+
         </div>
         <form onSubmit={submit} className="h-fit rounded-3xl border border-brand-900/10 bg-white p-6 shadow-card">
-          <p className="flex items-center gap-2 text-[12px] font-black text-brand-950"><Store size={16} className="text-saffron-600" /> پیام به پشتیبانی {currentUser ? '' : '(ابتدا وارد شوید)'}</p>
+          <p className="flex items-center gap-2 text-[12px] font-black text-brand-950"><Store size={16} className="text-saffron-600" /> پیام به پشتیبانی</p>
           <input value={subject} onChange={(e) => setSubject(e.target.value)} required placeholder="موضوع پیام" className="mt-3 h-12 w-full rounded-2xl border border-brand-900/15 bg-cream px-4 text-[12px] outline-none focus:border-saffron-500" />
           <textarea value={body} onChange={(e) => setBody(e.target.value)} required rows={5} placeholder="متن پیام…" className="mt-2 w-full rounded-2xl border border-brand-900/15 bg-cream p-4 text-[12px] leading-7 outline-none focus:border-saffron-500" />
-          <button type="submit" className="mt-3 flex h-12 items-center gap-2 rounded-2xl bg-brand-950 px-8 text-[12px] font-black text-saffron-300 hover:bg-brand-800"><Send size={16} /> ارسال پیام</button>
-          <p className="mt-2 text-[9px] text-brand-800/55">پیام شما به‌صورت تیکت در حساب کاربری‌تان ثبت می‌شود.</p>
+          <button type="submit" className="mt-3 flex h-12 items-center gap-2 rounded-2xl bg-brand-950 px-8 text-[12px] font-black text-saffron-300 hover:bg-brand-800"><Send size={16} /> ارسال با ایمیل</button>
+          <p className="mt-2 text-[9px] leading-4 text-brand-800/55">با زدن «ارسال»، برنامهٔ ایمیل شما با پیام آماده باز می‌شود (گیرنده: {email}). همچنین می‌توانید مستقیم با <a href={`tel:${phone}`} className="font-bold text-brand-900 underline">{toFaDigits(phone)}</a> تماس بگیرید.</p>
         </form>
       </div>
+      {store?.faqs && store.faqs.length > 0 && (
+        <div className="mt-8">
+          <h2 className="flex items-center gap-2 text-base font-black text-brand-950"><LifeBuoy size={18} className="text-saffron-600" /> سوالات متداول</h2>
+          <div className="mt-3 grid gap-2 md:grid-cols-2">
+            {store.faqs.map((f, i) => (
+              <details key={f.id ?? i} className="group rounded-2xl border border-brand-900/10 bg-white p-4 shadow-sm open:border-saffron-500/50">
+                <summary className="cursor-pointer text-[11.5px] font-black leading-6 text-brand-950">{f.question}</summary>
+                <p className="mt-2 text-[10.5px] leading-6 text-brand-900/80">{f.answer}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -80,11 +98,11 @@ export function Contact() {
 export function Terms() {
   const sections = [
     { t: '۱) ضمانت اصالت و مهلت تست', d: 'همه‌ی کالاها با ضمانت اصالت و ۷ روز مهلت تست تحویل داده می‌شوند. در این مهلت می‌توانید کالا را بدون قید و شرط مرجوع کنید و کل مبلغ (شامل هزینه ارسال) به کیف پول شما بازگردانده می‌شود.' },
-    { t: '۲) ارسال سفارش‌ها', d: 'ارسال تیر-پیک همان‌روز داخل تهران (سفارش‌های ثبت‌شده تا ساعت ۱۶)، پست پیشتاز و تیپاکس برای سراسر کشور ۱ تا ۴ روز کاری. برای سفارش‌های بالای ۳.۰۰۰.۰۰۰ تومان هزینه ارسال رایگان است.' },
-    { t: '۳) پرداخت و درگاه‌ها', d: 'پرداخت از طریق زرین‌پال، دیجی‌پی، اسنپ‌پی، ترب‌پی (خرید ۴ قسطه) یا کیف پول یه جا انجام می‌شود. تراکنش‌ها server-to-server تأیید می‌شوند و هیچ اطلاعات کارتی در سرورهای یه جا ذخیره نمی‌شود.' },
+    { t: '۲) ارسال سفارش‌ها', d: 'ارسال استاندارد فروشگاه یه جا به سراسر کشور در ۵ تا ۷ روز کاری انجام می‌شود. هزینهٔ ارسال در زمان ثبت سفارش، قبل از پرداخت نهایی به شما اعلام می‌شود.' },
+    { t: '۳) پرداخت', d: 'پرداخت نقدی هنگام تحویل کالا (کارت‌خوان یا واریز/کارت‌به‌کارت طبق هماهنگی) انجام می‌شود. درگاه پرداخت آنلاین بانکی به‌زودی فعال می‌شود؛ تا آن زمان هیچ مبلغی به‌صورت آنلاین از حساب شما کسر نمی‌گردد. خرید اقساطی ۴ مرحله‌ای بدون ضامن (ترب‌پی/اسنپ‌پی/دیجی‌پی) طبق شرایط همان سرویس ارائه‌دهنده اعتبار انجام می‌شود.' },
     { t: '۴) بازگشت وجه', d: 'تا ۷ روز پس از تحویل، با تیکت «درخواست مرجوعی» مبلغ کامل به کیف پول بازگردانده می‌شود؛ یا در صورت پرداخت با درگاه، استرداد به کارت بانکی طی ۷۲ ساعت کاری انجام می‌شود.' },
     { t: '۵) حریم خصوصی', d: 'نام، موبایل، ایمیل و نشانی شما فقط برای پردازش سفارش استفاده می‌شود. هیچ داده‌ای به شخص ثالث فروخته نمی‌شود. حذف حساب و داده‌ها با یک تیکت «حذف حساب» انجام می‌شود.' },
-    { t: '۶) خرید اقساطی', d: 'اعتبار اقساطی (اسنپ‌پی/دیجی‌پی/ترب‌پی) توسط ارائه‌دهنده‌ی همان سرویس اعطا می‌شود؛ یه جا در ارزیابی اعتبار شما دخالتی ندارد. شرایط اقساط در صفحه‌ی پرداخت نمایش داده می‌شود.' },
+    { t: '۶) خرید اقساطی', d: 'اعتبار اقساطی ۴ مرحله‌ای بدون ضامن (اسنپ‌پی/دیجی‌پی/ترب‌پی) توسط ارائه‌دهنده‌ی همان سرویس اعطا می‌شود؛ یه جا در ارزیابی اعتبار شما دخالتی ندارد. شرایط اقساط در زمان هماهنگی سفارش به شما اعلام می‌گردد.' },
   ]
   return (
     <div className="mx-auto max-w-3xl px-4 py-10">

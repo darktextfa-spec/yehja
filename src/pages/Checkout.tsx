@@ -16,7 +16,7 @@ import {
 import { couponCheckRemote } from '../lib/storefrontApi'
 import { useStoreInfo } from '../lib/useStoreInfo'
 import { ADMIN_API_URL } from '../lib/env'
-import { computeShipping, findShippingMethod, getStoreInfo } from '../lib/storeInfo'
+import { computeShipping, findShippingMethod, getStoreInfo, parseShippingMethod, type StoreInfo, type ShippingMethodInfo } from '../lib/storeInfo'
 import { PROVINCES } from '../data/seed'
 import ProductArt from '../components/ProductArt'
 import { cx, formatToman, toFaDigits, uid } from '../lib/format'
@@ -33,7 +33,28 @@ export default function Checkout() {
   const [showNewAddr, setShowNewAddr] = useState(false)
   const [newAddr, setNewAddr] = useState({ title: 'خانه', receiver: '', phone: '', province: 'تهران', city: 'تهران', line: '', postal: '' })
   const [shippingId, setShippingId] = useState('')
-  const storeInfo = useStoreInfo()
+  const publicStoreInfo = useStoreInfo() // شکل عمومی فروشگاه (PublicStoreInfo|null) — Header/Home نیز همین hook را می‌خوانند
+  // اقتباس fail-closed برای تسویه‌حساب: روش‌های ارسال فقط اگر همان اعتبارسنجیِ هم‌تراز با RPC را پاس کنند پذیرفته می‌شوند
+  const siInfo: StoreInfo | null = useMemo(() => {
+    if (!publicStoreInfo) return null
+    const shippingMethods = (publicStoreInfo.shippingMethods ?? [])
+      .map((m) => parseShippingMethod(m))
+      .filter((m): m is ShippingMethodInfo => m !== null)
+    const free = Number(publicStoreInfo.freeShippingThreshold)
+    const cost = Number(publicStoreInfo.defaultShippingCost)
+    return {
+      storeName: publicStoreInfo.storeName ?? 'یه جا',
+      shippingMethods,
+      freeShippingThreshold: Number.isFinite(free) && free >= 0 ? Math.round(free) : 0,
+      defaultShippingCost: Number.isFinite(cost) && cost >= 0 ? Math.round(cost) : 0,
+    }
+  }, [publicStoreInfo])
+  // تا پاسخ معتبر نرسد «در حال بارگذاری» است و ثبت سفارش مسدود می‌ماند (fail-closed)
+  const storeInfo = {
+    status: siInfo ? ('ready' as const) : ('loading' as const),
+    error: null as string | null,
+    retry: () => window.location.reload(),
+  }
   const [couponCode, setCouponCode] = useState('')
   const [appliedCode, setAppliedCode] = useState('')
   const [couponInfo, setCouponInfo] = useState<{ code: string; discount: number } | null>(null)
@@ -156,7 +177,6 @@ export default function Checkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderReady, effectiveOrderJson, userId])
 
-  const siInfo = storeInfo.status === 'ready' ? storeInfo.info : null
   useEffect(() => {
     if (!siInfo) return
     if (!siInfo.shippingMethods.some((m) => m.id === shippingId)) {
@@ -176,15 +196,13 @@ export default function Checkout() {
   const freeShip = !!shipCalc && shipCalc.ok && shipCalc.free
   const shippingCost = shipCalc && shipCalc.ok ? shipCalc.cost : 0
   // هیچ روش ارسالی هرگز «به‌صورت پیش‌فرض معتبر» تلقی نمی‌شود: نبودِ روش یا حذف‌شدن آن ثبت سفارش را مسدود می‌کند.
-  const shippingProblem: string | null = storeInfo.status === 'error'
-    ? storeInfo.error
-    : !siInfo
-      ? null
-      : siInfo.shippingMethods.length === 0
-        ? 'هیچ روش ارسال فعالی تعریف نشده است؛ با پشتیبانی تماس بگیرید.'
-        : !selectedMethod
-          ? 'روش ارسال انتخاب‌شده دیگر در دسترس نیست؛ دوباره انتخاب کنید.'
-          : null
+  const shippingProblem: string | null = !siInfo
+    ? null
+    : siInfo.shippingMethods.length === 0
+      ? 'هیچ روش ارسال فعالی تعریف نشده است؛ با پشتیبانی تماس بگیرید.'
+      : !selectedMethod
+        ? 'روش ارسال انتخاب‌شده دیگر در دسترس نیست؛ دوباره انتخاب کنید.'
+        : null
   const total = Math.max(0, subtotal + shippingCost - discount)
 
   useEffect(() => {
@@ -460,12 +478,9 @@ export default function Checkout() {
           <section className="rounded-3xl border border-brand-900/10 bg-white p-4 shadow-sm sm:p-5">
             <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><Truck size={17} className="text-saffron-600" /> ۲. روش ارسال</h2>
             {storeInfo.status === 'loading' && (
-              <div className="mt-3 rounded-2xl border border-brand-900/10 bg-cream p-4 text-center text-[11px] font-bold text-brand-800/70">در حال بارگذاری روش‌های ارسال فروشگاه…</div>
-            )}
-            {storeInfo.status === 'error' && (
-              <div role="alert" className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-[11px] font-bold text-rose-900">
-                <p>بارگذاری روش‌های ارسال ممکن نشد: {storeInfo.error}</p>
-                <button onClick={() => storeInfo.retry()} className="mt-2 rounded-xl bg-rose-700 px-4 py-1.5 text-[10px] font-black text-white hover:bg-rose-800">تلاش دوباره</button>
+              <div className="mt-3 rounded-2xl border border-brand-900/10 bg-cream p-4 text-center text-[11px] font-bold text-brand-800/70">
+                در حال بارگذاری روش‌های ارسال فروشگاه…
+                <button onClick={() => storeInfo.retry()} className="mt-2 rounded-xl border border-brand-900/15 bg-white px-4 py-1.5 text-[10px] font-black text-brand-800 hover:bg-brand-50">تلاش دوباره</button>
               </div>
             )}
             {siInfo && siInfo.shippingMethods.length === 0 && (

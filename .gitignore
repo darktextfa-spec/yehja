@@ -10,9 +10,12 @@ yehja-deploy.zip
 .env.*.local
 .env.production
 
-# محل پیوند پروژهٔ Supabase CLI — هرگز تُرک نشود (شامل شناسهٔ پروژه)
+# محل پیوند پروژهٔ Supabase CLI — هرگز commit نشود (شامل شناسهٔ پروژه)
 supabase/.temp/
 
 # Playwright artifacts
 test-results/
 playwright-report/
+
+# build artifacts of unit-test runner
+scripts/.test-dist/
