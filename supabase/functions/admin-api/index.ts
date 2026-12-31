@@ -471,6 +471,133 @@ function sanitizeAssistantAction(raw: unknown): Record<string, unknown> | null {
   return { kind, title: cleanStr(a.title, 180) ?? kind, detail: cleanStr(a.detail, 600) ?? '', danger, args }
 }
 
+// ---------- Phase 1: owner service-management foundation ----------
+// Persisted provider metadata lives in yehja_service_configs (migration 20261231100000).
+// Secret VALUES never go there: credentials stay in yehja_secrets / Edge env and this layer
+// returns only presence booleans. verification_status is server-derived only; clients cannot
+// set it. No payment/installment provider call exists yet, so nothing here can claim a
+// successful provider test in Phase 1.
+type ServiceProviderDef = {
+  providerId: string
+  kind: 'online_payment' | 'installment' | 'wallet' | 'phone_sms' | 'email' | 'shipping' | 'merchant'
+  titleFa: string
+  secretKeys: string[]
+  requiredSecretKeys?: string[]
+  configFields: string[]
+}
+
+const SERVICE_PROVIDERS: ServiceProviderDef[] = [
+  { providerId: 'zibal', kind: 'online_payment', titleFa: 'زیبال', secretKeys: ['ZIBAL_MERCHANT', 'ZIBAL_CALLBACK_URL'], requiredSecretKeys: ['ZIBAL_MERCHANT'], configFields: ['endpoint'] },
+  { providerId: 'zarinpal', kind: 'online_payment', titleFa: 'زرین‌پال', secretKeys: ['ZARINPAL_MERCHANT_ID'], configFields: ['endpoint'] },
+  { providerId: 'snappay', kind: 'installment', titleFa: 'اسنپ‌پی', secretKeys: ['SNAPPAY_CLIENT_ID', 'SNAPPAY_CLIENT_SECRET'], configFields: ['endpoint'] },
+  { providerId: 'digipay', kind: 'installment', titleFa: 'دیجی‌پی', secretKeys: ['DIGIPAY_CLIENT_ID', 'DIGIPAY_CLIENT_SECRET'], configFields: ['endpoint'] },
+  { providerId: 'torobpay', kind: 'installment', titleFa: 'ترب‌پی', secretKeys: ['TOROBPAY_API_KEY'], configFields: ['endpoint'] },
+  { providerId: 'wallet', kind: 'wallet', titleFa: 'کیف پول', secretKeys: [], configFields: ['maxChargeToman'] },
+  { providerId: 'phone_sms', kind: 'phone_sms', titleFa: 'پیامک و ورود با کد یک‌بارمصرف (کاوه‌نگار)', secretKeys: ['KAVENEGAR_API_KEY', 'KAVENEGAR_TEMPLATE'], configFields: ['template', 'otpExpirySeconds', 'otpLength', 'maxPerWindow'] },
+  { providerId: 'email', kind: 'email', titleFa: 'ایمیل (Resend)', secretKeys: ['RESEND_API_KEY', 'RESEND_FROM'], requiredSecretKeys: ['RESEND_API_KEY'], configFields: ['fromName', 'welcomeEnabled', 'orderEnabled'] },
+  { providerId: 'shipping', kind: 'shipping', titleFa: 'ارسال', secretKeys: [], configFields: ['methodsNote'] },
+  { providerId: 'merchant_enamad', kind: 'merchant', titleFa: 'نماد اعتماد و مجوزها', secretKeys: [], configFields: ['enamadCode', 'enamadLink', 'licenseText'] },
+]
+const SERVICE_PROVIDER_MAP = new Map(SERVICE_PROVIDERS.map((p) => [p.providerId, p]))
+const SERVICE_MODES = new Set(['sandbox', 'live'])
+const SERVICE_COMMERCIAL_VALUES = new Set(['not_active', 'pending', 'active', 'suspended'])
+
+type ServiceConfigRow = {
+  provider_id: string
+  kind: string
+  mode: string
+  enabled: boolean
+  commercial_status: string
+  verification_status: string
+  verification_mode: string | null
+  last_verified_at: string | null
+  last_verification_result: string | null
+  last_error_summary: string | null
+  config_data: Record<string, unknown>
+  updated_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+const defaultServiceRow = (def: ServiceProviderDef): ServiceConfigRow => ({
+  provider_id: def.providerId, kind: def.kind, mode: 'sandbox', enabled: false,
+  commercial_status: 'not_active', verification_status: 'unverified', verification_mode: null,
+  last_verified_at: null, last_verification_result: null, last_error_summary: null,
+  config_data: {}, updated_by: null, created_at: '', updated_at: '',
+})
+
+async function serviceSecretPresence(keys: string[]): Promise<Record<string, boolean>> {
+  const presence: Record<string, boolean> = {}
+  await Promise.all(keys.map(async (k) => { presence[k] = !!(await getSecret(k)) }))
+  return presence
+}
+
+function serviceConfigured(def: ServiceProviderDef, presence: Record<string, boolean>): boolean {
+  const requiredKeys = def.requiredSecretKeys ?? def.secretKeys
+  return requiredKeys.length === 0 ? true : requiredKeys.every((k) => presence[k] === true)
+}
+
+function cleanServiceConfigData(def: ServiceProviderDef, raw: unknown): Record<string, unknown> {
+  const src = asObj(raw)
+  const out: Record<string, unknown> = {}
+  for (const field of def.configFields) {
+    if (!(field in src)) continue
+    const v = src[field]
+    if (typeof v === 'string') out[field] = v.trim().slice(0, 500)
+    else if (typeof v === 'number' && Number.isFinite(v)) out[field] = v
+    else if (typeof v === 'boolean') out[field] = v
+    else if (v === null) out[field] = null
+  }
+  return out
+}
+
+function serviceCustomerAvailable(row: ServiceConfigRow): boolean {
+  return row.enabled === true
+    && row.mode === 'live'
+    && row.commercial_status === 'active'
+    && row.verification_status === 'live_verified'
+}
+
+async function buildServiceView(row: ServiceConfigRow, def: ServiceProviderDef) {
+  const presence = await serviceSecretPresence(def.secretKeys)
+  return {
+    providerId: row.provider_id,
+    kind: def.kind,
+    titleFa: def.titleFa,
+    mode: row.mode,
+    enabled: row.enabled,
+    commercialStatus: row.commercial_status,
+    verificationStatus: row.verification_status,
+    verificationMode: row.verification_mode,
+    lastVerifiedAt: row.last_verified_at,
+    lastVerificationResult: row.last_verification_result,
+    lastErrorSummary: row.last_error_summary,
+    configData: row.config_data ?? {},
+    configured: serviceConfigured(def, presence),
+    secretsPresent: presence,
+    customerAvailable: serviceCustomerAvailable(row),
+    implemented: true,
+    updatedBy: row.updated_by,
+    updatedAt: row.updated_at,
+    createdAt: row.created_at,
+  }
+}
+
+async function loadServiceRows(): Promise<ServiceConfigRow[]> {
+  const res = await rest('yehja_service_configs?select=*&limit=50')
+  if (!res.ok) return []
+  const rows = (await res.json().catch(() => [])) as ServiceConfigRow[]
+  return Array.isArray(rows) ? rows : []
+}
+
+async function upsertServiceConfig(row: Record<string, unknown>): Promise<Response> {
+  return rest('yehja_service_configs', {
+    method: 'POST',
+    body: JSON.stringify(row),
+    headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+  })
+}
+
 // ---------- Resend transactional email (owner-only actions + order status hooks) ----------
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const esc = (s: string) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -1170,6 +1297,7 @@ const handler = async (req: Request): Promise<Response> => {
     'products', 'update_product', 'product_save', 'product_delete',
     'team_list', 'team_create', 'team_update', 'team_set_blocked', 'team_set_role', 'team_reset_password', 'team_update_permissions',
     'secrets_list', 'secrets_update', 'secrets_clear',
+    'services_list', 'service_patch', 'service_verify',
     'conversion_funnel', 'tickets_list', 'ticket_admin_reply', 'ticket_admin_close', 'assistant_plan',
   ])
   // G18: همهٔ اکشن‌هایی که به هویت تلفنی یا پروفایل خودش (ساخته‌شده با phone) وابسته‌اند؛ برای کاربر ایمیلی fail-closed.
@@ -2604,6 +2732,114 @@ const handler = async (req: Request): Promise<Response> => {
       return json({ ok: true, ...result })
     }
 
+
+    // ---------------- Phase 1: owner-only service configuration ----------------
+    // Persisted provider metadata + secret-presence only. verification_status is
+    // server-derived; no provider network call exists in Phase 1, so a successful
+    // provider test can never be reported here.
+    if ((action === 'services_list' || action === 'service_patch' || action === 'service_verify') && req.method !== 'GET' && req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
+    if (action === 'services_list' && req.method === 'GET') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const rows = await loadServiceRows()
+      const byId = new Map(rows.map((r) => [r.provider_id, r]))
+      const services = []
+      for (const def of SERVICE_PROVIDERS) {
+        services.push(await buildServiceView(byId.get(def.providerId) ?? defaultServiceRow(def), def))
+      }
+      return json({ ok: true, discovered: true, services })
+    }
+    if (action === 'service_patch' && req.method === 'POST') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const providerId = cleanStr(body?.providerId, 80) ?? ''
+      const def = SERVICE_PROVIDER_MAP.get(providerId)
+      if (!def) return json({ error: 'unknown provider' }, 400)
+      const modeIn = cleanStr(body?.mode, 20)
+      if (modeIn !== undefined && modeIn !== '' && !SERVICE_MODES.has(modeIn)) return json({ error: 'invalid mode' }, 400)
+      const enabledIn = body?.enabled
+      if (enabledIn !== undefined && typeof enabledIn !== 'boolean') return json({ error: 'invalid enabled' }, 400)
+      const commercialIn = cleanStr(body?.commercialStatus, 30)
+      if (commercialIn !== undefined && commercialIn !== '' && !SERVICE_COMMERCIAL_VALUES.has(commercialIn)) return json({ error: 'invalid commercialStatus' }, 400)
+      const rows = await loadServiceRows()
+      const row = rows.find((r) => r.provider_id === providerId) ?? defaultServiceRow(def)
+      const nextMode = modeIn ? modeIn : row.mode
+      const nextEnabled = typeof enabledIn === 'boolean' ? enabledIn : row.enabled
+      const nextCommercial = commercialIn ? commercialIn : row.commercial_status
+      const presence = await serviceSecretPresence(def.secretKeys)
+      const configuredNow = serviceConfigured(def, presence)
+      let verificationStatus = row.verification_status
+      let verificationMode = row.verification_mode
+      let lastVerifiedAt = row.last_verified_at
+      let lastVerificationResult = row.last_verification_result
+      let lastErrorSummary = row.last_error_summary
+      // Sandbox/live separation: changing mode always invalidates prior verification.
+      if (nextMode !== row.mode) {
+        verificationStatus = 'unverified'
+        verificationMode = null
+        lastVerifiedAt = null
+        lastVerificationResult = null
+        lastErrorSummary = 'mode_changed_requires_reverification'
+      }
+      if (!nextEnabled && (verificationStatus === 'sandbox_verified' || verificationStatus === 'live_verified')) {
+        verificationStatus = 'config_checked'
+        lastErrorSummary = 'provider_paused'
+      }
+      const wasFailed = verificationStatus === 'failed'
+      if ((verificationStatus === 'unverified' || verificationStatus === 'failed') && nextEnabled && configuredNow) {
+        verificationStatus = 'config_checked'
+        if (wasFailed) lastErrorSummary = null // بازیابی از failed؛ خطای mode_changed در همان درخواست حفظ می‌شود
+      }
+      if (verificationStatus === 'config_checked' && (!nextEnabled || !configuredNow)) verificationStatus = 'unverified'
+      const next: Record<string, unknown> = {
+        provider_id: providerId, kind: def.kind, mode: nextMode, enabled: nextEnabled,
+        commercial_status: nextCommercial, verification_status: verificationStatus,
+        verification_mode: verificationMode, last_verified_at: lastVerifiedAt,
+        last_verification_result: lastVerificationResult, last_error_summary: lastErrorSummary,
+        config_data: body?.configData !== undefined ? cleanServiceConfigData(def, body.configData) : (row.config_data ?? {}),
+        updated_by: String(profile?.name ?? profile?.first_name ?? user.id).slice(0, 120),
+        updated_at: new Date().toISOString(),
+      }
+      const res = await upsertServiceConfig(next)
+      if (!res.ok) return json({ error: 'service config write failed' }, 502)
+      await audit(profile, 'service_patch', providerId, { mode: nextMode, enabled: nextEnabled, commercialStatus: nextCommercial, verificationStatus })
+      const savedRows = (await res.json().catch(() => [])) as ServiceConfigRow[]
+      const saved = savedRows[0]?.provider_id === providerId ? savedRows[0] : ({ ...row, ...next } as unknown as ServiceConfigRow)
+      return json({ ok: true, service: await buildServiceView(saved, def) })
+    }
+    if (action === 'service_verify' && req.method === 'POST') {
+      if (!isOwner) return json({ error: 'forbidden: owner only' }, 403)
+      const body = await req.json().catch(() => ({} as Record<string, unknown>))
+      const providerId = cleanStr(body?.providerId, 80) ?? ''
+      const def = SERVICE_PROVIDER_MAP.get(providerId)
+      if (!def) return json({ error: 'unknown provider' }, 400)
+      const expectedMode = cleanStr(body?.expectedMode, 20)
+      if (!expectedMode || !SERVICE_MODES.has(expectedMode)) return json({ error: 'expectedMode must be sandbox or live' }, 400)
+      const rows = await loadServiceRows()
+      const existing = rows.find((r) => r.provider_id === providerId)
+      if (!existing) return json({ error: 'service not configured yet' }, 409)
+      if (existing.mode !== expectedMode) return json({ error: 'mode mismatch: sandbox verification cannot verify live (or vice versa)', code: 'MODE_MISMATCH' }, 409)
+      const presence = await serviceSecretPresence(def.secretKeys)
+      const configured = serviceConfigured(def, presence)
+      // Phase 1 honesty rule: no provider adapter exists yet, so this never performs a
+      // provider call and can only reach 'config_checked' (presence + state), never verified.
+      const result = configured
+        ? (existing.enabled
+            ? { verification_status: 'config_checked', verification_mode: null, last_verification_result: 'config_checked_only_no_provider_call', last_error_summary: null as string | null }
+            : { verification_status: 'unverified', verification_mode: null, last_verification_result: 'provider_disabled', last_error_summary: 'provider_disabled' as string | null })
+        : { verification_status: 'failed', verification_mode: null, last_verification_result: 'config_incomplete', last_error_summary: 'missing_required_secrets' as string | null }
+      const nowIso = new Date().toISOString()
+      const res = await upsertServiceConfig({
+        provider_id: providerId, kind: def.kind, mode: existing.mode, enabled: existing.enabled,
+        commercial_status: existing.commercial_status, ...result, last_verified_at: nowIso,
+        config_data: existing.config_data ?? {}, updated_by: String(profile?.name ?? profile?.first_name ?? user.id).slice(0, 120),
+        updated_at: nowIso,
+      })
+      if (!res.ok) return json({ error: 'service config write failed' }, 502)
+      await audit(profile, 'service_verify', providerId, { expectedMode, verificationStatus: result.verification_status })
+      const savedRows = (await res.json().catch(() => [])) as ServiceConfigRow[]
+      const saved = savedRows[0]?.provider_id === providerId ? savedRows[0] : ({ ...existing, ...result, last_verified_at: nowIso } as ServiceConfigRow)
+      return json({ ok: true, verified: false, service: await buildServiceView(saved, def) })
+    }
 
     // ---------------- owner only: قیف خرید و نرخ تبدیل (۳۰/۷ روز اخیر) ----------------
     if (action === 'conversion_funnel' && req.method === 'GET') {

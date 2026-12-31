@@ -34,9 +34,12 @@ const stub = {
   rpcCalls: [] as string[],        // هر فراخوانی rpc/*
   securityEvents: 0,
   auditLogs: 0,
+  auditRows: [] as Array<Record<string, unknown>>,
+  serviceRows: [] as Array<Record<string, unknown>>,
+  secretValues: {} as Record<string, string>,
 }
 
-const resetStub = () => { stub.calls = []; stub.writes = []; stub.rpcCalls = []; stub.securityEvents = 0; stub.auditLogs = 0 }
+const resetStub = () => { stub.calls = []; stub.writes = []; stub.rpcCalls = []; stub.securityEvents = 0; stub.auditLogs = 0; stub.auditRows = []; stub.serviceRows = []; stub.secretValues = {} }
 
 const myFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = String(input)
@@ -87,9 +90,31 @@ const myFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response
   if (path === '/rest/v1/yehja_orders' && method === 'GET') return Promise.resolve(jsonRes([]))
   if (path === '/rest/v1/yehja_products' && method === 'GET') return Promise.resolve(jsonRes([]))
   if (path === '/rest/v1/yehja_settings' && method === 'GET') return Promise.resolve(jsonRes([{ data: {} }]))
-  if (path === '/rest/v1/yehja_secrets' && method === 'GET') return Promise.resolve(jsonRes([]))
+  if (path === '/rest/v1/yehja_secrets' && method === 'GET') {
+    const k = qs.get('key') ?? ''
+    const m = k.match(/^eq\.(.+)$/)
+    const all = Object.entries(stub.secretValues).map(([key, value]) => ({ key, value }))
+    return Promise.resolve(jsonRes(m ? all.filter((r) => r.key === m[1]) : all))
+  }
   if (path === '/rest/v1/yehja_security_events') { stub.securityEvents++; return Promise.resolve(jsonRes([{ id: 'sec-stub' }], 201)) }
-  if (path === '/rest/v1/yehja_audit_logs') { stub.auditLogs++; return Promise.resolve(jsonRes([{ id: 'aud-stub' }], 201)) }
+  if (path === '/rest/v1/yehja_audit_logs') {
+    stub.auditLogs++
+    try { stub.auditRows.push(JSON.parse(bodyText || '{}') as Record<string, unknown>) } catch { /* ignore */ }
+    return Promise.resolve(jsonRes([{ id: 'aud-stub' }], 201))
+  }
+  if (path === '/rest/v1/yehja_service_configs') {
+    if (method === 'GET') return Promise.resolve(jsonRes(stub.serviceRows.map((r) => ({ ...r }))))
+    if (method === 'POST') {
+      let row: Record<string, unknown> = {}
+      try { row = JSON.parse(bodyText || '{}') as Record<string, unknown> } catch { row = {} }
+      const idx = stub.serviceRows.findIndex((r) => r.provider_id === row.provider_id)
+      if (idx >= 0) stub.serviceRows[idx] = { ...stub.serviceRows[idx], ...row }
+      else stub.serviceRows.push({ ...row })
+      const saved = stub.serviceRows[idx >= 0 ? idx : stub.serviceRows.length - 1]
+      return Promise.resolve(jsonRes([{ ...saved }], 201))
+    }
+    return Promise.resolve(jsonRes({ message: 'method not allowed' }, 405))
+  }
   if (path === '/rest/v1/yehja_email_logs') return Promise.resolve(jsonRes(null, 201))
   if (path === '/rest/v1/yehja_sms_logs') return Promise.resolve(jsonRes(null, 201))
 
@@ -370,4 +395,181 @@ Deno.test('۱۲) RC ماتریس دسترسی: مشتری تلفنی روی اک
   // هیچ نوشته یا RPCی در کل این ماتریس رخ نداده است
   assertEquals(stub.writes, [])
   assertEquals(stub.rpcCalls, [])
+})
+
+// ── Phase 1: مدیریت خدمات مالک (services_list / service_patch / service_verify) ──
+const svcList = (r: { json: Record<string, unknown> | null }) => ((r.json as Record<string, unknown>)?.services ?? []) as Array<Record<string, unknown>>
+const svcOne = (r: { json: Record<string, unknown> | null }) => ((r.json as Record<string, unknown>)?.service ?? {}) as Record<string, unknown>
+
+Deno.test('۱۳) Phase 1 services_list: فقط مالک مجاز؛ ادمین/مشتری/ایمیلی رد می‌شوند و هیچ مقداری از secret برنمی‌گردد', async () => {
+  resetStub()
+  stub.secretValues = { ZIBAL_MERCHANT: 'TESTONLY-zibal-merchant-value', RESEND_API_KEY: 'TESTONLY-resend-key-value' }
+  const owner = await call('services_list', { tok: 'tok-owner1' })
+  assertEquals(owner.status, 200)
+  const list = svcList(owner)
+  assertEquals(list.length, 10)
+  const zibal = list.find((x) => x.providerId === 'zibal') as Record<string, unknown>
+  assertEquals(zibal.configured, true)
+  assertEquals((zibal.secretsPresent as Record<string, unknown>).ZIBAL_MERCHANT, true)
+  assertEquals((zibal.secretsPresent as Record<string, unknown>).ZIBAL_CALLBACK_URL, false)
+  for (const item of list) {
+    assertEquals(item.customerAvailable, false, String(item.providerId))
+    assertEquals(item.verificationStatus, 'unverified', String(item.providerId))
+    for (const v of Object.values((item.secretsPresent ?? {}) as Record<string, unknown>)) assertEquals(typeof v, 'boolean')
+  }
+  const raw = JSON.stringify(owner.json)
+  assert(!raw.includes('TESTONLY-zibal-merchant-value'), 'مقدار secret نباید در پاسخ باشد')
+  assert(!raw.includes('TESTONLY-resend-key-value'), 'مقدار secret نباید در پاسخ باشد')
+  assertEquals(stub.writes, []) // services_list فقط خواندنی است
+
+  resetStub()
+  const admin = await call('services_list', { tok: 'tok-admin1' })
+  assertEquals(admin.status, 403)
+
+  resetStub()
+  const cust = await call('services_list', { tok: 'tok-p1' })
+  assertEquals(cust.status, 403)
+
+  resetStub()
+  const email = await call('services_list', { tok: 'tok-email1' })
+  assertEquals(email.status, 403)
+  assertEquals((email.json as Record<string, unknown>)?.code, 'FORBIDDEN_ROLE')
+
+  resetStub()
+  const seller = await call('services_list', { tok: 'tok-seller1' })
+  assertEquals(seller.status, 403)
+  assertEquals(stub.writes, [])
+})
+
+Deno.test('۱۴) Phase 1 service_patch: مالک ذخیره و persistence؛ تغییر محیط تأیید را باطل می‌کند؛ غیرفعال‌شدن verified را پایین می‌آورد؛ audit ثبت می‌شود', async () => {
+  resetStub()
+  stub.secretValues = { ZIBAL_MERCHANT: 'TESTONLY-zibal-merchant-value' }
+
+  const p1 = await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zibal', mode: 'sandbox', enabled: true, commercialStatus: 'pending', configData: { endpoint: 'https://sandbox.example.invalid/pay', apiKey: 'must-be-dropped' } } })
+  assertEquals(p1.status, 200)
+  const s1 = svcOne(p1)
+  assertEquals(s1.mode, 'sandbox')
+  assertEquals(s1.enabled, true)
+  assertEquals(s1.commercialStatus, 'pending')
+  assertEquals(s1.configured, true)
+  assertEquals(s1.verificationStatus, 'config_checked') // server-derived: حاضر بودن کلید + فعال؛ اتصال واقعی نیست
+  assertEquals(s1.customerAvailable, false)
+  assertEquals((s1.configData as Record<string, unknown>).endpoint, 'https://sandbox.example.invalid/pay')
+  assertEquals('apiKey' in (s1.configData as Record<string, unknown>), false) // فیلد غیرمجاز حذف می‌شود
+  assertEquals(stub.serviceRows.length, 1)
+  assertEquals(stub.serviceRows[0].provider_id, 'zibal')
+  assert(stub.auditRows.some((r) => r.action === 'service_patch' && r.target === 'zibal'), 'service_patch باید در audit ثبت شود')
+
+  // تغییر sandbox → live: تأیید قبلی باید باطل شود (فقط config_checked تازه برای live، هرگز live_verified)
+  const p2 = await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zibal', mode: 'live' } })
+  assertEquals(p2.status, 200)
+  const s2 = svcOne(p2)
+  assertEquals(s2.mode, 'live')
+  assertEquals(s2.verificationStatus, 'config_checked')
+  assertEquals(s2.verificationMode, null)
+  assertEquals(s2.lastErrorSummary, 'mode_changed_requires_reverification')
+  assertEquals(s2.customerAvailable, false) // حتی در live با commercial=pending در دسترس مشتری نیست
+
+  // فعال تجاری شدن به‌تنهایی کافی نیست: بدون live_verified هنوز customerAvailable=false
+  const p3 = await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zibal', commercialStatus: 'active' } })
+  assertEquals(svcOne(p3).customerAvailable, false)
+
+  // غیرفعال کردن: وضعیت verified به config_checked/unverified برمی‌گردد و در دسترس نیست
+  const p4 = await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zibal', enabled: false } })
+  const s4 = svcOne(p4)
+  assertEquals(s4.enabled, false)
+  assertEquals(s4.verificationStatus, 'unverified')
+  assertEquals(s4.customerAvailable, false)
+
+  // persistence: خواندن مجدد همان مقادیر ذخیره‌شده را نشان می‌دهد
+  const list = await call('services_list', { tok: 'tok-owner1' })
+  const zibal = svcList(list).find((x) => x.providerId === 'zibal') as Record<string, unknown>
+  assertEquals(zibal.mode, 'live')
+  assertEquals(zibal.enabled, false)
+  assertEquals(zibal.commercialStatus, 'active')
+
+  // ورودی نامعتبر رد می‌شود و چیزی نوشته نمی‌شود
+  const before = stub.serviceRows.length
+  const badMode = await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zibal', mode: 'prod' } })
+  assertEquals(badMode.status, 400)
+  const badProvider = await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'unknown_x', enabled: true } })
+  assertEquals(badProvider.status, 400)
+  assertEquals(stub.serviceRows.length, before)
+
+  // غیرمالک نمی‌تواند patch کند و ردیف دست‌نخورده می‌ماند
+  const denied = await call('service_patch', { tok: 'tok-admin1', method: 'POST', body: { providerId: 'zibal', enabled: true } })
+  assertEquals(denied.status, 403)
+  assertEquals(stub.serviceRows.find((r) => r.provider_id === 'zibal')?.enabled, false)
+})
+
+Deno.test('۱۵) Phase 1 service_verify: ناهمخوانی محیط ۴۰۹؛ هرگز verified واقعی اعلام نمی‌شود؛ کلید ناقص ⇒ failed؛ audit ثبت می‌شود', async () => {
+  resetStub()
+  // بدون secret: فعال کردن زرین‌پال config_checked نمی‌شود
+  const p0 = await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zarinpal', enabled: true } })
+  assertEquals(svcOne(p0).configured, false)
+  assertEquals(svcOne(p0).verificationStatus, 'unverified')
+
+  // محیط ذخیره sandbox است؛ درخواست live ⇒ ۴۰۹ MODE_MISMATCH و هیچ تغییری در وضعیت تأیید
+  const mismatch = await call('service_verify', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zarinpal', expectedMode: 'live' } })
+  assertEquals(mismatch.status, 409)
+  assertEquals((mismatch.json as Record<string, unknown>)?.code, 'MODE_MISMATCH')
+
+  // بررسی با کلید ناقص ⇒ failed و verified=false (هرگز sandbox_verified/live_verified)
+  const v1 = await call('service_verify', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zarinpal', expectedMode: 'sandbox' } })
+  assertEquals(v1.status, 200)
+  assertEquals((v1.json as Record<string, unknown>)?.verified, false)
+  const sv1 = svcOne(v1)
+  assertEquals(sv1.verificationStatus, 'failed')
+  assertEquals(sv1.lastVerificationResult, 'config_incomplete')
+  assertEquals(sv1.customerAvailable, false)
+  assert(stub.auditRows.some((r) => r.action === 'service_verify' && r.target === 'zarinpal'), 'service_verify باید در audit ثبت شود')
+
+  // کلید موجود و سرویس فعال ⇒ فقط config_checked؛ هنوز هیچ تأیید عملیاتی‌ای ادعا نمی‌شود
+  stub.secretValues = { ZARINPAL_MERCHANT_ID: 'TESTONLY-zarinpal-merchant-value' }
+  const p1 = await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zarinpal', enabled: true } })
+  assertEquals(svcOne(p1).verificationStatus, 'config_checked')
+  const v2 = await call('service_verify', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zarinpal', expectedMode: 'sandbox' } })
+  assertEquals((v2.json as Record<string, unknown>)?.verified, false)
+  const sv2 = svcOne(v2)
+  assertEquals(sv2.verificationStatus, 'config_checked')
+  assertEquals(sv2.lastVerificationResult, 'config_checked_only_no_provider_call')
+  assertEquals(sv2.customerAvailable, false)
+  assert(!JSON.stringify(v2.json).includes('TESTONLY-zarinpal-merchant-value'))
+
+  // ارائه‌دهندهٔ ناشناخته و حالت نامعتبر ⇒ ۴۰۰؛ غیرمالک ⇒ ۴۰۳
+  const bad = await call('service_verify', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'nope', expectedMode: 'sandbox' } })
+  assertEquals(bad.status, 400)
+  const badMode = await call('service_verify', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'zarinpal', expectedMode: 'prod' } })
+  assertEquals(badMode.status, 400)
+  const denied = await call('service_verify', { tok: 'tok-admin1', method: 'POST', body: { providerId: 'zarinpal', expectedMode: 'sandbox' } })
+  assertEquals(denied.status, 403)
+  const deniedCust = await call('service_verify', { tok: 'tok-p1', method: 'POST', body: { providerId: 'zarinpal', expectedMode: 'sandbox' } })
+  assertEquals(deniedCust.status, 403)
+})
+
+Deno.test('۱۶) Phase 1: هیچ مقدار secret در هیچ پاسخ خدماتی برنمی‌گردد (list/patch/verify) و secretsPresent فقط boolean است', async () => {
+  resetStub()
+  const marker = 'TESTONLY-marker-secret-12345'
+  stub.secretValues = {
+    ZIBAL_MERCHANT: marker, SNAPPAY_CLIENT_ID: marker, SNAPPAY_CLIENT_SECRET: marker,
+    DIGIPAY_CLIENT_ID: marker, DIGIPAY_CLIENT_SECRET: marker, TOROBPAY_API_KEY: marker,
+    KAVENEGAR_API_KEY: marker, KAVENEGAR_TEMPLATE: 'yehja-otp', RESEND_API_KEY: marker,
+  }
+  const responses: Array<Record<string, unknown> | null> = []
+  responses.push((await call('services_list', { tok: 'tok-owner1' })).json)
+  responses.push((await call('service_patch', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'snappay', enabled: true, configData: { endpoint: 'https://x.invalid' } } })).json)
+  responses.push((await call('service_verify', { tok: 'tok-owner1', method: 'POST', body: { providerId: 'snappay', expectedMode: 'sandbox' } })).json)
+  for (const r of responses) {
+    const raw = JSON.stringify(r)
+    assert(!raw.includes(marker), 'مقدار secret هرگز نباید در پاسخ خدمات باشد')
+  }
+  const list = svcList({ json: responses[0] })
+  for (const item of list) {
+    for (const v of Object.values((item.secretsPresent ?? {}) as Record<string, unknown>)) assertEquals(typeof v, 'boolean')
+  }
+  const snappay = list.find((x) => x.providerId === 'snappay') as Record<string, unknown>
+  assertEquals(snappay.configured, true)
+  // ردیف ذخیره‌شده هم نباید هیچ secret ی داشته باشد
+  const stored = stub.serviceRows.find((r) => r.provider_id === 'snappay') as Record<string, unknown>
+  assert(!JSON.stringify(stored).includes(marker), 'secret هرگز نباید در yehja_service_configs ذخیره شود')
 })

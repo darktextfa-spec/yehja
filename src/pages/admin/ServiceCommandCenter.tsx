@@ -1,0 +1,294 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Check, X, RefreshCw, ShieldAlert, KeyRound, ScrollText, FlaskConical, Save, Loader2 } from 'lucide-react'
+import {
+  servicesApi,
+  type ServiceConfigView, type ServiceMode, type ServiceCommercialStatus,
+} from '../../lib/adminApi'
+import { useApp } from '../../store/AppContext'
+import { cx, shamsiTime } from '../../lib/format'
+import { verificationLabelFa, commercialLabelFa, servicePrerequisites } from '../../lib/serviceStatus'
+
+const fieldCls = 'h-10 w-full rounded-xl border border-brand-900/15 bg-cream px-3 text-[11px] outline-none focus:border-saffron-500'
+const cardCls = 'rounded-3xl border border-brand-900/10 bg-white p-5 shadow-sm'
+
+type FieldDef = { key: string; label: string; type: 'text' | 'number' | 'bool' }
+const FIELD_DEFS: Record<string, FieldDef[]> = {
+  zibal: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
+  zarinpal: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
+  snappay: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
+  digipay: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
+  torobpay: [{ key: 'endpoint', label: 'آدرس Endpoint (اختیاری)', type: 'text' }],
+  wallet: [{ key: 'maxChargeToman', label: 'حداکثر مبلغ هر شارژ (تومان، خالی = بدون سقف)', type: 'number' }],
+  phone_sms: [
+    { key: 'template', label: 'قالب پیامک (Template)', type: 'text' },
+    { key: 'otpExpirySeconds', label: 'مدت اعتبار کد (ثانیه)', type: 'number' },
+    { key: 'otpLength', label: 'طول کد یک‌بارمصرف', type: 'number' },
+    { key: 'maxPerWindow', label: 'حداکثر پیامک در بازهٔ زمانی', type: 'number' },
+  ],
+  email: [
+    { key: 'fromName', label: 'نام نمایش فرستنده', type: 'text' },
+    { key: 'welcomeEnabled', label: 'ایمیل خوشامد فعال باشد', type: 'bool' },
+    { key: 'orderEnabled', label: 'ایمیل سفارش فعال باشد', type: 'bool' },
+  ],
+  shipping: [{ key: 'methodsNote', label: 'یادداشت روش‌های ارسال (نمایشی)', type: 'text' }],
+  merchant_enamad: [
+    { key: 'enamadCode', label: 'کد نماد اعتماد', type: 'text' },
+    { key: 'enamadLink', label: 'لینک نماد اعتماد', type: 'text' },
+    { key: 'licenseText', label: 'متن/شمارهٔ مجوزها', type: 'text' },
+  ],
+}
+
+const SETUP_HINTS: Record<string, string> = {
+  zibal: '۱) قرارداد و پذیرندگی زیبال را فعال کنید. ۲) کد پذیرنده (ZIBAL_MERCHANT) و کال‌بک را فقط در بخش «تنظیمات ← کلیدها» ثبت کنید. ۳) سرویس را فعال، محیط را انتخاب و وضعیت پیکربندی را بررسی کنید. اتصال واقعی پرداخت در مرحلهٔ بعد پیاده‌سازی می‌شود و تا آن زمان پرداخت آنلاین در دسترس مشتری نیست.',
+  zarinpal: '۱) قرارداد زرین‌پال را فعال کنید. ۲) Merchant ID را فقط در بخش تنظیمات ← کلیدها ثبت کنید. ۳) سرویس را فعال و محیط را انتخاب کنید. درگاه زرین‌پال در این مرحله زیرساخت پیکربندی است و پرداخت واقعی تا پیاده‌سازی اتصال در دسترس نیست.',
+  snappay: '۱) قرارداد اسنپ‌پی را تکمیل کنید. ۲) Client ID و Secret را فقط در بخش تنظیمات ← کلیدها ثبت کنید. ۳) وضعیت تجاری را پس از امضای قرارداد «فعال» کنید. تا پیاده‌سازی اتصال، خرید اقساطی اسنپ‌پی در دسترس مشتری نیست.',
+  digipay: '۱) قرارداد دیجی‌پی را تکمیل کنید. ۲) Client ID و Secret را فقط در بخش تنظیمات ← کلیدها ثبت کنید. ۳) وضعیت تجاری را پس از قرارداد «فعال» کنید. تا پیاده‌سازی اتصال، خرید اقساطی دیجی‌پی در دسترس مشتری نیست.',
+  torobpay: '۱) قرارداد ترب‌پی را تکمیل کنید. ۲) API Key ترب‌پی را فقط در بخش تنظیمات ← کلیدها ثبت کنید. ۳) وضعیت تجاری را پس از قرارداد «فعال» کنید. تا پیاده‌سازی اتصال، خرید اقساطی ترب‌پی در دسترس مشتری نیست.',
+  wallet: 'کیف پول زیرساخت حساب را دارد؛ دفتر کل تراکنش‌ها در مرحلهٔ بعد اضافه می‌شود. تا آن زمان شارژ/پرداخت با کیف پول در دسترس مشتری نیست.',
+  phone_sms: 'کلید API و قالب پیامک (yehja-otp) باید در بخش تنظیمات ← کلیدها موجود و قالب در پنل کاوه‌نگار تأیید شده باشد. این پنل فقط وضعیت پیکربندی را نشان می‌دهد و ارسال واقعی پیامک را آزمایش نمی‌کند.',
+  email: 'کلید Resend و آدرس فرستنده باید در بخش تنظیمات ← کلیدها ثبت و دامنه در Resend تأیید شده باشد.',
+  shipping: 'روش‌ها، هزینه‌ها و آستانهٔ ارسال رایگان در بخش «تنظیمات» و «محتوا» مدیریت می‌شوند و در خرید با پرداخت در محل به کار می‌روند.',
+  merchant_enamad: 'کد و لینک نماد اعتماد را این‌جا ثبت کنید؛ نمایش آن در فوتر پس از تکمیل اتصال انجام می‌شود. اعتبار نماد باید از مرجع رسمی بررسی شود.',
+}
+
+const RESULT_FA: Record<string, string> = {
+  config_checked_only_no_provider_call: 'فقط کامل‌بودن پیکربندی بررسی شد؛ هیچ اتصالی به ارائه‌دهنده برقرار نشد و پرداخت/ارسال واقعی آزمایش نشده است.',
+  provider_disabled: 'ارائه‌دهنده فعال نیست؛ ابتدا آن را فعال کنید.',
+  config_incomplete: 'پیکربندی کامل نیست؛ کلیدهای ضروری را در بخش تنظیمات ← کلیدها بررسی کنید.',
+  missing_required_secrets: 'یک یا چند کلید ضروری موجود نیست.',
+  mode_changed_requires_reverification: 'محیط تغییر کرد؛ تأیید قبلی باطل شد و برای محیط جدید نیازمند تأیید مجدد است.',
+  provider_paused: 'سرویس متوقف شده است.',
+}
+
+const COMMERCIAL_OPTIONS: Array<{ value: ServiceCommercialStatus; label: string }> = [
+  { value: 'not_active', label: 'غیرفعال تجاری' },
+  { value: 'pending', label: 'در انتظار قرارداد/تأیید' },
+  { value: 'active', label: 'فعال تجاری' },
+  { value: 'suspended', label: 'تعلیق‌شده' },
+]
+
+const KIND_GROUPS: Array<{ kind: string; label: string }> = [
+  { kind: 'online_payment', label: 'درگاه‌های پرداخت آنلاین' },
+  { kind: 'installment', label: 'خرید اقساطی (اعتباری)' },
+  { kind: 'wallet', label: 'کیف پول' },
+  { kind: 'phone_sms', label: 'پیامک و ورود با کد یک‌بارمصرف' },
+  { kind: 'email', label: 'ایمیل' },
+  { kind: 'shipping', label: 'ارسال' },
+  { kind: 'merchant', label: 'نماد اعتماد و مجوزها' },
+]
+
+function StatePill({ ok, text }: { ok: boolean; text: string }) {
+  return (
+    <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black', ok ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600')}>
+      {ok ? <Check size={11} /> : <X size={11} />} {text}
+    </span>
+  )
+}
+
+function fmtTime(iso: string | null): string {
+  if (!iso) return '—'
+  const t = Date.parse(iso)
+  return Number.isFinite(t) ? shamsiTime(t) : '—'
+}
+
+export default function ServiceCommandCenter({ onOpenSecrets, onOpenLogs }: { onOpenSecrets?: () => void; onOpenLogs?: () => void }) {
+  const { toast } = useApp()
+  const [services, setServices] = useState<ServiceConfigView[]>([])
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [err, setErr] = useState('')
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({})
+
+  const load = useCallback(async () => {
+    setState('loading'); setErr('')
+    try {
+      const r = await servicesApi.list()
+      setServices(r.services)
+      const d: Record<string, Record<string, string>> = {}
+      for (const s of r.services) {
+        d[s.providerId] = {}
+        for (const f of FIELD_DEFS[s.providerId] ?? []) {
+          const v = s.configData[f.key]
+          d[s.providerId][f.key] = v === undefined || v === null ? '' : String(v)
+        }
+      }
+      setDrafts(d)
+      setState('ready')
+    } catch (e) { setErr((e as Error).message); setState('error') }
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  const replaceOne = (svc: ServiceConfigView) => setServices((prev) => prev.map((s) => (s.providerId === svc.providerId ? svc : s)))
+
+  const patch = async (svc: ServiceConfigView, input: { mode?: ServiceMode; enabled?: boolean; commercialStatus?: ServiceCommercialStatus; configData?: Record<string, unknown> }, note?: string) => {
+    setBusyId(svc.providerId)
+    try {
+      const r = await servicesApi.patch({ providerId: svc.providerId, ...input })
+      replaceOne(r.service)
+      toast(note ?? 'تنظیمات خدمت ذخیره شد.')
+      return r.service
+    } catch (e) { toast((e as Error).message, 'warn'); return null }
+    finally { setBusyId(null) }
+  }
+
+  const verify = async (svc: ServiceConfigView) => {
+    setBusyId(svc.providerId)
+    try {
+      const r = await servicesApi.verify(svc.providerId, svc.mode)
+      replaceOne(r.service)
+      const msg = r.service.lastVerificationResult ? (RESULT_FA[r.service.lastVerificationResult] ?? r.service.lastVerificationResult) : 'بررسی انجام شد.'
+      toast(msg, r.service.verificationStatus === 'failed' ? 'warn' : undefined)
+    } catch (e) { toast((e as Error).message, 'warn') }
+    finally { setBusyId(null) }
+  }
+
+  const saveFields = async (svc: ServiceConfigView) => {
+    const defs = FIELD_DEFS[svc.providerId] ?? []
+    const draft = drafts[svc.providerId] ?? {}
+    const configData: Record<string, unknown> = {}
+    for (const f of defs) {
+      const raw = draft[f.key] ?? ''
+      if (f.type === 'bool') configData[f.key] = raw === 'true'
+      else if (f.type === 'number') { const n = Number(raw); configData[f.key] = raw.trim() === '' || !Number.isFinite(n) ? null : n }
+      else configData[f.key] = raw.trim()
+    }
+    await patch(svc, { configData })
+  }
+
+  if (state === 'loading') return <p className="rounded-3xl border border-dashed border-brand-900/20 bg-white p-10 text-center text-[11px] text-brand-800/55">در حال بارگذاری وضعیت خدمات…</p>
+  if (state === 'error') return (
+    <div className="flex items-start gap-2 rounded-3xl border border-amber-300 bg-amber-50 p-4 text-[11px] leading-7 text-amber-900">
+      <ShieldAlert size={18} className="mt-0.5 shrink-0" />
+      <div><b>بارگذاری وضعیت خدمات ناموفق بود.</b><br />{err}<button onClick={() => void load()} className="mt-2 block rounded-xl bg-amber-600 px-4 py-1.5 text-[10px] font-black text-white">تلاش دوباره</button></div>
+    </div>
+  )
+
+  return (
+    <div className="grid gap-5">
+      <section className={cardCls}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-[13px] font-black text-brand-950"><FlaskConical size={17} className="text-saffron-600" /> مرکز مدیریت خدمات</h2>
+          <div className="flex gap-2">
+            {onOpenLogs && <button onClick={onOpenLogs} className="flex h-9 items-center gap-1.5 rounded-xl border border-brand-900/15 bg-white px-3 text-[10px] font-black"><ScrollText size={13} /> سابقهٔ اقدامات در لاگ‌ها</button>}
+            <button onClick={() => void load()} className="flex h-9 items-center gap-1.5 rounded-xl border border-brand-900/15 bg-white px-3 text-[10px] font-black"><RefreshCw size={13} /> رفرش</button>
+          </div>
+        </div>
+        <p className="mt-2 text-[10.5px] leading-6 text-brand-800/70">
+          هر خدمت پنج وضعیت جدا دارد: <b>پیاده‌سازی‌شده</b>، <b>پیکربندی‌شده</b>، <b>تأیید عملیاتی‌شده</b>، <b>فعال تجاری</b> و <b>در دسترس مشتری</b>.
+          «در دسترس مشتری» فقط وقتی درست است که محیط <b>Live</b> باشد، سرویس فعال باشد، وضعیت تجاری «فعال» ثبت شده باشد و تأیید عملیاتی Live انجام شده باشد؛ تغییر محیط (Sandbox/Live) تأیید قبلی را باطل می‌کند.
+          دکمهٔ بررسی در این مرحله فقط کامل‌بودن پیکربندی و موجودبودن کلیدها را بازبینی می‌کند و هیچ اتصال واقعی به ارائه‌دهنده برقرار نمی‌کند؛ موفقیت پرداخت یا ارسال پیامک هرگز شبیه‌سازی نمی‌شود.
+          مقدار کلیدها و رمزها این‌جا نمایش داده نمی‌شود و فقط در سرور نگهداری می‌شود.
+        </p>
+      </section>
+
+      {KIND_GROUPS.map((g) => {
+        const items = services.filter((s) => s.kind === g.kind)
+        if (!items.length) return null
+        return (
+          <section key={g.kind}>
+            <h3 className="mb-2 text-[12px] font-black text-brand-950">{g.label}</h3>
+            <div className="grid gap-4 xl:grid-cols-2">
+              {items.map((svc) => {
+                const busy = busyId === svc.providerId
+                const draft = drafts[svc.providerId] ?? {}
+                const prereqs = servicePrerequisites(svc)
+                return (
+                  <article key={svc.providerId} className={cardCls}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-[12px] font-black text-brand-950">{svc.titleFa} <span className="font-mono text-[9px] font-bold text-brand-800/50" dir="ltr">{svc.providerId}</span></h4>
+                      <StatePill ok={svc.customerAvailable} text={svc.customerAvailable ? 'در دسترس مشتری' : 'در دسترس مشتری نیست'} />
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      <StatePill ok={svc.implemented} text={svc.implemented ? 'پیاده‌سازی‌شده' : 'پیاده‌سازی نشده'} />
+                      <StatePill ok={svc.configured} text={svc.configured ? 'پیکربندی‌شده' : 'پیکربندی ناقص'} />
+                      <StatePill ok={svc.verificationStatus === 'sandbox_verified' || svc.verificationStatus === 'live_verified'} text={verificationLabelFa(svc.verificationStatus)} />
+                      <StatePill ok={svc.commercialStatus === 'active'} text={commercialLabelFa(svc.commercialStatus)} />
+                    </div>
+
+                    <div className="mt-3 grid gap-2 text-[10.5px] leading-6 text-brand-800/80">
+                      <p><b>محیط:</b> {svc.mode === 'live' ? 'Live (واقعی)' : 'Sandbox (آزمایشی)'} · <b>آخرین بررسی:</b> {fmtTime(svc.lastVerifiedAt)}{svc.updatedAt ? ` · آخرین تغییر: ${fmtTime(svc.updatedAt)}` : ''}</p>
+                      {svc.lastVerificationResult && <p><b>نتیجهٔ آخرین بررسی:</b> {RESULT_FA[svc.lastVerificationResult] ?? <span className="font-mono" dir="ltr">{svc.lastVerificationResult}</span>}</p>}
+                      {svc.lastErrorSummary && <p className="text-red-700"><b>خطای عملیاتی:</b> {RESULT_FA[svc.lastErrorSummary] ?? <span className="font-mono" dir="ltr">{svc.lastErrorSummary}</span>}</p>}
+                      {SETUP_HINTS[svc.providerId] && <p className="rounded-xl bg-cream p-3">{SETUP_HINTS[svc.providerId]}</p>}
+                    </div>
+
+                    {Object.keys(svc.secretsPresent).length > 0 && (
+                      <div className="mt-3 rounded-xl border border-brand-900/10 p-3">
+                        <p className="flex items-center gap-1.5 text-[10px] font-black text-brand-950"><KeyRound size={13} /> موجودبودن کلیدهای ضروری (مقدار نمایش داده نمی‌شود)</p>
+                        <ul className="mt-2 grid gap-1 text-[10px]">
+                          {Object.entries(svc.secretsPresent).map(([k, present]) => (
+                            <li key={k} className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[9.5px]" dir="ltr">{k}</span>
+                              {present ? <span className="inline-flex items-center gap-1 font-black text-emerald-700"><Check size={12} /> موجود است</span> : <span className="inline-flex items-center gap-1 font-black text-red-600"><X size={12} /> موجود نیست</span>}
+                            </li>
+                          ))}
+                        </ul>
+                        {onOpenSecrets && <button onClick={onOpenSecrets} className="mt-2 rounded-lg border border-brand-900/15 px-3 py-1.5 text-[9.5px] font-black">مدیریت کلیدها در تنظیمات ← کلیدها</button>}
+                      </div>
+                    )}
+
+                    <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                      <label className="text-[10px] font-black text-brand-900/70">محیط
+                        <select value={svc.mode} disabled={busy} className={fieldCls + ' mt-1'} onChange={(e) => { const m = e.target.value as ServiceMode; void patch(svc, { mode: m }, m !== svc.mode ? 'محیط تغییر کرد؛ تأیید قبلی باطل شد و نیازمند تأیید مجدد است.' : undefined) }}>
+                          <option value="sandbox">Sandbox (آزمایشی)</option>
+                          <option value="live">Live (واقعی)</option>
+                        </select>
+                      </label>
+                      <label className="text-[10px] font-black text-brand-900/70">وضعیت تجاری
+                        <select value={svc.commercialStatus} disabled={busy} className={fieldCls + ' mt-1'} onChange={(e) => void patch(svc, { commercialStatus: e.target.value as ServiceCommercialStatus })}>
+                          {COMMERCIAL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      </label>
+                      <label className="flex items-end gap-2 pb-2 text-[10.5px] font-bold text-brand-900">
+                        <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={svc.enabled} disabled={busy} onChange={(e) => void patch(svc, { enabled: e.target.checked }, e.target.checked ? 'سرویس فعال شد؛ در دسترس مشتری‌شدن منوط به بقیهٔ پیش‌شرط‌هاست.' : 'سرویس متوقف شد و دیگر در دسترس مشتری نیست.')} />
+                        سرویس فعال باشد
+                      </label>
+                    </div>
+
+                    {(FIELD_DEFS[svc.providerId] ?? []).length > 0 && (
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        {(FIELD_DEFS[svc.providerId] ?? []).map((f) => f.type === 'bool' ? (
+                          <label key={f.key} className="flex items-center gap-2 text-[10.5px] font-bold text-brand-900">
+                            <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={(draft[f.key] ?? '') === 'true'} disabled={busy}
+                              onChange={(e) => setDrafts((d) => ({ ...d, [svc.providerId]: { ...(d[svc.providerId] ?? {}), [f.key]: e.target.checked ? 'true' : 'false' } }))} /> {f.label}
+                          </label>
+                        ) : (
+                          <label key={f.key} className="text-[10px] font-black text-brand-900/70">{f.label}
+                            <input type={f.type} dir={f.key === 'endpoint' || f.key === 'enamadLink' ? 'ltr' : undefined} value={draft[f.key] ?? ''} disabled={busy} className={fieldCls + ' mt-1'} onChange={(e) => setDrafts((d) => ({ ...d, [svc.providerId]: { ...(d[svc.providerId] ?? {}), [f.key]: e.target.value } }))} />
+                          </label>
+                        ))}
+                        <div className="flex items-end">
+                          <button onClick={() => void saveFields(svc)} disabled={busy} className="flex h-10 items-center gap-1.5 rounded-xl bg-brand-950 px-4 text-[10.5px] font-black text-saffron-300 disabled:opacity-60">
+                            {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} ذخیرهٔ تنظیمات غیرمحرمانه
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="mt-3 rounded-xl bg-cream p-3">
+                      <p className="text-[10px] font-black text-brand-950">پیش‌شرط‌های «در دسترس مشتری»</p>
+                      <ul className="mt-1.5 grid gap-1 text-[10px]">
+                        {prereqs.map((p) => (
+                          <li key={p.label} className="flex items-center gap-1.5">{p.ok ? <Check size={12} className="text-emerald-700" /> : <X size={12} className="text-red-500" />}<span className={p.ok ? 'text-brand-950' : 'text-brand-800/60'}>{p.label}</span></li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <button onClick={() => void verify(svc)} disabled={busy} className="flex h-10 items-center gap-1.5 rounded-xl border border-brand-900/20 bg-white px-4 text-[10.5px] font-black disabled:opacity-60">
+                        {busy ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />} بررسی وضعیت پیکربندی (بدون اتصال به ارائه‌دهنده)
+                      </button>
+                      <span className="text-[9px] text-brand-800/55">این بررسی اتصال واقعی پرداخت/پیامک را ثابت نمی‌کند.</span>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+        )
+      })}
+    </div>
+  )
+}

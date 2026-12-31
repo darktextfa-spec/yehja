@@ -442,3 +442,43 @@ export interface FunnelReport {
 }
 export const conversionApi = {
   funnel: () => call<{ funnel: FunnelReport }>('conversion_funnel'),}
+
+/* ---------- Phase 1: مدیریت خدمات/ارائه‌دهندگان (فقط مالک؛ سرور-محور) ---------- */
+export type ServiceMode = 'sandbox' | 'live'
+export type ServiceCommercialStatus = 'not_active' | 'pending' | 'active' | 'suspended'
+export type ServiceVerificationStatus = 'unverified' | 'config_checked' | 'sandbox_verified' | 'live_verified' | 'failed'
+export interface ServiceConfigView {
+  providerId: string
+  kind: string
+  titleFa: string
+  mode: ServiceMode
+  enabled: boolean
+  commercialStatus: ServiceCommercialStatus
+  verificationStatus: ServiceVerificationStatus
+  verificationMode: 'sandbox' | 'live' | null
+  lastVerifiedAt: string | null
+  lastVerificationResult: string | null
+  lastErrorSummary: string | null
+  configData: Record<string, unknown>
+  configured: boolean
+  secretsPresent: Record<string, boolean>
+  customerAvailable: boolean
+  implemented: boolean
+  updatedBy: string | null
+  updatedAt: string
+  createdAt: string
+}
+export interface ServicePatchInput {
+  providerId: string
+  mode?: ServiceMode
+  enabled?: boolean
+  commercialStatus?: ServiceCommercialStatus
+  configData?: Record<string, unknown>
+}
+export const servicesApi = {
+  list: () => call<{ ok: boolean; discovered: boolean; services: ServiceConfigView[] }>('services_list'),
+  patch: (input: ServicePatchInput) => call<{ ok: boolean; service: ServiceConfigView }>('service_patch', undefined, input),
+  /** بررسی فقط وضعیت پیکربندی را بازبینی می‌کند؛ موفقیت اتصال ارائه‌دهنده هرگز شبیه‌سازی نمی‌شود. */
+  verify: (providerId: string, expectedMode: ServiceMode) => call<{ ok: boolean; verified: boolean; service: ServiceConfigView }>('service_verify', undefined, { providerId, expectedMode }),
+}
+

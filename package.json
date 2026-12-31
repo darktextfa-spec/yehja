@@ -9,7 +9,7 @@
     "prebuild": "node scripts/gen-sitemap.mjs",
     "postbuild": "node scripts/prerender.mjs",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
-    "test": "node scripts/test-order-idempotency.mjs",
+    "test": "node scripts/test-order-idempotency.mjs && node scripts/test-service-status.mjs",
     "test:deno": "deno test --allow-env --allow-net --allow-read supabase/tests/",
     "test:admin-api": "deno test --allow-env --allow-net supabase/tests/admin_api_place_order_test.ts",
     "test:coupon-audience": "node supabase/tests/quote_coupon_phone_audience_local.mjs",
